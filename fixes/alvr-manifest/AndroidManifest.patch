@@ -1,0 +1,13 @@
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -26,6 +26,10 @@
+     <queries>
+         <package android:name="com.ultraleap.tracking.service"/>
+         <package android:name="com.ultraleap.openxr.api_layer"/>
++        <package android:name="org.khronos.openxr.runtime_broker"/>
++        <package android:name="org.khronos.openxr.system_runtime_broker"/>
++        <package android:name="org.cv10.monado.out_of_process.launcher_preview"/>
++        <package android:name="org.freedesktop.monado.openxr_runtime.out_of_process"/>
+         <intent>
+             <action android:name="org.khronos.openxr.OpenXRRuntimeService"/>
+         </intent>
