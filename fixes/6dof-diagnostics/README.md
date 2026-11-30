@@ -18,11 +18,18 @@ ALVR 侧问题已修复(`../alvr-manifest/`),ALVR 能正常加载 CV10 runtime�
   - `right: 812 bytes · 16 LEDs · gyro/accel 250 Hz`
 - 证明手柄与 dongle 的无线链路通、配对正常。
 
-### 2. 实时 HID 流里没有手柄数据
-- HID 采样 5 秒:EP 0x89 约 4900 份报告,统计 `head 4912 · left 0 · right 0`。
-- 逐字节核对:所有报告 `report[0x2d]=0x81`(LOCATOR selector),
-  没有 `0x83`(LEFT)/`0x82`(RIGHT)。selector 定义见 `Cv10KitCalibration.Component`。
-- `Cv10KitReport.hand()` 因 `clockTicks==0` 恒返回 null。
+### 2. 手柄会响应请求,但没有实时位姿报告
+- 用注入的 `HidDump.java`(反射调用 `Cv10KitHid.open()/read()`)抓 40 份原始报告,
+  经 logcat 直接输出十六进制(不再靠截图 OCR),得到决定性证据:
+  - **R0: `sel=0x82`(RIGHT 手柄), `cmd=0x29`(CHUNK 校准响应)**,
+    且 `report[0x31..]` 有非零数据;
+  - R1..R39: 全部 `sel=0x81`(LOCATOR), `cmd=0x20`(实时数据)。
+- 这修正了早先"手柄完全无报告"的判断:手柄**确实在向 HID 端点发报告**,
+  但只在被请求(校准交换)时出现,不会主动连续上报实时位姿。
+- 因此 `Cv10KitReport.hand()`(要求 `report[0x30]==0x20` 且 `clockTicks!=0`)
+  永远拿不到手柄的实时记录 —— 校准报告的命令码是 0x29,不是 0x20。
+- 结论:手柄链路是通的(能响应 0x2a/0x29 请求),缺的是"启动手柄实时流"的激活步骤
+  (原厂 `libWalleDev.so` 有 `activeDev(DEVICE_TYPE)`/`ioActiveDev`,但具体命令码未确定)。
 
 ### 3. 6DoF 位姿依赖相机帧(PnP),不是纯 IMU
 - `libVR6Dof.so`(从 APK assets 提取)字符串与符号显示:
