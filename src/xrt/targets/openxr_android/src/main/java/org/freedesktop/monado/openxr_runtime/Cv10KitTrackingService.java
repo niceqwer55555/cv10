@@ -20,6 +20,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -89,12 +90,18 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
      * runtime can prefer 6DoF controllers without a manual UI tap.
      */
     static boolean sixDofCapable(Context context) {
-        if (slamUnavailable) return false;
-        if (!Cv10KitSlam.available(context) || !Cv10KitHands.configured(context)) return false;
-        if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return false;
+        if (slamUnavailable) { Log.i("CV10_6DOF_PROBE", "false: slamUnavailable"); return false; }
+        boolean slam = Cv10KitSlam.available(context), hands = Cv10KitHands.configured(context);
+        Log.i("CV10_6DOF_PROBE", "slam=" + slam + " hands=" + hands);
+        if (!slam || !hands) return false;
+        boolean cam = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        Log.i("CV10_6DOF_PROBE", "camera=" + cam);
+        if (!cam) return false;
         UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
         if (usb == null) return false;
         for (UsbDevice device : usb.getDeviceList().values()) {
+            Log.i("CV10_6DOF_PROBE", "usb dev vid=" + device.getVendorId() + " pid=" + device.getProductId() +
+                    " perm=" + usb.hasPermission(device));
             if (device.getVendorId() != Cv10KitReport.VENDOR_ID ||
                     device.getProductId() != Cv10KitReport.PRODUCT_ID) continue;
             if (!usb.hasPermission(device)) return false;
