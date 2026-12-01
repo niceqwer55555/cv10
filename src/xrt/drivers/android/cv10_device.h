@@ -12,5 +12,8 @@ cv10_device_create(void);
 bool
 cv10_kit_mode(const char *method_name);
 
+bool
+cv10_kit_six_dof_capable(void);
+
 jclass
 cv10_load_java_class(JNIEnv *env, jobject context, const char *class_name);

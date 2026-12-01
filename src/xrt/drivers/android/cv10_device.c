@@ -99,6 +99,31 @@ cv10_kit_mode(const char *method_name)
 	return requested;
 }
 
+bool
+cv10_kit_six_dof_capable(void)
+{
+	JavaVM *vm = (JavaVM *)android_globals_get_vm();
+	jobject context = android_globals_get_context();
+	JNIEnv *env = NULL;
+	if (!vm || !context) return false;
+	bool attached = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED;
+	if (attached && (*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return false;
+	bool capable = false;
+	if (env && (*env)->PushLocalFrame(env, 16) == JNI_OK) {
+		jclass cls = cv10_load_java_class(env, context, CV10_KIT_TRACKING_SERVICE);
+		if (!jni_error(env) && cls) {
+			jmethodID method =
+			    (*env)->GetStaticMethodID(env, cls, "sixDofCapable", "(Landroid/content/Context;)Z");
+			if (method) capable = (*env)->CallStaticBooleanMethod(env, cls, method, context);
+			if (jni_error(env)) capable = false;
+		}
+		(*env)->PopLocalFrame(env, NULL);
+	}
+	if (env) jni_error(env);
+	if (attached) (*vm)->DetachCurrentThread(vm);
+	return capable;
+}
+
 static void *
 cv10_kit_worker(void *ptr)
 {
@@ -375,7 +400,10 @@ cv10_device_create(void)
 	// The simulated pose already has floor-relative height, so there is no nominal origin lift.
 	u_tracking_origin_init(xdev->tracking_origin, XRT_TRACKING_TYPE_OTHER, "Huawei CV10 IMU");
 	atomic_init(&d->eye_height, CV10_DEFAULT_EYE_HEIGHT_M);
-	d->use_kit = cv10_kit_mode("trackingRequested");
+	// Prefer 6DoF whenever a complete locator kit is available (auto-started
+	// by the capability probe), or when the user already started the service.
+	// Otherwise stay on the USB-IMU 3DoF path.
+	d->use_kit = cv10_kit_six_dof_capable() || cv10_kit_mode("trackingRequested");
 	xdev->hmd->view_count = 2;
 	// The stock CV10 runtime reports a symmetric 95-degree field of view for each eye.
 	const struct u_device_simple_info optics = {

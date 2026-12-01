@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.freedesktop.monado.openxr_runtime;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -73,6 +74,40 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         } catch (PackageManager.NameNotFoundException ignored) {
             return false;
         }
+    }
+
+    /**
+     * Probe whether a complete 6DoF locator setup is usable: the 12D1:3A09
+     * kit must be attached and USB-permitted, camera permission granted, and
+     * both the head SLAM module and the hand SDK/config/model installed.
+     * Called reflectively by the native prober at OpenXR session start so the
+     * runtime can prefer 6DoF controllers without a manual UI tap.
+     */
+    static boolean sixDofCapable(Context context) {
+        if (!Cv10KitSlam.available(context) || !Cv10KitHands.configured(context)) return false;
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return false;
+        UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        if (usb == null) return false;
+        for (UsbDevice device : usb.getDeviceList().values()) {
+            if (device.getVendorId() != Cv10KitReport.VENDOR_ID ||
+                    device.getProductId() != Cv10KitReport.PRODUCT_ID) continue;
+            if (!usb.hasPermission(device)) return false;
+            // Capability is complete. Auto-start the locator with both hands so
+            // a session opened without the UI button still receives 6DoF data.
+            // The service de-dupes repeated starts; a background-start denial
+            // just leaves the runtime on its IMU fallback.
+            if (!trackingRequested()) {
+                try {
+                    context.startForegroundService(new Intent(context, Cv10KitTrackingService.class)
+                            .putExtra(UsbManager.EXTRA_DEVICE, device)
+                            .putExtra(EXTRA_HANDS, true));
+                } catch (RuntimeException ignored) {
+                    // Some OEM builds restrict background foreground-service starts.
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     // The OpenXR service and this service both use the application process.

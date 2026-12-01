@@ -76,13 +76,18 @@ android_prober_autoprobe(struct xrt_auto_prober *xap,
 	int count = 1;
     struct xrt_device *pad = cv10_gamepad_create(out_xdevs[0]);
     if (pad) out_xdevs[count++] = pad;
-    if (out_xdevs[0]->supported.position_tracking && cv10_kit_mode("handsRequested")) {
+    // Controllers follow the head's tracking mode so both fall back together:
+    // a 6DoF head gets 6DoF kit hands; a 3DoF head gets CF20 + phone. The head
+    // already decided 6DoF via the kit capability probe, so no separate
+    // "hands requested" UI toggle is needed here.
+    if (out_xdevs[0]->supported.position_tracking) {
 		struct xrt_tracking_origin *origin = out_xdevs[0]->tracking_origin;
 		struct xrt_device *left = cv10_kit_controller_create(origin, false);
 		struct xrt_device *right = cv10_kit_controller_create(origin, true);
 		if (left) out_xdevs[count++] = left;
 		if (right) out_xdevs[count++] = right;
-		return count;
+		if (left || right) return count;
+		// No kit hands could be created: fall through to 3DoF controllers.
 	}
 	struct xrt_device *cf20 = cv10_controller_create(out_xdevs[0], false);
 	struct xrt_device *phone = cv10_controller_create(out_xdevs[0], true);
