@@ -1,4 +1,4 @@
-name: Build Monado CV10 (ARM64)
+name: Build Monado CV10
 
 on:
   push:
@@ -6,12 +6,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -46,6 +51,7 @@ jobs:
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;34.0.0" \
+            "build-tools;36.0.0" \
             "ndk;26.3.11579264" \
             "cmake;3.22.1"
 
@@ -54,6 +60,9 @@ jobs:
 
       - name: Generate local.properties
         run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+
+      - name: Generate timestamp tag
+        run: echo "TAG=cv10-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
 
       - name: Build outOfProcess ARM64 debug APK
         run: |
@@ -64,9 +73,62 @@ jobs:
             "-Pcv10Abi=arm64-v8a" \
             :src:xrt:targets:openxr_android:assembleOutOfProcessDebug
 
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: cv10-arm64-debug
           path: src/xrt/targets/openxr_android/build/outputs/apk/outOfProcess/debug/*.apk
           if-no-files-found: error
+
+      # Mirrors scripts/build-cv10-apks.ps1: one unsigned release APK per ABI,
+      # then zipalign (16 KiB pages) + apksigner with a generated debug key.
+      - name: Build release APKs (arm64-v8a, armeabi-v7a)
+        run: |
+          chmod +x ./gradlew
+          for abi in arm64-v8a armeabi-v7a; do
+            ./gradlew --no-daemon --max-workers 4 \
+              "-PpythonBinary=$(command -v python3)" \
+              "-PeigenCMakeDir=/usr/share/eigen3/cmake" \
+              "-Pcv10Abi=$abi" \
+              :src:xrt:targets:openxr_android:packageOutOfProcessRelease
+            cp src/xrt/targets/openxr_android/build/outputs/apk/outOfProcess/release/openxr_android-outOfProcess-release-unsigned.apk "release-$abi-unsigned.apk"
+          done
+
+      - name: Align and sign release APKs
+        run: |
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          keytool -genkeypair -keystore ci-release.jks -alias androiddebugkey \
+            -storepass android -keypass android -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+          mkdir -p dist
+          for abi in arm64-v8a armeabi-v7a; do
+            name="Monado-CV10-$TAG-$abi.apk"
+            "$BT/zipalign" -f -P 16 4 "release-$abi-unsigned.apk" "dist/aligned-$abi.apk"
+            "$BT/apksigner" sign --ks ci-release.jks --ks-key-alias androiddebugkey \
+              --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
+              --out "dist/$name" "dist/aligned-$abi.apk"
+            "$BT/apksigner" verify --verbose "dist/$name" > "dist/$name.signature.txt"
+            "$BT/zipalign" -c -P 16 4 "dist/$name"
+          done
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cv10-release-${{ env.TAG }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Monado CV10 ${{ env.TAG }}
+          generate_release_notes: true
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
