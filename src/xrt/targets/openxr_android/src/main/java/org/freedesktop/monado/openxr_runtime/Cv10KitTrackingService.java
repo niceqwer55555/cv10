@@ -153,12 +153,26 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         return sample.timeNs;
     }
 
+    private static long lastHandStateLogNs;
+    private static long lastHandTrackedLogNs;
     static long readHand(boolean right, float[] out, long[] poseTimestamp) {
         HandInput input = right ? rightInput : leftInput;
         long now = System.nanoTime();
-        if (!handsRequested() || input == null || now - input.arrivalNs > STALE_NS) return 0;
+        boolean requested = handsRequested();
+        boolean inputFresh = input != null && now - input.arrivalNs <= STALE_NS;
+        if (now - lastHandStateLogNs > 2_000_000_000L) {
+            lastHandStateLogNs = now;
+            Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " requested=" + requested +
+                    " input=" + (input != null) + " inputFresh=" + inputFresh);
+        }
+        if (!requested || !inputFresh) return 0;
         TimedPose sample = right ? rightPose : leftPose;
         boolean tracked = fresh(sample, now);
+        if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
+            lastHandTrackedLogNs = now;
+            Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " TRACKED pos=(" +
+                    sample.pose.x + "," + sample.pose.y + "," + sample.pose.z + ")");
+        }
         out[4] = tracked ? 1 : 0;
         poseTimestamp[0] = tracked ? sample.timeNs : 0;
         out[5] = (input.data.buttons & Cv10KitReport.Hand.CONFIRM) != 0 || input.data.trigger > 0 ? 1 : 0;
