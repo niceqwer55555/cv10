@@ -1,0 +1,331 @@
+{
+  "time_zone": "Asia/Hong_Kong",
+  "scope": "One Windows PC, onboard DP Alt Mode on AMD iGPU, original mobile cable C9.49.6, external 5 V, CV10. P40 Pro+ USB debugging for photographs.",
+  "monitor": {
+    "name": "HUAWEIAV03",
+    "pnp_id": "HWV0003",
+    "physical_edid_bytes": 256,
+    "physical_edid_sha256": "55f1e31462b6905922e91b7fa3732f84367175c3319a692a06529e7d23a629fb",
+    "physical_edid_hex_blocks": [
+      "00ffffffffffff0022f6030001000000141b010380502d780a3ce0a05747982712484c0000000101010101010101010101010101010102cf806cc040b4603c08d1043c320000001e02a1806cc040b4603c08f10c3c320000001e000000fc00485541574549415630330a2020000000fd003b5b0f4435000a202020202020019a",
+      "02031242230906078300000065030c0010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000067"
+    ],
+    "fold7_edid_by_connection": {
+      "gen2_direct": {
+        "kernel_monotonic_seconds": "2113283.721919",
+        "bytes": 256,
+        "sha256": "55f1e31462b6905922e91b7fa3732f84367175c3319a692a06529e7d23a629fb"
+      },
+      "original_powered": {
+        "kernel_monotonic_seconds": "2115029.360134",
+        "bytes": 256,
+        "sha256": "55f1e31462b6905922e91b7fa3732f84367175c3319a692a06529e7d23a629fb"
+      }
+    },
+    "block_checksum_residues": [
+      0,
+      0
+    ],
+    "source_mode_dtd": [
+      {
+        "pixels": [
+          3200,
+          1600
+        ],
+        "clock_hz": 529940000,
+        "totals": [
+          3308,
+          1780
+        ]
+      },
+      {
+        "pixels": [
+          3200,
+          1600
+        ],
+        "clock_hz": 412180000,
+        "totals": [
+          3308,
+          1780
+        ]
+      }
+    ],
+    "range_horizontal_khz": [
+      15,
+      68
+    ],
+    "override_test_changed_base_byte_indexes": [
+      116,
+      127
+    ],
+    "override_test_horizontal_max_khz": 161,
+    "override_removed_at": "2026-11-26T03:07:44+08:00"
+  },
+  "windows": {
+    "graphics_outputs": {
+      "dxgi_adapter_0_output_0": "RTX 3090, primary",
+      "dxgi_adapter_1_output_0": "AMD Radeon Graphics, CV10"
+    },
+    "active_signal_at_optical_tests": {
+      "size": [
+        640,
+        480
+      ],
+      "pixel_clock_hz": 25175000,
+      "refresh_hz": [
+        60000,
+        1001
+      ]
+    },
+    "native_gdi_test_70_90": [
+      -2,
+      -2
+    ],
+    "native_ccd_validate_70_90": [
+      1610,
+      1610
+    ],
+    "same_topology_ccd_validate": 0,
+    "amd_custom_timing_writes_70_90": [
+      -1,
+      -1
+    ],
+    "usb_parent": "Microsoft usbccgp; two HID functions enumerated",
+    "pcui_mi00": "03:03 trial: Code 28 before binding. Signed Huawei hwusb_cdcacm then reported Code 39. WinUSB model not selected in that trial.",
+    "pcui_driver": {
+      "setupapi_local_time": "2026-11-26T03:03:21+08:00",
+      "version": "1.0.26.0",
+      "install_section": "PCUI_DevInstall",
+      "postinstall_problem": "0x27 CM_PROB_DRIVER_FAILED_LOAD",
+      "problem_status": "0xC000007B STATUS_INVALID_IMAGE_FORMAT",
+      "binary": "hw_cdcacm.sys",
+      "machine": "AMD64",
+      "section_alignment": "0x80",
+      "INIT_characteristics": "0xE2000020",
+      "installed_and_driverstore_sha256": "5758a0814ca8aa1e7447e1cbdf94352266edeee547ab896fcff97727d8ecde53"
+    }
+  },
+  "steamvr": {
+    "release": "2.18.4",
+    "previous_compositor_error": 422,
+    "previous_compositor_detail": "Invalid adapter output specified! (-1) 887A0002",
+    "nolo_driver": {
+      "file": "driver_huaweicv1pro.dll",
+      "sha256": "dbddd3c4b3dfcdaad953d08a0bea735422af72eda8d53916be28c858b41729c1",
+      "lowVersionDriver_key_rva": "0x8695",
+      "enum_display_devices_call_rva": "0xA592",
+      "HWV0003_match_string_reference_rva": "0xA5C8",
+      "display_window_bounds_function_rva": "0x9850"
+    },
+    "isolated_nolo_run": "03:06:48 driver constructor entered; vrstartup returned 301; next server declined driver after a safe-mode event. Original OpenVR paths and settings byte-identical."
+  },
+  "fold7_lcd_queries": {
+    "powered": {
+      "read_lcd_timeout_local": {
+        "R": "11-25 22:15:09.862",
+        "L": "11-25 22:14:47.662"
+      }
+    },
+    "gen2": {
+      "read_lcd_timeout_local": {
+        "L": "11-25 22:18:42.032",
+        "R": "11-25 22:18:48.201"
+      }
+    }
+  },
+  "camera": [
+    {
+      "capture_time_local": "20261126-024633",
+      "test": "Original EDID, PC source mode",
+      "raw_sha256": "dd0f9c6c0db193998cefb85dbcccf8445982091b1187262c39a235dde901fd62",
+      "observed": "Both optical windows visible. Room reflections; neither L nor R visible."
+    },
+    {
+      "capture_time_local": "20261126-030423",
+      "test": "Range descriptor override, after target-only and iGPU restart",
+      "raw_sha256": "19de6946fc24ff0f32139279fe74e9f25d3eab6c1d3559049e3e19429895f323",
+      "observed": "Both optical windows visible. Room reflections; neither L nor R visible."
+    },
+    {
+      "capture_time_local": "20261126-030544",
+      "test": "Range override, PC source, wear and IMU HID writes",
+      "raw_sha256": "dad3449536f99e1f04942bb6dd46f04c697992eedc4f0c38a36683c27a422cce",
+      "observed": "Both optical windows visible. Room reflections; neither L nor R visible."
+    },
+    {
+      "capture_time_local": "20261126-091941",
+      "test": "After PCUI wake, left/right pattern",
+      "raw_sha256": "4a4b9b5e66a78c789f8d00d92ed4ada7c70b89f2c4d553949dbf2d3f27d50c4d",
+      "observed": "Both lenses show reflections. Neither test glyph is visible."
+    },
+    {
+      "capture_time_local": "20261126-092052",
+      "test": "Full-field magenta",
+      "raw_sha256": "a765f28a741bd4178ef41454d9e85816ad3677a7a5797b717683efa5045456bf",
+      "observed": "Both lenses show reflections. No magenta field is visible."
+    },
+    {
+      "capture_time_local": "20261126-092100",
+      "test": "Full-field green",
+      "raw_sha256": "7b4d94cd57a9fc65273ed0d57d5a5a3bec11bc28e78f29a2431b27bd8dbe7346",
+      "observed": "The same reflections remain visible. No corresponding transition to green."
+    }
+  ],
+  "published_optics": {
+    "dimensions": [
+      750,
+      897
+    ],
+    "sha256": "282fbfe516073f9facbeb0dfc32d69d5b6e4749e8a079f6bb9c4e42ae39a2c83",
+    "description": "Three crops of the same two lenses. Ordered from earliest to latest."
+  },
+  "observer": {
+    "source": "Windows QueryDisplayConfig and enumeration of the headset HID. Every fifth iteration sampled AMD ADL and P40 ADB transport.",
+    "requested_cutoff": "2026-11-26T09:30:00+08:00",
+    "first": "2026-11-26T02:51:47+08:00",
+    "last": "2026-11-26T09:29:41+08:00",
+    "samples": 434,
+    "complete_source_records_sha256": "6e1882d0f0b4b7dcc7f9df61f59af057fb3a300e159b0a87c19ff1cc1712b1f5",
+    "unreadable_source_lines": 0,
+    "maximum_sampling_gap_seconds": 56,
+    "secondary_signal_samples": {
+      "640x480": 434
+    },
+    "primary_signal_samples": {
+      "2560x1440": 434
+    },
+    "both_hid_samples": 434,
+    "amd_dce_samples": {
+      "DCE ret=0 rateEnum=0 active=0 total=4": 1,
+      "DCE ret=0 rateEnum=1 active=1 total=4": 86
+    },
+    "p40_adb_samples": {
+      "device": 87
+    },
+    "display_runs": [
+      {
+        "first": "2026-11-26T02:51:47+08:00",
+        "last": "2026-11-26T03:02:49+08:00",
+        "observations": 13,
+        "state": "DISPLAY5 / desktop 640x480 / signal 640x480 / 60000:1001 Hz"
+      },
+      {
+        "first": "2026-11-26T03:03:44+08:00",
+        "last": "2026-11-26T03:07:25+08:00",
+        "observations": 5,
+        "state": "DISPLAY98 / desktop 640x480 / signal 640x480 / 60000:1001 Hz"
+      },
+      {
+        "first": "2026-11-26T03:08:20+08:00",
+        "last": "2026-11-26T09:29:41+08:00",
+        "observations": 416,
+        "state": "DISPLAY103 / desktop 640x480 / signal 640x480 / 60000:1001 Hz"
+      }
+    ]
+  },
+  "morning_retest": {
+    "pcui_driver": {
+      "time_local": "2026-11-26T09:18:50+08:00",
+      "interface": "headset MI_00",
+      "inf": "winusb.inf",
+      "service": "WINUSB",
+      "device_problem": 0,
+      "reboot": false,
+      "previous_service": "hwusb_cdcacm",
+      "previous_problem": 39
+    },
+    "pcui_after_wake": {
+      "DEVMODEL": "CV10",
+      "MAINVER": "CV10AC10.0.1.357",
+      "GETSOURCE": 1,
+      "TYPECSTATE": 1,
+      "CABLEINFO": "10C094906255+280",
+      "SWITCHSCREEN=1": "^SWITCHSCREEN=1 / OK",
+      "QUERYEXCEPTION": 0
+    },
+    "pcui_usb_interface": {
+      "class_subclass_protocol_hex": [
+        "FF",
+        "13",
+        "12"
+      ],
+      "bulk_out": "01",
+      "bulk_in": "81"
+    },
+    "lcd_query": {
+      "left": {
+        "time_local": "09:27:13",
+        "seconds": 3.011,
+        "reply": "READ LCD timeout!"
+      },
+      "right": {
+        "time_local": "09:27:16",
+        "seconds": 3.01,
+        "reply": "READ LCD timeout!"
+      },
+      "QUERYEXCEPTION_after": 0
+    },
+    "other_pcui_readbacks": {
+      "RUNMODE": "NO PERMISSION",
+      "EARCHECK": "NO PERMISSION"
+    },
+    "esc_event_correlation": {
+      "logs": [
+        "TerminalServices-LocalSessionManager/Operational",
+        "RemoteDesktopServices-RdpCoreTS/Operational"
+      ],
+      "local_windows": [
+        "03:03–03:14",
+        "09:09–09:20"
+      ],
+      "events_in_either_window": 0,
+      "input_source": "unknown"
+    },
+    "ddc_ci_power_vcp_d6_win32_error": {
+      "read_before": 31,
+      "set_on": 31,
+      "read_after": 31
+    },
+    "native_timing_after_wake": {
+      "explicit_ccd_validate_70_90": [
+        1610,
+        1610
+      ],
+      "source_3200x1600_driver_selected_signal": {
+        "requested_refresh_hz": [
+          70,
+          90,
+          0
+        ],
+        "validate_win32": [
+          87,
+          87,
+          0
+        ],
+        "auto_refresh_apply_win32": 0,
+        "actual_source": [
+          640,
+          480
+        ],
+        "actual_target_signal": [
+          640,
+          480
+        ]
+      }
+    },
+    "published_optics": {
+      "filename": "pc-original-cable-morning-optics-20261126.jpg",
+      "sha256": "4d78ff79cfe2de7787744ecb088862705e13c188ffae7c4e8bd94f3d3166b119",
+      "dimensions": [
+        642,
+        806
+      ],
+      "order": [
+        "L/R",
+        "magenta",
+        "green"
+      ],
+      "description": "Identical crops of the two lenses, chronological from top to bottom."
+    }
+  }
+}

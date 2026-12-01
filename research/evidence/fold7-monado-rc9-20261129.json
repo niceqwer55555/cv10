@@ -1,0 +1,94 @@
+{
+  "date_hkt": "2026-11-29",
+  "device": "Galaxy Z Fold7 SM-F9660",
+  "connection": "CV10 original cable with external 5 V/2 A",
+  "monado_commit": "0f2ac0d0cecf8dfddef0fbcff6dfcda79ffd6a69",
+  "apk": "Monado-CV10-0.1.4-rc.9-arm64-v8a.apk",
+  "apk_sha256": "38bf6292272d3587ab2dd45266b1190f0faa3da3d54ffb230cdb3802d0af291b",
+  "signer_sha256": "68365fa0904432aaa86a8904c691f9e6487414dc959786d72831a083b9f23fca",
+  "version_code": 112,
+  "client_apk_sha256": "29ae01ef6a4fea41d67816f7051698f2694ab08ced4c16c02bdd978e62975962",
+  "client": "Unmodified Khronos hello_xr OpenGLES",
+  "xr_session": "FOCUSED",
+  "phone_mode": {
+    "width": 1080,
+    "height": 2520,
+    "hz": 120.0
+  },
+  "cv10_mode": {
+    "width": 3200,
+    "height": 1600,
+    "hz": 90.0
+  },
+  "eye_render_size": [
+    2240,
+    2240
+  ],
+  "left_lens_photo": "fold7-monado-rc9-left-20261129.jpg",
+  "steady_present": {
+    "counts": 1107,
+    "present_rate_hz": 89.977,
+    "sample_windows": 22,
+    "min_shared_timestamps": 67,
+    "interval_ms": {
+      "p10": 8.287,
+      "p50": 8.289,
+      "p90": 16.58,
+      "p95": 16.581,
+      "p99": 16.582,
+      "p100": 16.627
+    }
+  },
+  "initial_present_capture": {
+    "rate_hz": 87.287,
+    "max_timestamp_gap_ms": 256.959
+  },
+  "phone_orientation": [
+    {
+      "rotation": 0,
+      "size": [
+        1080,
+        2520
+      ]
+    },
+    {
+      "rotation": 1,
+      "size": [
+        2520,
+        1080
+      ]
+    },
+    {
+      "rotation": 0,
+      "size": [
+        1080,
+        2520
+      ]
+    }
+  ],
+  "same_hello_xr_process_during_rotation": true,
+  "recording": {
+    "size": [
+      1600,
+      800
+    ],
+    "fps": 30.38923378082234,
+    "frames": 306,
+    "blue_pixels_for_both_eyes_at_three_points": [
+      [
+        6119,
+        6109
+      ],
+      [
+        6212,
+        6104
+      ],
+      [
+        6169,
+        6108
+      ]
+    ]
+  },
+  "cv10_brightness_index": 4,
+  "cv10_imu_samples_at_5_seconds": 5000
+}

@@ -78,12 +78,6 @@ src/xrt/drivers/arduino/device/*.bin
 .gradle/
 /local.properties
 .idea/*
-# .idea/caches
-# .idea/libraries
-# .idea/modules.xml
-# .idea/workspace.xml
-# .idea/navEditor.xml
-# .idea/assetWizardSettings.xml
 .externalNativeBuild
 .cxx
 .settings
@@ -94,8 +88,8 @@ src/xrt/drivers/arduino/device/*.bin
 # Ignore Sourcetrail things
 *.srctrlbm
 *.srctrldb
-*.srctrlprj
-
+*.srctrprj
+.idea/*
 # Ignore clangd things
 .cache/
 
@@ -121,3 +115,9 @@ result/
 # Generated release assets are distributed on GitHub Releases.
 /apk/v*/**
 !/apk/v*/SHA256SUMS.txt
+
+# ---- HUAWEI CV10 EVO guide additions ----
+/.research/
+/华为VR/
+/resources/
+/docs/reference/RT9471-DS9471D-04.pdf

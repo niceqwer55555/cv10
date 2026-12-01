@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f9f8fc">
+    <meta name="description" content="按设备和接线方式配置 HUAWEI VR Glass CV10。安装 Monado CV10，在 Android 上验证有线外显、USB 控制与 OpenXR 出图。">
+    <title>CV10 安卓连接配置教程 · CV10 EVO</title>
+    <link rel="icon" type="image/png" href="./assets/icon.png">
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./guide.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#configure">跳到配置向导</a>
+    <header class="site-header">
+        <div class="frame header-inner">
+            <a class="brand" href="#top" aria-label="CV10 EVO 教程首页">
+                <span class="brand-mark" aria-hidden="true"></span>
+                <span>CV10 EVO</span>
+            </a>
+            <nav class="site-nav" aria-label="站点导航">
+                <a href="#configure">配置教程</a>
+                <a href="#troubleshooting">连接排障</a>
+                <a href="#cable-firmware">线盒工具</a>
+                <a class="repo-link" href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/tree/main">GitHub<span class="repo-label"> 源码</span></a>
+            </nav>
+        </div>
+    </header>
+
+    <main id="top" class="frame">
+        <section class="hero" aria-labelledby="page-title">
+            <div class="hero-copy">
+                <p class="product-line">HUAWEI VR Glass <span aria-hidden="true">/</span> OpenXR</p>
+                <h1 id="page-title">CV10 安卓<span>连接配置教程</span></h1>
+                <p class="hero-description">选好手机和接线方式，跟着向导安装 Monado CV10、授权眼镜，并验证双眼出图和头部追踪。</p>
+                <div class="hero-actions">
+                    <a class="button primary" href="#configure">开始配置</a>
+                    <a class="button light" href="https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.11">查看运行时下载</a>
+                </div>
+            </div>
+            <figure class="hero-visual">
+                <img src="./assets/cv10-hero.webp" width="1200" height="800" alt="" fetchpriority="high">
+                <figcaption>设备示意</figcaption>
+            </figure>
+        </section>
+
+        <section class="requirements" aria-labelledby="requirements-title">
+            <h2 id="requirements-title" class="sr-only">使用前核对</h2>
+            <div class="requirement">
+                <span class="requirement-icon icon-chip" aria-hidden="true"><i></i></span>
+                <div><strong>Android ARM64</strong><span>可安装 APK，兼容 Vulkan</span></div>
+            </div>
+            <div class="requirement">
+                <span class="requirement-icon icon-display" aria-hidden="true"><i></i></span>
+                <div><strong>USB-C 有线外显</strong><span>手机支持 DP Alt Mode</span></div>
+            </div>
+            <div class="requirement">
+                <span class="requirement-icon icon-port" aria-hidden="true"><i></i></span>
+                <div><strong>USB 数据与供电</strong><span>手机能访问眼镜 USB HID</span></div>
+            </div>
+        </section>
+
+        <section id="configure" class="guide-section" aria-labelledby="guide-title">
+            <div class="section-heading">
+                <h2 id="guide-title">配置向导</h2>
+                <p>先用 <code>hello_xr</code> 点亮眼镜，再安装播放器或空间桌面。</p>
+            </div>
+            <noscript><p class="notice">已显示直连的完整步骤。启用 JavaScript 后可切换接法并保存勾选进度。</p></noscript>
+            <div class="guide-layout">
+                <aside class="guide-sidebar" data-enhanced hidden aria-label="配置进度">
+                    <div class="progress-title">
+                        <label for="progress">配置进度</label>
+                        <span id="progress-count">已确认 0 / 8</span>
+                    </div>
+                    <progress id="progress" value="0" max="8"></progress>
+                    <nav aria-label="配置步骤">
+                        <ol class="step-list">
+                            <li><button type="button" data-step="0" aria-controls="device-panel" aria-current="step"><span class="step-number" aria-hidden="true">1</span><span>设备与接线</span></button></li>
+                            <li><button type="button" data-step="1" aria-controls="apps-panel"><span class="step-number" aria-hidden="true">2</span><span>安装软件</span></button></li>
+                            <li><button type="button" data-step="2" aria-controls="access-panel"><span class="step-number" aria-hidden="true">3</span><span>系统与授权</span></button></li>
+                            <li><button type="button" data-step="3" aria-controls="verify-panel"><span class="step-number" aria-hidden="true">4</span><span>验证出图</span></button></li>
+                        </ol>
+                    </nav>
+                    <button class="text-button reset-button" id="reset-progress" type="button">清空勾选</button>
+                    <p id="reset-status" class="sr-only" role="status"></p>
+                </aside>
+
+                <div class="guide-body">
+                    <section class="guide-panel" id="device-panel" aria-labelledby="device-title" data-panel="0">
+                        <h3 id="device-title" tabindex="-1">选择你的设备与接法</h3>
+                        <fieldset class="choice-group" data-enhanced hidden>
+                            <legend>安卓设备</legend>
+                            <div class="options device-options">
+                                <label class="choice">
+                                    <input type="radio" name="device" value="fold7" checked>
+                                    <span><strong>Galaxy Z Fold7</strong><small>Monado CV10 实测</small></span>
+                                </label>
+                                <label class="choice">
+                                    <input type="radio" name="device" value="p40">
+                                    <span><strong>HUAWEI P40 Pro+</strong><small>华为原厂 VR 已验证</small></span>
+                                </label>
+                                <label class="choice">
+                                    <input type="radio" name="device" value="matepad">
+                                    <span><strong>MatePad Pro 11 2024</strong><small>外显兼容性待验证</small></span>
+                                </label>
+                                <label class="choice">
+                                    <input type="radio" name="device" value="other">
+                                    <span><strong>其他安卓设备</strong><small>按机型和系统核对</small></span>
+                                </label>
+                            </div>
+                            <p class="field-note" id="device-note">Fold7 已实测全功能 C-C 直连和原厂线。出现三星外接显示提示时选「已镜像」。</p>
+                        </fieldset>
+                        <fieldset class="choice-group" data-enhanced hidden>
+                            <legend>连接方式</legend>
+                            <div class="options cable-options">
+                                <label class="choice">
+                                    <input type="radio" name="cable" value="direct" checked>
+                                    <span><strong>USB-C 直连</strong><small>首次点亮优先</small></span>
+                                </label>
+                                <label class="choice">
+                                    <input type="radio" name="cable" value="original">
+                                    <span><strong>华为原厂线</strong><small>线盒与辅助供电</small></span>
+                                </label>
+                                <label class="choice">
+                                    <input type="radio" name="cable" value="hub">
+                                    <span><strong>通用 Hub</strong><small>核对眼镜所用端口</small></span>
+                                </label>
+                            </div>
+                        </fieldset>
+                        <div class="connection-preview">
+                            <ol class="connection-path" aria-label="连接路径">
+                                <li id="route-device">Galaxy Z Fold7</li>
+                                <li id="route-cable">全功能 C-C 线</li>
+                                <li>CV10 头显</li>
+                            </ol>
+                            <p id="cable-note">解锁手机，用同时支持视频和 USB 数据的全功能 C-C 线直连，眼镜由手机供电。</p>
+                            <p id="cable-detail" hidden></p>
+                            <a id="cable-link" hidden></a>
+                        </div>
+                        <div class="checks" data-enhanced hidden>
+                            <label><input type="checkbox" data-check="hardware"> 已核对安卓、USB-C 视频输出与 USB 数据能力</label>
+                            <label><input type="checkbox" data-check="connected"> 已按当前接法接好眼镜</label>
+                        </div>
+                    </section>
+
+                    <section class="guide-panel" id="apps-panel" aria-labelledby="apps-title" data-panel="1">
+                        <h3 id="apps-title" tabindex="-1">安装运行时与测试应用</h3>
+                        <p class="panel-intro">把这三个 APK 装到手机上，按 Android 提示允许当前安装来源。</p>
+                        <ul class="download-list">
+                            <li>
+                                <div><strong>Monado CV10</strong><span>v0.1.4-rc.11 · ARM64 完整版</span></div>
+                                <a class="button small light" href="https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.11/Monado-CV10-0.1.4-rc.11-arm64-v8a.apk" aria-label="下载 Monado CV10 APK">下载 APK</a>
+                            </li>
+                            <li>
+                                <div><strong>OpenXR Runtime Broker</strong><span>Khronos · 选择当前运行时</span></div>
+                                <a class="button small light" href="https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.9/Khronos-OpenXR-Runtime-Broker-1.0.0.apk" aria-label="下载 Khronos Runtime Broker APK">下载 APK</a>
+                            </li>
+                            <li>
+                                <div><strong>hello_xr OpenGLES</strong><span>Khronos 1.1.65 · 原版双目样例</span></div>
+                                <a class="button small light" href="https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/download/release-1.1.65/hello_xr-OpenGLES-release-1.1.65.apk" aria-label="下载 hello_xr OpenGLES APK">下载 APK</a>
+                            </li>
+                        </ul>
+                        <p class="field-note link-row">
+                            <a href="https://github.com/RayforLoy/Monado_CV10/releases">运行时发布历史</a>
+                            <a href="https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.11/SHA256SUMS">下载校验值</a>
+                            <a href="https://play.google.com/store/apps/details?id=org.khronos.openxr.runtime_broker">Broker 的 Play 商店页面</a>
+                        </p>
+                        <div class="checks" data-enhanced hidden>
+                            <label><input type="checkbox" data-check="installed"> 已安装 Monado CV10、Broker 和 hello_xr</label>
+                        </div>
+                    </section>
+
+                    <section class="guide-panel" id="access-panel" aria-labelledby="access-title" data-panel="2">
+                        <h3 id="access-title" tabindex="-1">选择运行时并授权眼镜</h3>
+                        <ol class="instruction-list">
+                            <li>
+                                <h4>设置手机的外接显示</h4>
+                                <p id="display-instruction">保持 Fold7 解锁。三星的外接显示弹窗出现时选择「已镜像」，已有 DeX 会话时先切回镜像。</p>
+                            </li>
+                            <li>
+                                <h4>在 Broker 选择 Monado CV10</h4>
+                                <p>从 Monado「设备」页进入 Broker 的 <b>Installed Runtimes</b>，选择 <b>Monado CV10</b>。预览版包名为 <code>org.cv10.monado.out_of_process.launcher_preview</code>。</p>
+                            </li>
+                            <li>
+                                <h4>允许眼镜 USB 访问</h4>
+                                <p>回到「设备」页，允许访问 <b>HUAWEI GLASS HID</b>。分别查看「USB · 已授权」和「CV10 协商输出」。</p>
+                            </li>
+                        </ol>
+                        <p class="notice">全新安装首次打开会检查 Android、Vulkan、USB、DP 与 Broker。以后需要复查时打开「设置 → 诊断 → CV10 兼容性检查」。</p>
+                        <div class="checks" data-enhanced hidden>
+                            <label><input type="checkbox" data-check="runtime"> Broker 当前选择 Monado CV10</label>
+                            <label><input type="checkbox" data-check="usb"> Monado「设备」页显示 USB 已授权</label>
+                            <label><input type="checkbox" data-check="external"> Monado 已显示协商分辨率和刷新率</label>
+                        </div>
+                    </section>
+
+                    <section class="guide-panel" id="verify-panel" aria-labelledby="verify-title" data-panel="3">
+                        <h3 id="verify-title" tabindex="-1">在镜片里验证画面与头动</h3>
+                        <div class="verification">
+                            <div>
+                                <ol class="instruction-list">
+                                    <li><h4>启动 hello_xr</h4><p>先接稳 CV10，再从手机桌面或 Monado 的「应用」页启动 <code>hello_xr</code>。戴上眼镜，让内侧感应窗检测到佩戴。</p></li>
+                                    <li><h4>检查双眼与 IMU</h4><p>确认左右镜片都有蓝色方块。保持手机静止并轻转眼镜，观察场景是否随头部方向更新。</p></li>
+                                </ol>
+                                <p class="field-note" id="display-baseline">Fold7 的成功基线是 3200×1600 @ 90 Hz。实际呈现频率还受手机主屏刷新率影响。</p>
+                            </div>
+                            <figure class="proof-image">
+                                <img src="./assets/fold7-left-lens.webp" width="560" height="420" loading="lazy" alt="Fold7 实测时从 CV10 左镜片拍到的蓝色方块">
+                                <figcaption>Fold7 实拍 · CV10 左镜片</figcaption>
+                            </figure>
+                        </div>
+                        <div class="checks" data-enhanced hidden>
+                            <label><input type="checkbox" data-check="image"> 两只镜片都看得到蓝色方块</label>
+                            <label><input type="checkbox" data-check="tracking"> 手机静止时，场景随眼镜转动更新</label>
+                        </div>
+                        <div class="summary-actions" data-enhanced hidden>
+                            <button class="button light" id="copy-checklist" type="button">复制配置清单</button>
+                            <p id="copy-status" role="status"></p>
+                            <textarea id="clipboard-fallback" readonly rows="5" aria-label="配置清单" hidden></textarea>
+                        </div>
+                    </section>
+
+                    <div class="guide-controls" data-enhanced hidden>
+                        <button class="button light" id="prev-step" type="button">上一步</button>
+                        <span id="step-count" aria-live="polite">第 1 步，共 4 步</span>
+                        <button class="button primary" id="next-step" type="button">下一步</button>
+                        <a class="button primary" id="see-help" href="#troubleshooting" hidden>查看连接排障</a>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="troubleshooting" class="troubleshooting" aria-labelledby="troubleshooting-title">
+            <div class="section-heading">
+                <h2 id="troubleshooting-title">连接排障</h2>
+                <p>在 Monado「设备」页核对 USB 和外显，再用镜片确认实际画面。</p>
+            </div>
+            <div class="faq">
+                <details>
+                    <summary>USB 已授权，仍显示「未检测到外显」</summary>
+                    <div class="faq-content">
+                        <p>检查手机是否支持 DP Alt Mode，保持解锁并允许系统镜像。三星先选「已镜像」。使用 Hub 时，换全功能 C-C 线直接连同一台手机和 CV10，再对照 Monado 的外显状态。</p>
+                        <p>MatePad Pro 11 2024 曾出现有线投屏已启动、Monado 显示 USB 已授权，应用仍未枚举到可用外显。可在「CV10 兼容性检查」同时核对 DP 和外显时序。</p>
+                    </div>
+                </details>
+                <details>
+                    <summary>系统显示有 90 Hz，镜片一直黑</summary>
+                    <div class="faq-content">
+                        <p>检查佩戴感应窗是否被正确触发，并在 Broker 确认选中了 Monado CV10。使用原厂线时可保留手机端与辅助供电，拔下眼镜端约 5 秒后接回，按提示重新允许 USB，再启动样例。用实际镜片画面确认恢复。</p>
+                        <p>rc.11 已修复首次启动时外显窗口可能超时的问题。升级后先接眼镜，再打开原版 <code>hello_xr</code>。如果仍黑屏，记录机型、接法、协商输出和镜片状态。<a href="https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.11">rc.11 发布说明</a></p>
+                    </div>
+                </details>
+                <details>
+                    <summary>没有 USB 授权提示，或控制接口消失</summary>
+                    <div class="faq-content">
+                        <p>确认线材能传 USB 数据。换全功能 C-C 直连重新枚举，打开 Monado「设备」页，确认访问的是 HUAWEI GLASS HID。原厂线还要检查辅助供电和眼镜端是否插紧。</p>
+                    </div>
+                </details>
+                <details>
+                    <summary>画面能亮，转头仍有拖影</summary>
+                    <div class="faq-content">
+                        <p>区分眼镜协商模式和实际呈现频率。Fold7 曾在外显协商 90 Hz 时只实呈约 60 帧/秒。已确认双眼出图后，可在 Monado「设备 → 系统服务」设置 Fold7 高刷。会话高刷在进入和退出时使用 Shizuku，会话期间由 Android 保持设置。</p>
+                        <p><a href="https://github.com/RikkaApps/Shizuku/releases">Shizuku 发布页</a> · <a href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/fold7-openxr-known-issues.md">呈现频率与排查记录</a></p>
+                    </div>
+                </details>
+                <details>
+                    <summary>覆盖安装失败或 Broker 出现多个运行时</summary>
+                    <div class="faq-content">
+                        <p>Android 覆盖安装要求相同包名与签名。先核对现装版本和发布附件，使用同一签名通道。Broker 中选择带 CV10 名称的运行时，预览版包名见向导的「系统与授权」。</p>
+                    </div>
+                </details>
+            </div>
+        </section>
+
+        <section id="cable-firmware" class="firmware-section" aria-labelledby="firmware-title">
+            <div class="section-heading">
+                <h2 id="firmware-title">原厂线固件与升级工具</h2>
+                <p>适用于华为 VR Glass CV10 原厂手机线的 VL105 线盒。升级前先保存这根线自己的固件备份。</p>
+            </div>
+            <div class="firmware-grid">
+                <div class="firmware-panel">
+                    <h3>工具与镜像下载</h3>
+                    <ul class="download-list">
+                        <li>
+                            <div><strong>Windows x64 线盒升级工具</strong><span>导出、预检、烧录及完整回读</span></div>
+                            <a class="button small light" href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/releases/download/cv10-fold7-20261201.1/CV10-Cable-Tool.exe" aria-label="下载 Windows 线盒升级工具 EXE">下载 EXE</a>
+                        </li>
+                        <li>
+                            <div><strong>Android 线盒工具 v1.2</strong><span>用手机读出、备份和更新原厂线</span></div>
+                            <a class="button small light" href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/releases/download/cv10-fold7-20261201.1/CV10-Cable-Tool-Android-v1.2.apk" aria-label="下载 Android 线盒工具 APK">下载 APK</a>
+                        </li>
+                        <li>
+                            <div><strong>C9.53.6 3 A Pin C 版</strong><span>社区修改版 · CRC A5CB · 主机需支持 DP Pin C</span></div>
+                            <a class="button small light" href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/releases/download/cv10-fold7-20261201.1/CV10-cable-C9.53.6-Pin-C.bin" aria-label="下载 C9.53.6 Pin C 固件">下载 BIN</a>
+                        </li>
+                        <li>
+                            <div><strong>C9.53.6 原版参考镜像</strong><span>线盒导出样本 · CRC D0DB</span></div>
+                            <a class="button small light" href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/releases/download/cv10-fold7-20261201.1/CV10-cable-C9.53.6-stock.bin" aria-label="下载 C9.53.6 原版参考镜像">下载 BIN</a>
+                        </li>
+                    </ul>
+                    <p class="field-note link-row">
+                        <a href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/releases/download/cv10-fold7-20261201.1/SHA256SUMS.txt">下载 SHA-256 校验值</a>
+                        <a href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/firmware-update.md#vl105-线缆镜像">查看固件索引</a>
+                    </p>
+                </div>
+                <div class="firmware-panel firmware-instructions">
+                    <h3>在 Windows 上更新</h3>
+                    <ol class="instruction-list">
+                        <li><h4>接线盒并备份</h4><p>拔下眼镜端，把标有「连接手机」的一端插入 Windows 电脑。在工具中选择「导出固件」，保存原镜像。</p></li>
+                        <li><h4>核对镜像和预检</h4><p>核对所选 BIN 的 SHA-256，点「烧录固件」。检查预检给出的当前版本、目标版本和备份路径后再确认。</p></li>
+                        <li><h4>等待完整回读并复测</h4><p>保持连接和供电稳定，等待工具显示完整校验通过。重新连接眼镜并检查画面和头动。回刷时优先使用本线备份。</p></li>
+                    </ol>
+                    <p class="notice">Pin C 版搭配支持 5 V / 3 A 固定档的 PD 电源。接回手机时，先给线盒接辅助供电，再接已解锁的手机。</p>
+                    <a class="field-note" href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/cable.md#windows-图形工具">查看 Windows 工具完整说明</a>
+                </div>
+            </div>
+        </section>
+
+        <section class="after-setup" aria-labelledby="after-setup-title">
+            <div>
+                <h2 id="after-setup-title">点亮后可以试这些应用</h2>
+                <p>沿用 Broker 中的 Monado CV10 选择。</p>
+            </div>
+            <div class="app-links">
+                <a href="https://github.com/RayforLoy/piliplus_monado/releases/tag/cv10-monado-rc6-20261201"><strong>PiliPlus Monado RC6</strong><span>Android 10–14 或 Android 15+ · 头显视频</span></a>
+                <a href="https://github.com/RayforLoy/pocket-xr-cv10/releases/tag/cv10-v1.6.33-monado-rc5"><strong>CV10 Spatial Desk 1.6.33</strong><span>Pocket XR 空间桌面</span></a>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="frame footer-inner">
+            <span>HUAWEI CV10 EVO</span>
+            <div>
+                <a href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/README.md">项目文档</a>
+                <a href="#cable-firmware">原厂线固件</a>
+                <a href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/releases/tag/cv10-fold7-20261201.1">全套下载</a>
+                <a href="https://github.com/RayforLoy/HUAWEI_CV10_EVO/issues">反馈问题</a>
+            </div>
+        </div>
+    </footer>
+</body>
+</html>
