@@ -115,7 +115,7 @@ jobs:
           path: dist
 
       - name: Generate final SHA256SUMS
-        run: (cd dist && sha256sum *.apk *.zip > SHA256SUMS)
+        run: (cd dist && sha256sum *.apk *.zip *.tar.gz > SHA256SUMS)
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -128,12 +128,15 @@ jobs:
 
             全部附件均由本仓库源码编译：普通版双 ABI、full 版（内置 `vendor/cv10-kit-sdk` 定位资产与控制器模型）、Khronos Broker 1.0.0、Windows Gamepad 接收端。详见 [BUILD.md](BUILD.md)。
 
+            `Monado-CV10-<tag>-source.tar.gz` 为对应的完整源码快照（含 `vendor/` 离线资产与模型，附 `BUILD_INFO.txt` 标注 commit），解压后用 `scripts/build-all.sh` 可离线重建全部 Android 产物。
+
             签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。
 
             用 `SHA256SUMS` 核对文件。
           files: |
             dist/*.apk
             dist/*.zip
+            dist/*.tar.gz
             dist/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

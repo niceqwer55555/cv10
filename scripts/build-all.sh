@@ -28,7 +28,7 @@ sha() {
 }
 
 if [ "${1:-}" = "--checksums-only" ]; then
-    (cd "$OUT_DIR" && sha *.apk *.zip > SHA256SUMS 2>/dev/null || sha *.apk > SHA256SUMS)
+    (cd "$OUT_DIR" && sha *.apk *.zip *.tar.gz > SHA256SUMS 2>/dev/null || sha *.apk > SHA256SUMS)
     echo "Wrote $OUT_DIR/SHA256SUMS"
     cat "$OUT_DIR/SHA256SUMS"
     exit 0
@@ -143,8 +143,25 @@ fi
 
 rm -f "$SIGN_KEY"
 
+# ---------- 5) source snapshot (tracked source + vendored offline assets) ----------
+SRC_NAME="Monado-CV10-$TAG-source"
+SRC_STAGE="$OUT_DIR/.source-stage"
+rm -rf "$SRC_STAGE" && mkdir -p "$SRC_STAGE/$SRC_NAME"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    # Exact snapshot of the commit being built; tracked vendor/ assets included.
+    # apk/archive/ holds old release APKs (~265 MB), not source — excluded.
+    git ls-tree -r -z --name-only HEAD | grep -zv '^apk/archive/' | tar --null -T - -cf - | tar -xf - -C "$SRC_STAGE/$SRC_NAME"
+    echo "$TAG (HEAD $(git rev-parse HEAD))" > "$SRC_STAGE/$SRC_NAME/BUILD_INFO.txt"
+else
+    echo "WARNING: not a git repo; archiving working tree (excluding build artifacts)" >&2
+    tar --exclude=.git --exclude=build -cf - . | tar -xf - -C "$SRC_STAGE/$SRC_NAME"
+fi
+tar -czf "$OUT_DIR/$SRC_NAME.tar.gz" -C "$SRC_STAGE" "$SRC_NAME"
+rm -rf "$SRC_STAGE"
+echo "==> Packed source snapshot: $SRC_NAME.tar.gz"
+
 # ---------- checksums ----------
-(cd "$OUT_DIR" && sha *.apk *.zip > SHA256SUMS 2>/dev/null || sha *.apk > SHA256SUMS)
+(cd "$OUT_DIR" && sha *.apk *.zip *.tar.gz > SHA256SUMS 2>/dev/null || sha *.apk > SHA256SUMS)
 echo "==> Done. Artifacts in $OUT_DIR (tag $TAG):"
 ls -lh "$OUT_DIR"
 echo "==> SHA256SUMS:"

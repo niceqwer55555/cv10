@@ -1,6 +1,6 @@
 # 离线一键构建 Monado CV10
 
-本仓库可以**从源码离线构建发布包中的全部附件**。所有构建产物输出到 `build/dist/`，并生成 `SHA256SUMS`。
+本仓库可以**从源码离线构建发布包中的全部附件**。所有构建产物输出到 `build/dist/`，并生成 `SHA256SUMS`（含所有 APK、zip 与源码 tar.gz）。每个 tag 都会附一份 `Monado-CV10-<tag>-source.tar.gz` 完整源码快照，下载解压后即可离线重建。
 
 ## 产物与来源
 
@@ -11,6 +11,7 @@
 | `Monado-CV10-<tag>-full-arm64-v8a.apk` | 同上，附加 `vendor/cv10-kit-sdk` + `vendor/cv10-models` | Linux / macOS |
 | `Khronos-OpenXR-Runtime-Broker-1.0.0.apk` | 同上，`vendor/Khronos-OpenXR-Android-Broker` 源码 | Linux / macOS |
 | `Monado-CV10-Gamepad-Windows-x64.zip` | `scripts/build-gamepad.ps1`（本仓库 `tools/cv10-gamepad` 源码 + vendored NuGet） | Windows |
+| `Monado-CV10-<tag>-source.tar.gz` | `git archive HEAD` 打包的完整源码快照（含 `vendor/` 私有资产、模型、Broker 源码，附 `BUILD_INFO.txt` 标注 tag/commit） | 全部 |
 
 `vendor/` 内的私有资产来源见 `tools/extract-assets/`（其中模型是从已发布 full APK 中原样提取，SHA-256 记录在 `vendor/SHA256SUMS.vendor`）。Broker 源码来自 Khronos 上游 `release-1.0.0`，见 `vendor/Khronos-OpenXR-Android-Broker/SOURCE.md`。
 
