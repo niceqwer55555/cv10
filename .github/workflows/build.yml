@@ -1,0 +1,67 @@
+name: Build Monado CV10 (ARM64)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # glslangValidator is required by the shader CMake targets;
+      # system Eigen provides /usr/share/eigen3/cmake/Eigen3Config.cmake,
+      # which lets build.gradle skip its download-Eigen fallback.
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends glslang-tools libeigen3-dev
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;34.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate local.properties
+        run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+
+      - name: Build outOfProcess ARM64 debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --max-workers 4 \
+            "-PpythonBinary=$(command -v python3)" \
+            "-PeigenCMakeDir=/usr/share/eigen3/cmake" \
+            "-Pcv10Abi=arm64-v8a" \
+            :src:xrt:targets:openxr_android:assembleOutOfProcessDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cv10-arm64-debug
+          path: src/xrt/targets/openxr_android/build/outputs/apk/outOfProcess/debug/*.apk
+          if-no-files-found: error
