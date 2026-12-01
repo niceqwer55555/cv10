@@ -13,7 +13,11 @@ final class Cv10KitCalibration {
     private static final int CHUNK = 0x29;
     private static final int ANDROID = 0x02;
     private static final int WINDOWS = 0x05;
-    private static final int REPLY_TIMEOUT_MS = 600;
+    // Raised from 600ms: after the cable firmware upgrade the kit's HID calibration
+    // replies can take longer, and a too-short window produced intermittent
+    // "calibration chunk N timed out" failures even though all three components
+    // (locator/left/right) are readable when given enough time.
+    private static final int REPLY_TIMEOUT_MS = 3000;
     private static final int MAX_CHUNKS = 64;
     private static final int MAX_CALIBRATION_BYTES = 2048;
     private static final int LOCATOR_IMU = 0x2a0;
