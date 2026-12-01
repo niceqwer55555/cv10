@@ -474,9 +474,11 @@ public final class Cv10KitTrackingService extends Service
 
     private static HandInput updateHand(Cv10KitHands hands, byte[] report, boolean right, long arrival,
             HandInput previous) throws IOException {
-        Cv10KitReport.Hand current = Cv10KitReport.hand(report, right);
+        Cv10KitReport.Hand current = Cv10KitReport.hand(report, right, arrival);
         if (current == null || previous != null && current.deviceNs == previous.data.deviceNs) return previous;
-        // The u32 clock can roll over or reset if a controller reconnects.
+        // The u32 clock can roll over or reset if a controller reconnects. When the firmware
+        // leaves clockTicks stopped, hand() substituted the HID arrival time so the tracker
+        // still receives timestamped samples (its visual PnP does not need device IMU time).
         if (previous == null || current.deviceNs > previous.data.deviceNs || arrival - previous.arrivalNs > STALE_NS) {
             hands.push(current, right);
             return new HandInput(arrival, current);
