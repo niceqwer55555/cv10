@@ -1,0 +1,23 @@
+<resources>
+    <!--
+        Copyright 2020, Collabora, Ltd.
+        SPDX-License-Identifier: BSL-1.0
+    -->
+
+    <!-- Base application theme. -->
+    <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <!-- Customize your theme here. -->
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+        <item name="colorAccent">@color/colorAccent</item>
+    </style>
+    <style name="Cv10HomeTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/cv10_ui_primary</item>
+        <item name="colorOnPrimary">@color/cv10_ui_on_primary</item>
+        <item name="colorSecondaryContainer">@color/cv10_ui_tint</item>
+        <item name="colorOnSecondaryContainer">@color/cv10_ui_ink</item>
+        <item name="colorSurface">@color/cv10_ui_surface</item>
+        <item name="colorOnSurface">@color/cv10_ui_ink</item>
+        <item name="android:windowBackground">@color/cv10_ui_surface</item>
+    </style>
+</resources>

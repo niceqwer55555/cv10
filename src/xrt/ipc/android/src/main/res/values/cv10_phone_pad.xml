@@ -1,0 +1,15 @@
+<resources>
+    <string name="cv10_pad_title">Phone controller</string>
+    <string name="cv10_pad_hint">Aim with your phone. Touch and drag to move the stick.</string>
+    <string name="cv10_pad_touch_zone">Floating stick area</string>
+    <string name="cv10_pad_accessibility">Floating stick area. Touch sets the center. Drag to move or double-tap to click.</string>
+    <string name="cv10_pad_trigger">Trigger</string>
+    <string name="cv10_pad_stick_click">Stick click</string>
+    <string name="cv10_pad_menu">Menu</string>
+    <string name="cv10_pad_center">Center aim</string>
+    <string name="cv10_pad_hide">Hide controller</string>
+    <string name="cv10_pad_layout_title">Phone controller layout</string>
+    <string name="cv10_pad_layout_drag">Drag a control to move it. Drag its corner to resize it.</string>
+    <string name="cv10_pad_layout_reset">Reset</string>
+    <string name="cv10_pad_layout_save">Save</string>
+</resources>

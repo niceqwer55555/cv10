@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_spatial_title">CV10 应用</string>
+    <string name="cv10_spatial_phone_controls">转动手机瞄准，轻触确认\n在中央横滑可翻页\n从任一侧标记向内滑动返回\n从底部标记上滑回首页，上滑后停留一秒可回正</string>
+    <string name="cv10_spatial_cf20_controls">CF20 已连接\n瞄准并按确认键选择\n横滑触控板可翻页\n短按主页键回首页，长按一秒回正</string>
+    <string name="cv10_spatial_controller_waiting">请在 Monado CV10 中启用手机手柄，或唤醒 CF20。</string>
+    <string name="cv10_spatial_opening">正在打开 OpenXR 启动器…</string>
+    <string name="cv10_spatial_usb_retry">允许通过 USB 访问 CV10 后将打开 3D 启动器。轻点这里可重新请求。</string>
+    <string name="cv10_spatial_waiting">正在等待 OpenXR 会话。如出现系统提示，请允许通过 USB 访问 CV10。</string>
+    <string name="cv10_spatial_unavailable">无法打开 OpenXR 启动器。请连接 CV10 并允许 USB 访问，确认 Runtime Broker 选中了 Monado CV10。</string>
+    <string name="cv10_spatial_open_broker">打开 Runtime Broker</string>
+    <string name="cv10_spatial_retry">重试</string>
+    <string name="cv10_spatial_broker_missing">无法打开 OpenXR Runtime Broker。请安装或手动打开 Broker 后选择重试。</string>
+    <string name="cv10_spatial_xr_apps">XR 应用</string>
+    <string name="cv10_spatial_all_apps">全部应用</string>
+    <string name="cv10_spatial_close">关闭</string>
+    <string name="cv10_spatial_previous">上一页</string>
+    <string name="cv10_spatial_next">下一页</string>
+    <string name="cv10_spatial_empty">列表中没有应用</string>
+    <string name="cv10_pocket_preview_cv10_optics">打开 Pocket XR（CV10 光学视场）</string>
+    <string name="cv10_pocket_direct_open">打开 Pocket XR（直接渲染实验）</string>
+    <string name="cv10_pocket_direct_receiving">正在直接接收 Pocket XR 画面。</string>
+    <string name="cv10_pocket_direct_timeout">Pocket XR 未提交直接渲染帧。请使用常规 CV10 光学视场入口重试。</string>
+    <string name="cv10_pocket_phone_off">熄灭手机屏幕以启用 CV10 90 Hz</string>
+    <string name="cv10_pocket_phone_off_summary">Pocket XR 会继续在眼镜上显示。会话结束或达到 10 分钟后，手机屏幕恢复系统控制。</string>
+    <string name="cv10_pocket_phone_off_failed">当前 CV10 会话无法熄灭手机屏幕。</string>
+</resources>

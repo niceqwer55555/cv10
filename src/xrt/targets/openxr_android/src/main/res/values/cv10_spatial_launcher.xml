@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_spatial_title">CV10 Apps</string>
+    <string name="cv10_spatial_phone_controls">Aim the phone and tap to select\nSwipe across the center to change pages\nSwipe inward from a side marker to go back\nSwipe up from the bottom marker to go home, or hold for one second to recenter</string>
+    <string name="cv10_spatial_cf20_controls">CF20 connected\nAim and press Confirm to select\nSwipe the touchpad to change pages\nPress Home to go home, or hold for one second to recenter</string>
+    <string name="cv10_spatial_controller_waiting">Enable the phone controller in Monado CV10 or wake the CF20.</string>
+    <string name="cv10_spatial_opening">Opening the OpenXR launcher…</string>
+    <string name="cv10_spatial_usb_retry">Allow USB access to the CV10 to open the 3D launcher. Tap here to ask again.</string>
+    <string name="cv10_spatial_waiting">Waiting for the OpenXR session. If prompted, allow access to the CV10 over USB.</string>
+    <string name="cv10_spatial_unavailable">The OpenXR launcher could not start. Connect the CV10, allow USB access, and confirm Monado CV10 is selected in the runtime broker.</string>
+    <string name="cv10_spatial_open_broker">Open Runtime Broker</string>
+    <string name="cv10_spatial_retry">Retry</string>
+    <string name="cv10_spatial_broker_missing">OpenXR Runtime Broker is unavailable. Install or open it, then choose Retry.</string>
+    <string name="cv10_spatial_xr_apps">XR apps</string>
+    <string name="cv10_spatial_all_apps">All apps</string>
+    <string name="cv10_spatial_close">Close</string>
+    <string name="cv10_spatial_previous">Previous</string>
+    <string name="cv10_spatial_next">Next</string>
+    <string name="cv10_spatial_empty">No apps in this list</string>
+    <string name="cv10_pocket_preview_cv10_optics">Open Pocket XR at CV10 optical FOV</string>
+    <string name="cv10_pocket_direct_open">Open Pocket XR with direct rendering (experimental)</string>
+    <string name="cv10_pocket_direct_receiving">Receiving Pocket XR frames directly.</string>
+    <string name="cv10_pocket_direct_timeout">Pocket XR sent no direct frames. Open the standard CV10 optical preview to retry.</string>
+    <string name="cv10_pocket_phone_off">Turn off phone panel for CV10 90 Hz</string>
+    <string name="cv10_pocket_phone_off_summary">Pocket XR stays on the glasses. The phone panel returns when the session closes or after 10 minutes.</string>
+    <string name="cv10_pocket_phone_off_failed">The phone panel could not be switched off for this CV10 session.</string>
+</resources>

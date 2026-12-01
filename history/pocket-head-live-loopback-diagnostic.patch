@@ -1,0 +1,33 @@
+diff --git a/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10UsbReader.java b/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10UsbReader.java
+index dc2ba3d..91e6bb0 100644
+--- a/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10UsbReader.java
++++ b/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10UsbReader.java
+@@ -8,2 +8,4 @@ import android.os.SystemClock;
+ import android.util.Log;
++import java.io.IOException;
++import java.net.InetAddress;
+ import java.nio.ByteBuffer;
+@@ -22,2 +24,3 @@ public final class Cv10UsbReader {
+     private ByteBuffer packet;
++    private Cv10PocketHeadLink diagnosticHeadLink;
+     private boolean queued, enabled, proximityEnabled;
+@@ -86,2 +89,11 @@ public final class Cv10UsbReader {
+                 Log.i(TAG,"CV10 IMU enabled, interrupt IN 0x84");
++                if (BuildConfig.DEBUG && BuildConfig.cv10LauncherPreview) {
++                    try {
++                        diagnosticHeadLink = new Cv10PocketHeadLink(InetAddress.getByName("127.0.0.1"),
++                            message -> Log.i("Cv10HeadLiveDiag", message));
++                        Log.i("Cv10HeadLiveDiag", "Loopback TCP listeners ready");
++                    } catch (IOException error) {
++                        Log.e("Cv10HeadLiveDiag", "Could not start loopback TCP listeners", error);
++                    }
++                }
+                 return true;
+@@ -135,2 +147,7 @@ public final class Cv10UsbReader {
+     public void close() {
++        if (diagnosticHeadLink != null) {
++            diagnosticHeadLink.close();
++            diagnosticHeadLink = null;
++            Log.i("Cv10HeadLiveDiag", "Loopback TCP listeners closed");
++        }
+         try {
