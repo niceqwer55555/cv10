@@ -23,6 +23,9 @@ final class Cv10KitHands implements AutoCloseable {
     private static final String CONFIG = "hand-config.bin";
     private static final String CONFIG_HASH = "75de7b935b0ac46b9cd32542aaaf62df806ef129b3146356cce11617ae8bdec3";
     private static final String MODEL = "SDmmm1_fp16_480_640.om";
+    // The bundled libVR6Dof.so is patched to look for the model here instead of the OEM
+    // package's scoped-storage directory, which our app cannot write or read.
+    private static final String MODEL_PUBLIC_DIR = "/sdcard/cv10/";
     private static final long APK_LIMIT = 512L * 1024 * 1024;
     private static final String[][] ASSETS = {
         {"libc++_shared.so", "d5d0588bbc3c1c8f25b890ba6a97694dc8fe3d4dce7fbc5204107c1342034282"},
@@ -30,7 +33,7 @@ final class Cv10KitHands implements AutoCloseable {
         {"libhiai.so", "5596e3b365a92bc0d837b33cb95a18a9487106b5056c784f77209e6917ab6d25"},
         {"libhcl.so", "0a1c66da42f48bbede3a5f63f4db5c89687dec9916199e088ef405fd77d1a5dc"},
         {"libhiai_hcl_model_runtime.so", "3adb6242e85ab575fe3bf91e0284b1f705af099e6963d8e64a2a015667cb8103"},
-        {"libVR6Dof.so", "92020423ca33b2bf7aa147db64dfc0449aaac926d8273c6f7d595440fea49aee"},
+        {"libVR6Dof.so", "081c1f57a1f5576c50c35423dc106be932e069a8fa383b5e6cc6b3945c576d98"},
         {MODEL, "46977ccfdc5ad935e30d42962b79cbd252b76bd3856dfd9c6151ff062f7f7aeb"},
     };
 
@@ -134,6 +137,37 @@ final class Cv10KitHands implements AutoCloseable {
         return stored;
     }
 
+    /**
+     * libVR6Dof.so opens the HiAI model from a hardcoded public path. Copy the verified
+     * private copy there so the native detector actually finds it; scoped storage used to
+     * block the OEM-package path, hence the patched library points at /sdcard/cv10/.
+     */
+    private static void stagePublicModel(Context context, File source) throws IOException {
+        File targetDir = new File(MODEL_PUBLIC_DIR);
+        File target = new File(targetDir, MODEL);
+        if (target.isFile() && target.length() == source.length()) {
+            verify(target, "46977ccfdc5ad935e30d42962b79cbd252b76bd3856dfd9c6151ff062f7f7aeb");
+            return;
+        }
+        if (!targetDir.isDirectory() && !targetDir.mkdirs()) {
+            throw new IOException("Could not create " + MODEL_PUBLIC_DIR);
+        }
+        File staged = File.createTempFile("cv10-model-", ".tmp", targetDir);
+        try {
+            try (java.io.InputStream input = new FileInputStream(source);
+                    FileOutputStream output = new FileOutputStream(staged)) {
+                byte[] buffer = new byte[65536];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.getFD().sync();
+            }
+            verify(staged, "46977ccfdc5ad935e30d42962b79cbd252b76bd3856dfd9c6151ff062f7f7aeb");
+            if (!staged.renameTo(target)) throw new IOException("Could not stage public AI model.");
+        } finally {
+            staged.delete();
+        }
+    }
+
     static byte[] template(Context context) throws IOException {
         return Files.readAllBytes(require(context, CONFIG, CONFIG_HASH).toPath());
     }
@@ -144,6 +178,7 @@ final class Cv10KitHands implements AutoCloseable {
         }
         File folder = directory(context);
         for (String[] asset : ASSETS) require(context, asset[0], asset[1]);
+        stagePublicModel(context, new File(folder, MODEL));
         if (parameters.length != Cv10KitHandParameters.SIZE) throw new IOException("Hand configuration must be 7224 bytes.");
         try {
             System.loadLibrary("cv10-kit-slam");
