@@ -97,22 +97,45 @@ jobs:
           done
 
       - name: Align and sign release APKs
+        env:
+          CV10_KEYSTORE_BASE64: ${{ secrets.CV10_KEYSTORE_BASE64 }}
+          CV10_KEYSTORE_PASSWORD: ${{ secrets.CV10_KEYSTORE_PASSWORD }}
+          CV10_KEY_ALIAS: ${{ secrets.CV10_KEY_ALIAS }}
+          CV10_KEY_PASSWORD: ${{ secrets.CV10_KEY_PASSWORD }}
         run: |
           BT="$ANDROID_HOME/build-tools/36.0.0"
-          keytool -genkeypair -keystore ci-release.jks -alias androiddebugkey \
-            -storepass android -keypass android -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+          if [ -n "$CV10_KEYSTORE_BASE64" ]; then
+            # Official signing certificate supplied via repository secrets.
+            echo "$CV10_KEYSTORE_BASE64" | base64 -d > signing.jks
+            KS="signing.jks"
+            KS_PASS="pass:$CV10_KEYSTORE_PASSWORD"
+            KS_ALIAS="$CV10_KEY_ALIAS"
+            KEY_PASS_VALUE="${CV10_KEY_PASSWORD:-$CV10_KEYSTORE_PASSWORD}"
+            KEY_PASS="pass:$KEY_PASS_VALUE"
+            echo "Signing with official keystore from secrets"
+          else
+            # Fallback: ephemeral debug key when no certificate is configured.
+            keytool -genkeypair -keystore signing.jks -alias androiddebugkey \
+              -storepass android -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+            KS="signing.jks"
+            KS_PASS="pass:android"
+            KS_ALIAS="androiddebugkey"
+            KEY_PASS="pass:android"
+            echo "No keystore secret configured; using temporary debug key"
+          fi
           mkdir -p dist
           for abi in arm64-v8a armeabi-v7a; do
             name="Monado-CV10-$TAG-$abi.apk"
             "$BT/zipalign" -f -P 16 4 "release-$abi-unsigned.apk" "aligned-$abi.tmp.apk"
-            "$BT/apksigner" sign --ks ci-release.jks --ks-key-alias androiddebugkey \
-              --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
+            "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
+              --ks-pass "$KS_PASS" --key-pass "$KEY_PASS" --v4-signing-enabled false \
               --out "dist/$name" "aligned-$abi.tmp.apk"
-            "$BT/apksigner" verify --verbose "dist/$name" > "dist/$name.signature.txt"
+            "$BT/apksigner" verify --verbose --print-certs "dist/$name" > "dist/$name.signature.txt"
             "$BT/zipalign" -c -P 16 4 "dist/$name"
             rm -f "aligned-$abi.tmp.apk"
           done
+          rm -f signing.jks
 
       # The full build embeds proprietary 6DoF kit libraries that are not in
       # the public source tree, so it cannot be reproduced in CI. Reuse the
