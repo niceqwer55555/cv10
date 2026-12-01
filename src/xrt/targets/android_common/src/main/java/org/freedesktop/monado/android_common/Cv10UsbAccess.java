@@ -12,9 +12,18 @@ public final class Cv10UsbAccess {
     private Cv10UsbAccess() {}
 
     public static UsbDevice find(UsbManager manager) {
+        return find(manager, 0x107e);
+    }
+
+    /** The 6DoF locator kit (OV580) uses a different product id than the glasses. */
+    public static UsbDevice findKit(UsbManager manager) {
+        return find(manager, 0x3a09);
+    }
+
+    private static UsbDevice find(UsbManager manager, int productId) {
         if (manager == null) return null;
         for (UsbDevice d : manager.getDeviceList().values()) {
-            if (d.getVendorId() == 0x12d1 && d.getProductId() == 0x107e) return d;
+            if (d.getVendorId() == 0x12d1 && d.getProductId() == productId) return d;
         }
         return null;
     }

@@ -63,13 +63,17 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private var queryAgain = false
     private var displayedStatus = ""
     private var promptedGlass: Int? = null
+    private var promptedKit: Int? = null
     private var authorizingServices = false
     private val dm by lazy { getSystemService(DisplayManager::class.java) }
     private val usb by lazy { getSystemService(UsbManager::class.java) }
     private val refreshUi by lazy { Cv10RatePage(this) { displayedStatus = ""; if (isResumed) notifyDevice() } }
     private val changes = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) promptedGlass = null
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                promptedGlass = null
+                promptedKit = null
+            }
             notifyDevice()
         }
     }
@@ -272,6 +276,17 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         if (isResumed && checked && active == packageName && glass != null && !allowed && promptedGlass != glass.deviceId) {
             promptedGlass = glass.deviceId
             Cv10UsbAccess.request(this,usb,glass)
+        }
+        // The 6DoF locator kit is a separate USB device. Granting it here makes
+        // sixDofCapable() true at session start, so the 6DoF controllers are
+        // created without the user visiting the Kit page first. USB permission
+        // is per-uid: after an app update the uid changes and must be re-granted.
+        val kit = Cv10UsbAccess.findKit(usb)
+        if (kit == null) promptedKit = null
+        if (isResumed && checked && active == packageName && kit != null && !usb.hasPermission(kit) &&
+                promptedKit != kit.deviceId) {
+            promptedKit = kit.deviceId
+            Cv10UsbAccess.request(this,usb,kit)
         }
         val state = listOf(overlayAllowed,volumeKeys,refresh,authorizingServices,recordLabel,
             checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,output).joinToString("|")
