@@ -3,15 +3,17 @@ name: Build Monado CV10
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  # ---------- Android side: 3 APKs + Khronos Broker, built offline from source ----------
+  build-android:
     runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,9 +31,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      # glslangValidator is required by the shader CMake targets;
-      # system Eigen provides /usr/share/eigen3/cmake/Eigen3Config.cmake,
-      # which lets build.gradle skip its download-Eigen fallback.
       - name: Install native build tools
         run: |
           sudo apt-get update
@@ -40,142 +39,96 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # The action's default packages include the retired "tools" package,
-          # which makes sdkmanager exit 1 on current runners. Keep only valid
-          # packages here; the project-pinned ones are installed in the next step.
           packages: "platform-tools"
 
       - name: Install Android SDK components
         run: |
           sdkmanager --install \
             "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;34.0.0" \
-            "build-tools;36.0.0" \
+            "platforms;android-35" "platforms;android-36" \
+            "build-tools;34.0.0" "build-tools;36.0.0" \
             "ndk;26.3.11579264" \
             "cmake;3.22.1"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Generate local.properties
-        run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-
       - name: Generate timestamp tag
-        run: echo "TAG=cv10-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
+        id: tag
+        run: echo "tag=cv10-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
 
-      - name: Build outOfProcess ARM64 debug APK
-        run: |
-          chmod +x ./gradlew
-          ./gradlew --no-daemon --max-workers 4 \
-            "-PpythonBinary=$(command -v python3)" \
-            "-PeigenCMakeDir=/usr/share/eigen3/cmake" \
-            "-Pcv10Abi=arm64-v8a" \
-            :src:xrt:targets:openxr_android:assembleOutOfProcessDebug
+      - name: Verify vendored assets
+        run: (cd vendor && sha256sum -c SHA256SUMS.vendor)
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: cv10-arm64-debug
-          path: src/xrt/targets/openxr_android/build/outputs/apk/outOfProcess/debug/*.apk
-          if-no-files-found: error
-
-      # Mirrors scripts/build-cv10-apks.ps1: one unsigned release APK per ABI,
-      # then zipalign (16 KiB pages) + apksigner with a generated debug key.
-      # cv10LauncherPreview=true matches the published preview package name.
-      - name: Build release APKs (arm64-v8a, armeabi-v7a)
-        run: |
-          chmod +x ./gradlew
-          for abi in arm64-v8a armeabi-v7a; do
-            ./gradlew --no-daemon --max-workers 4 \
-              "-PpythonBinary=$(command -v python3)" \
-              "-PeigenCMakeDir=/usr/share/eigen3/cmake" \
-              "-Pcv10LauncherPreview=true" \
-              "-Pcv10Abi=$abi" \
-              :src:xrt:targets:openxr_android:packageOutOfProcessRelease
-            cp src/xrt/targets/openxr_android/build/outputs/apk/outOfProcess/release/openxr_android-outOfProcess-release-unsigned.apk "release-$abi-unsigned.apk"
-          done
-
-      - name: Align and sign release APKs
+      - name: Build all Android artifacts
         env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          TAG: ${{ steps.tag.outputs.tag }}
           CV10_KEYSTORE_BASE64: ${{ secrets.CV10_KEYSTORE_BASE64 }}
           CV10_KEYSTORE_PASSWORD: ${{ secrets.CV10_KEYSTORE_PASSWORD }}
           CV10_KEY_ALIAS: ${{ secrets.CV10_KEY_ALIAS }}
           CV10_KEY_PASSWORD: ${{ secrets.CV10_KEY_PASSWORD }}
-        run: |
-          BT="$ANDROID_HOME/build-tools/36.0.0"
-          if [ -n "$CV10_KEYSTORE_BASE64" ]; then
-            # Official signing certificate supplied via repository secrets.
-            echo "$CV10_KEYSTORE_BASE64" | base64 -d > signing.jks
-            KS="signing.jks"
-            KS_PASS="pass:$CV10_KEYSTORE_PASSWORD"
-            KS_ALIAS="$CV10_KEY_ALIAS"
-            KEY_PASS_VALUE="${CV10_KEY_PASSWORD:-$CV10_KEYSTORE_PASSWORD}"
-            KEY_PASS="pass:$KEY_PASS_VALUE"
-            echo "Signing with official keystore from secrets"
-          else
-            # Fallback: ephemeral debug key when no certificate is configured.
-            keytool -genkeypair -keystore signing.jks -alias androiddebugkey \
-              -storepass android -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-            KS="signing.jks"
-            KS_PASS="pass:android"
-            KS_ALIAS="androiddebugkey"
-            KEY_PASS="pass:android"
-            echo "No keystore secret configured; using temporary debug key"
-          fi
-          mkdir -p dist
-          for abi in arm64-v8a armeabi-v7a; do
-            name="Monado-CV10-$TAG-$abi.apk"
-            "$BT/zipalign" -f -P 16 4 "release-$abi-unsigned.apk" "aligned-$abi.tmp.apk"
-            "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
-              --ks-pass "$KS_PASS" --key-pass "$KEY_PASS" --v4-signing-enabled false \
-              --out "dist/$name" "aligned-$abi.tmp.apk"
-            "$BT/apksigner" verify --verbose --print-certs "dist/$name" > "dist/$name.signature.txt"
-            "$BT/zipalign" -c -P 16 4 "dist/$name"
-            rm -f "aligned-$abi.tmp.apk"
-          done
-          rm -f signing.jks
+        run: ./scripts/build-all.sh
 
-      # The full build embeds proprietary 6DoF kit libraries that are not in
-      # the public source tree, so it cannot be reproduced in CI. Reuse the
-      # upstream rc.9 asset verbatim, together with theBroker and gamepad zip.
-      - name: Fetch upstream prebuilt assets
-        run: |
-          BASE="https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.9"
-          curl -fsSL -o "dist/Monado-CV10-0.1.4-rc.9-full-arm64-v8a.apk" \
-            "$BASE/Monado-CV10-0.1.4-rc.9-full-arm64-v8a.apk"
-          curl -fsSL -o "dist/Khronos-OpenXR-Runtime-Broker-1.0.0.apk" \
-            "$BASE/Khronos-OpenXR-Runtime-Broker-1.0.0.apk"
-          curl -fsSL -o "dist/Monado-CV10-Gamepad-Windows-x64.zip" \
-            "$BASE/Monado-CV10-Gamepad-Windows-x64.zip"
-
-      - name: Generate SHA256SUMS
-        run: |
-          (cd dist && sha256sum *.apk *.zip > SHA256SUMS)
-          cat dist/SHA256SUMS
-          ls -lh dist
-
-      - name: Upload release artifacts
+      - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: cv10-release-${{ env.TAG }}
-          path: dist/*
+          name: android-artifacts
+          path: build/dist/**
           if-no-files-found: error
 
+  # ---------- Windows side: gamepad receiver zip from source ----------
+  build-gamepad:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build gamepad zip
+        run: pwsh ./scripts/build-gamepad.ps1
+
+      - name: Upload gamepad zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamepad-artifact
+          path: build/dist/Monado-CV10-Gamepad-Windows-x64.zip
+          if-no-files-found: error
+
+  # ---------- Release: merge all artifacts and publish with a timestamped tag ----------
+  release:
+    needs: [build-android, build-gamepad]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android-artifacts
+          path: dist
+
+      - name: Download gamepad zip
+        uses: actions/download-artifact@v4
+        with:
+          name: gamepad-artifact
+          path: dist
+
+      - name: Generate final SHA256SUMS
+        run: (cd dist && sha256sum *.apk *.zip > SHA256SUMS)
+
       - name: Create GitHub Release
-        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.TAG }}
-          name: Monado CV10 ${{ env.TAG }}
+          tag_name: ${{ needs.build-android.outputs.tag }}
+          name: Monado CV10 ${{ needs.build-android.outputs.tag }}
           generate_release_notes: true
           body: |
-            自动构建产物，时间戳 tag `${{ env.TAG }}`。
+            从源码离线构建的 Monado CV10 产物，时间戳 tag `${{ needs.build-android.outputs.tag }}`。
 
-            - `Monado-CV10-<tag>-arm64-v8a.apk` / `-armeabi-v7a.apk`：从本仓库源码构建的 Preview 包（`org.cv10.monado.out_of_process.launcher_preview`），使用 CI 临时 debug 密钥签名，16 KiB 对齐。
-            - `Monado-CV10-0.1.4-rc.9-full-arm64-v8a.apk`：原样搬运自上游 rc.9 的完整版（内置原厂 6DoF 私有资产，公开源码无法重建）。
-            - `Khronos-OpenXR-Runtime-Broker-1.0.0.apk`、`Monado-CV10-Gamepad-Windows-x64.zip`：原样搬运自上游 rc.9。
+            全部附件均由本仓库源码编译：普通版双 ABI、full 版（内置 `vendor/cv10-kit-sdk` 定位资产与控制器模型）、Khronos Broker 1.0.0、Windows Gamepad 接收端。详见 [BUILD.md](BUILD.md)。
+
+            签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。
 
             用 `SHA256SUMS` 核对文件。
           files: |

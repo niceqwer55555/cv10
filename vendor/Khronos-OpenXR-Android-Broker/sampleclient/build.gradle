@@ -1,0 +1,55 @@
+// Copyright 2020-2025, Collabora, Ltd.
+// SPDX-License-Identifier: BSL-1.0
+
+plugins {
+    alias libs.plugins.android.application
+    alias libs.plugins.spotless
+}
+
+android {
+    namespace = 'org.khronos.openxr.sampleclient'
+    compileSdkVersion = 36
+
+    defaultConfig {
+        applicationId "org.khronos.openxr.sampleclient"
+        minSdkVersion 24
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation libs.androidx.appcompat
+    implementation libs.androidx.constraintlayout
+    implementation libs.material
+    implementation project(':utils')
+}
+
+spotless {
+    java {
+        target 'src/main/java/**/*.java'
+        // apply a specific flavor of google-java-format.
+        googleJavaFormat().aosp().reflowLongStrings()
+        // fix formatting of type annotations.
+        formatAnnotations()
+    }
+
+    kotlin {
+        target 'src/main/java/**/*.kt'
+        // Use ktfmt(https://github.com/facebook/ktfmt) as the default Kotlin formatter.
+        ktfmt().kotlinlangStyle()
+    }
+}

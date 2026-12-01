@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2021, GitHub
+# SPDX-FileCopyrightText: 2023, The Khronos Group Inc.
+# SPDX-License-Identifier: CC0-1.0
+# From https://github.com/github/gitignore/blob/218a941be92679ce67d0484547e3e142b2f5f6f0/Android.gitignore
+
+# Trademark assets for official builds, must not be checked in to this tree.
+installable_runtime_broker/src/release/
+installable_runtime_broker/src/official/
+
+.*
+!.git-blame-ignore-revs
+!.gitignore
+!.gitlab-ci/
+!.gitlab-ci.yml
+!.mailmap
+!.reuse/
+
+# Built application files
+*.apk
+*.aar
+*.ap_
+*.aab
+
+# Files for the ART/Dalvik VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated files
+bin/
+gen/
+out/
+
+# Gradle files
+.gradle/
+build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+!.gitlab-ci/local.properties
+
+# Log Files
+*.log
+
+# Android Studio Navigation editor temp files
+.navigation/
+
+# Android Studio captures folder
+captures/
+
+# IntelliJ
+*.iml
+.idea/
+
+# Keystore files
+*.jks
+*.keystore
+
+# External native build folder generated in Android Studio 2.2 and later
+.externalNativeBuild
+.cxx/
+
+# Version control
+vcs.xml
+
+# lint
+lint/intermediates/
+lint/generated/
+lint/outputs/
+lint/tmp/
+# lint/reports/
+
+# Android Profiling
+*.hprof

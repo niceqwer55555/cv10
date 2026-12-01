@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Copyright 2020-2023, Collabora, Ltd.
+        SPDX-License-Identifier: BSL-1.0
+    -->
+
+    <permission
+        android:name="org.khronos.openxr.permission.OPENXR_SYSTEM"
+        android:description="@string/permdesc_openxr"
+        android:label="@string/permlab_openxr"
+        android:permissionGroup="org.khronos.openxr.permission-group.OPENXR"
+        android:protectionLevel="normal" />
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true">
+        <provider
+            android:name="org.khronos.openxr.system_runtime_broker.SystemRuntimeBroker"
+            android:authorities="org.khronos.openxr.system_runtime_broker"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="org.khronos.openxr.permission.OPENXR_SYSTEM" />
+    </application>
+
+</manifest>

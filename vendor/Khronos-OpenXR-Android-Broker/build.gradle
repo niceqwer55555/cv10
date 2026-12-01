@@ -1,0 +1,37 @@
+// Copyright 2020-2025, Collabora, Ltd.
+// SPDX-License-Identifier: BSL-1.0
+
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+plugins {
+    alias libs.plugins.android.application apply false
+    alias libs.plugins.android.library apply false
+
+    alias libs.plugins.kotlin.android apply false
+    alias libs.plugins.kotlin.kapt apply false
+    alias libs.plugins.hilt.android apply false
+
+    alias libs.plugins.spotless
+    alias libs.plugins.aboutLibraries apply false
+}
+
+spotless {
+    format 'misc', {
+        // define the files to apply `misc` to
+        target '*.gradle', '*.md', '.gitignore'
+
+        // define the steps to apply to those files
+        trimTrailingWhitespace()
+        leadingTabsToSpaces(4)
+        endWithNewline()
+    }
+
+    predeclareDeps()
+}
+
+spotlessPredeclare {
+    // Use default version of google-java-format - specific flavor chosen in module builds
+    java { googleJavaFormat() }
+    // Use ktfmt(https://github.com/facebook/ktfmt) as the default Kotlin formatter.
+    kotlin { ktfmt() }
+}

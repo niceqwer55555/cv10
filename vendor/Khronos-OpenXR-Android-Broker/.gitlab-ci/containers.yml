@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: CC0-1.0
+# SPDX-FileCopyrightText: 2018-2024 Collabora, Ltd. and the Monado contributors
+
+###############################################
+#          GENERATED - DO NOT EDIT            #
+# see .gitlab-ci/containers.yml.jinja instead #
+###############################################
+
+variables:
+  FDO_UPSTREAM_REPO: monado/utilities/openxr-android-broker
+
+include:
+  - project: "freedesktop/ci-templates"
+    ref: 185ede0e9b9b1924b92306ab8b882a6294e92613
+    file:
+      - "/templates/debian.yml"
+  - local: .gitlab-ci/ci-rules.yml
+
+
+
+# Variables for build and usage of Debian android-sdk image
+.monado.variables.debian:android-sdk:
+  variables:
+    FDO_DISTRIBUTION_VERSION: "bookworm"
+    FDO_DISTRIBUTION_TAG: "20240726"
+    FDO_REPO_SUFFIX: android
+
+###
+# Container prep jobs
+# Make Debian android-sdk image
+debian:android-sdk:container_prep:
+  stage: container_prep
+  extends:
+    - .container-rules
+    - .monado.variables.debian:android-sdk
+    - .fdo.container-build@debian # from ci-templates
+  variables:
+    FDO_DISTRIBUTION_PACKAGES: 'ca-certificates cmake curl default-jdk-headless git glslang-tools ninja-build pkg-config python3 scrypt sq unzip wget xz-utils'
+    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/android_container_prep.sh'
+
+###
+# Container usage base jobs
+
+# Base for using Debian android-sdk image
+.monado.image.debian:android-sdk:
+  extends:
+    - .build-rules
+    - .monado.variables.debian:android-sdk
+    - .fdo.suffixed-image@debian # from ci-templates
+
+  before_script:
+    # For caching gradle stuff
+    - export GRADLE_USER_HOME=`pwd`/.gradlehome
+    - cp .gitlab-ci/local.properties .
+
+  variables:
+    GRADLE_ARGS: "-Porg.gradle.daemon=false "
+  cache:
+    paths:
+      - .gradlehome/wrapper
+      - .gradlehome/caches
+

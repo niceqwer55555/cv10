@@ -3,9 +3,16 @@ param([Parameter(Mandatory)][string]$OutDir, [string]$ClientPackage)
 $ErrorActionPreference = 'Stop'
 $out = (New-Item -ItemType Directory -Path $OutDir -Force).FullName
 $tmp = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()))).FullName
+# Prefer the vendored NuGet package for fully offline builds; fall back to
+# downloading it only when no local copy is present.
+$localPackage = Join-Path $PSScriptRoot 'vendor/nefarius.vigem.client.1.21.256.nupkg'
 if (!$ClientPackage) {
-    $ClientPackage = Join-Path $tmp 'client.nupkg'
-    Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/nefarius.vigem.client/1.21.256/nefarius.vigem.client.1.21.256.nupkg' -OutFile $ClientPackage
+    if (Test-Path -LiteralPath $localPackage -PathType Leaf) {
+        $ClientPackage = $localPackage
+    } else {
+        $ClientPackage = Join-Path $tmp 'client.nupkg'
+        Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/nefarius.vigem.client/1.21.256/nefarius.vigem.client.1.21.256.nupkg' -OutFile $ClientPackage
+    }
 }
 if ((Get-FileHash $ClientPackage).Hash -ne 'FF460031B33E0882CD1166FE2D072D0FE97578480C61ED85DCCFA6C930FDB55E') { throw 'Unexpected ViGEm.Client package digest' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

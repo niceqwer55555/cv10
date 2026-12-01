@@ -8,4 +8,4 @@
 
 ## 构建与离线校验
 
-在 Windows 安装 .NET Framework 4.8 Developer Pack，运行 `./build.ps1 -OutDir ./out`。可用 `-ClientPackage` 指定官方 NuGet 1.21.256 的离线副本。执行 `MonadoCV10Gamepad.exe --self-test` 可校验协议固定向量、篡改和重放检测，无需手机、驱动或网络。发送端和接收端通过随机挑战以及逐帧 HMAC-SHA256 验证配对，配对密钥仅适合在个人局域网使用。依赖的客户端库按 MIT 许可分发，见 ViGEm-LICENSE.txt。
+在 Windows 安装 .NET Framework 4.8 Developer Pack，运行 `./build.ps1 -OutDir ./out`。仓库已在 `vendor/nefarius.vigem.client.1.21.256.nupkg` 附带官方 NuGet 1.21.256 副本（SHA-256 `ff460031b33e0882cd1166fe2d072d0fe97578480c61ed85dccfa6c930fdb55e`），build.ps1 默认优先使用它，**无需网络**；只有该副本缺失时才会联网下载。也可用 `-ClientPackage` 显式指定其他副本。执行 `MonadoCV10Gamepad.exe --self-test` 可校验协议固定向量、篡改和重放检测，无需手机、驱动或网络。发送端和接收端通过随机挑战以及逐帧 HMAC-SHA256 验证配对，配对密钥仅适合在个人局域网使用。依赖的客户端库按 MIT 许可分发，见 ViGEm-LICENSE.txt。
