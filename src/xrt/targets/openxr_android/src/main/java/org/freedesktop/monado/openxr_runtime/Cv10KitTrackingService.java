@@ -35,6 +35,11 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     private static final long INPUT_TIMEOUT_NS = 5_000_000_000L;
 
     private static volatile Thread trackingWorker;
+    // Set when the stock SLAM module fails to create a session on this device
+    // (e.g. missing vendor hivrar HAL). sixDofCapable() then reports false so
+    // the runtime falls back to the USB-IMU 3DoF path instead of sticking to a
+    // 6DoF session that can never produce head or hand poses.
+    private static volatile boolean slamUnavailable;
     private static volatile String status = "OpenXR locator tracking is stopped.";
     private static volatile TimedPose latest;
     private static volatile boolean trackingHands;
@@ -84,6 +89,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
      * runtime can prefer 6DoF controllers without a manual UI tap.
      */
     static boolean sixDofCapable(Context context) {
+        if (slamUnavailable) return false;
         if (!Cv10KitSlam.available(context) || !Cv10KitHands.configured(context)) return false;
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return false;
         UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
@@ -231,6 +237,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                         cameras[0], imu, left, right);
             }
             try (Cv10KitSlam slam = new Cv10KitSlam(this, parameters)) {
+                slamUnavailable = false;
                 try (Cv10KitHands hands = useHands ? new Cv10KitHands(this, handsParameters) : null) {
                     status = hands == null ? "Starting external Y8 camera for OpenXR head tracking…"
                             : "Hand tracker loaded. Starting external Y8 camera…";
@@ -241,7 +248,17 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         } catch (InterruptedException stopped) {
             job.interrupt();
         } catch (IOException | RuntimeException failure) {
-            if (!job.isInterrupted()) status = "OpenXR locator tracking failed: " + failure.getMessage();
+            if (!job.isInterrupted()) {
+                String message = String.valueOf(failure.getMessage());
+                status = "OpenXR locator tracking failed: " + message;
+                // The stock SLAM module cannot create a session on this device
+                // (missing vendor hivrar HAL). This is permanent for this boot,
+                // so let the runtime fall back to 3DoF controllers.
+                if (message.contains("SLAM module could not create a session") ||
+                        message.contains("SLAM init") || message.contains("SLAM start")) {
+                    slamUnavailable = true;
+                }
+            }
         } finally {
             latest = null;
             clearHands();
