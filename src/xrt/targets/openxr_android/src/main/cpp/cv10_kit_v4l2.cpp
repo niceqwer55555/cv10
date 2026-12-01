@@ -224,6 +224,19 @@ Java_org_freedesktop_monado_openxr_1runtime_Cv10KitV4l2_nativeStart(JNIEnv *env,
 		return -1;
 	}
 
+	// The kit's UVC camera defaults to gain 64, which in normal room light is too
+	// dark for the hand tracker's blob detector (the OEM HAL raises it). Increase
+	// gain before streaming; exposure is fixed by the firmware and cannot be set.
+	struct v4l2_control gain;
+	memset(&gain, 0, sizeof(gain));
+	gain.id = V4L2_CID_GAIN; // 0x00980913, range 16..255 on this sensor
+	gain.value = 200;
+	if (ioctl(fd, VIDIOC_S_CTRL, &gain) == 0) {
+		LOGI("locator camera gain set to %d", gain.value);
+	} else {
+		LOGI("could not set locator camera gain (%s), using default", strerror(errno));
+	}
+
 	struct v4l2_format format;
 	memset(&format, 0, sizeof(format));
 	format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
