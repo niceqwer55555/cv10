@@ -1,0 +1,6 @@
+id=cv10kit_v4l2
+name=CV10 Kit V4L2 access
+version=1.0
+versionCode=1
+author=WorkBuddy
+description=Allow the Monado CV10 runtime to read the Huawei 6DoF locator UVC stereo stream.

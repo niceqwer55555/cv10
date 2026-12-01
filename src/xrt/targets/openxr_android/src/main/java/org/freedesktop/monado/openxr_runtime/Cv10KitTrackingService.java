@@ -27,7 +27,8 @@ import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** User-started camera access for the runtime's optional locator tracking. */
-public final class Cv10KitTrackingService extends Service implements Cv10KitCamera.Frames {
+public final class Cv10KitTrackingService extends Service
+        implements Cv10KitCamera.Frames, Cv10KitV4l2.Frames {
     private static final String CHANNEL = "cv10_locator_tracking";
     private static final String STOP = "cv10.locator.STOP";
     static final String EXTRA_HANDS = "cv10.locator.EXTRA_HANDS";
@@ -36,11 +37,11 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     private static final long INPUT_TIMEOUT_NS = 5_000_000_000L;
 
     private static volatile Thread trackingWorker;
-    // Set when the stock SLAM module fails to create a session on this device
-    // (e.g. missing vendor hivrar HAL). sixDofCapable() then reports false so
-    // the runtime falls back to the USB-IMU 3DoF path instead of sticking to a
-    // 6DoF session that can never produce head or hand poses.
-    private static volatile boolean slamUnavailable;
+    // Set when the stock optical hand tracker itself cannot start on this device. sixDofCapable()
+    // then reports false so the runtime falls back to the USB-IMU 3DoF path. A stock SLAM module
+    // that cannot create a session does not set this: the hands are tracked without head SLAM,
+    // fed with the locator's own IMU orientation as the head pose.
+    private static volatile boolean handsUnavailable;
     private static volatile String status = "OpenXR locator tracking is stopped.";
     private static volatile TimedPose latest;
     private static volatile boolean trackingHands;
@@ -50,8 +51,74 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicReference<Cv10KitReport.StereoFrame> stereo = new AtomicReference<>();
     private Cv10KitCamera camera;
+    private Cv10KitV4l2 v4l2;
+    private UsbDevice kit;
     private Thread worker;
     private volatile String cameraFailure;
+
+    /**
+     * Orientation of the locator from its own gyroscope and accelerometer, body to world with
+     * world +Z along gravity. Stand-in head pose for the optical hand tracker on devices where
+     * the stock head SLAM module cannot run: the hands stay 6DoF relative to the locator while
+     * the head keeps its USB-IMU 3DoF.
+     */
+    private static final class RigOrientation {
+        private float x, y, z, w = 1f;
+        private long lastNs;
+
+        void integrate(Cv10KitReport.Head sample) {
+            float norm = (float) Math.sqrt(sample.ax * sample.ax + sample.ay * sample.ay + sample.az * sample.az);
+            long dtNs = sample.deviceNs - lastNs;
+            if (lastNs == 0) {
+                if (norm > 5f) alignUp(sample.ax / norm, sample.ay / norm, sample.az / norm);
+                lastNs = sample.deviceNs;
+                return;
+            }
+            lastNs = sample.deviceNs;
+            if (dtNs <= 0 || dtNs > 50_000_000L) return;
+            float dt = dtNs * 1e-9f;
+            float wx = sample.gx, wy = sample.gy, wz = sample.gz;
+            if (norm > 5f && norm < 15f) {
+                // Mahony-style proportional correction: rotate the measured up toward the
+                // world +Z axis predicted by the current orientation. Yaw is unaffected.
+                float ux = sample.ax / norm, uy = sample.ay / norm, uz = sample.az / norm;
+                float vx = 2 * (x * z - w * y), vy = 2 * (y * z + w * x), vz = 1 - 2 * (x * x + y * y);
+                float k = 2f * dt;
+                wx += k * (uy * vz - uz * vy);
+                wy += k * (uz * vx - ux * vz);
+                wz += k * (ux * vy - uy * vx);
+            }
+            // q <- q * exp(w dt / 2), first order is sufficient at 1 kHz.
+            float hx = wx * dt * 0.5f, hy = wy * dt * 0.5f, hz = wz * dt * 0.5f;
+            float nx = x + w * hx + y * hz - z * hy;
+            float ny = y + w * hy + z * hx - x * hz;
+            float nz = z + w * hz + x * hy - y * hx;
+            float nw = w - x * hx - y * hy - z * hz;
+            float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz + nw * nw);
+            x = nx / length;
+            y = ny / length;
+            z = nz / length;
+            w = nw / length;
+        }
+
+        /** Initial orientation: the shortest rotation that takes the measured up vector to +Z. */
+        private void alignUp(float ux, float uy, float uz) {
+            float cx = uy, cy = -ux; // u x (0, 0, 1)
+            float s = (float) Math.sqrt(cx * cx + cy * cy);
+            if (s < 1e-6f) {
+                x = 0;
+                y = 0;
+                z = uz >= 0 ? 0 : 1f;
+                w = uz >= 0 ? 1f : 0f;
+                return;
+            }
+            float sin = (float) Math.sin(Math.atan2(s, uz) * 0.5) / s;
+            x = cx * sin;
+            y = cy * sin;
+            z = 0;
+            w = (float) Math.cos(Math.atan2(s, uz) * 0.5);
+        }
+    }
 
     private static final class TimedPose {
         final long timeNs;
@@ -90,10 +157,12 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
      * runtime can prefer 6DoF controllers without a manual UI tap.
      */
     static boolean sixDofCapable(Context context) {
-        if (slamUnavailable) { Log.i("CV10_6DOF_PROBE", "false: slamUnavailable"); return false; }
+        if (handsUnavailable) { Log.i("CV10_6DOF_PROBE", "false: handsUnavailable"); return false; }
         boolean slam = Cv10KitSlam.available(context), hands = Cv10KitHands.configured(context);
         Log.i("CV10_6DOF_PROBE", "slam=" + slam + " hands=" + hands);
-        if (!slam || !hands) return false;
+        // The hand SDK alone suffices: without the SLAM module the hands are tracked against
+        // the locator's IMU orientation and the head keeps its USB-IMU 3DoF.
+        if (!hands) return false;
         boolean cam = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
         Log.i("CV10_6DOF_PROBE", "camera=" + cam);
         if (!cam) return false;
@@ -171,7 +240,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
             lastHandTrackedLogNs = now;
             Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " TRACKED pos=(" +
-                    sample.pose.x + "," + sample.pose.y + "," + sample.pose.z + ")");
+                    sample.pose.x + "," + sample.pose.y + "," + sample.pose.z + ") quat=(" + sample.pose.qx +
+                    "," + sample.pose.qy + "," + sample.pose.qz + "," + sample.pose.qw + ")");
         }
         out[4] = tracked ? 1 : 0;
         poseTimestamp[0] = tracked ? sample.timeNs : 0;
@@ -212,6 +282,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             status = "Starting OpenXR locator tracking…";
             boolean hands = intent.getBooleanExtra(EXTRA_HANDS, false);
             trackingHands = hands;
+            kit = device;
             worker = new Thread(() -> runTracking(usb, device, hands), "CV10 locator tracking");
             trackingWorker = worker;
             worker.start();
@@ -257,14 +328,35 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                 handsParameters = Cv10KitHandParameters.encode(Cv10KitHands.template(this), parameters,
                         cameras[0], imu, left, right);
             }
-            try (Cv10KitSlam slam = new Cv10KitSlam(this, parameters)) {
-                slamUnavailable = false;
-                try (Cv10KitHands hands = useHands ? new Cv10KitHands(this, handsParameters) : null) {
-                    status = hands == null ? "Starting external Y8 camera for OpenXR head tracking…"
-                            : "Hand tracker loaded. Starting external Y8 camera…";
-                    main.post(() -> startCamera(job));
-                    track(hid, slam, hands);
+            // The stock SLAM module needs vendor services that some devices lack. The optical hand
+            // tracker does not: it only needs a head pose next to every frame, so hands keep
+            // tracking against the locator's own IMU orientation when SLAM cannot open.
+            Cv10KitSlam slam = null;
+            String slamFailure = null;
+            try {
+                slam = new Cv10KitSlam(this, parameters);
+                Log.i("CV10_6DOF_PROBE", "head SLAM session created");
+            } catch (IOException | RuntimeException failure) {
+                slamFailure = String.valueOf(failure.getMessage());
+                Log.i("CV10_6DOF_PROBE", "head SLAM unavailable, tracking hands without it: " + slamFailure);
+                if (!useHands) throw failure;
+            }
+            Cv10KitHands hands = null;
+            if (useHands) {
+                try {
+                    hands = new Cv10KitHands(this, handsParameters);
+                    handsUnavailable = false;
+                } catch (IOException | RuntimeException failure) {
+                    handsUnavailable = true;
+                    throw failure;
                 }
+            }
+            try (Cv10KitSlam openSlam = slam; Cv10KitHands openHands = hands) {
+                status = slam == null ? "Hand tracker loaded without head SLAM. Starting camera…"
+                        : hands == null ? "Starting external Y8 camera for OpenXR head tracking…"
+                        : "Hand tracker loaded. Starting external Y8 camera…";
+                main.post(() -> startCamera(job));
+                track(hid, slam, hands);
             }
         } catch (InterruptedException stopped) {
             job.interrupt();
@@ -272,13 +364,6 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             if (!job.isInterrupted()) {
                 String message = String.valueOf(failure.getMessage());
                 status = "OpenXR locator tracking failed: " + message;
-                // The stock SLAM module cannot create a session on this device
-                // (missing vendor hivrar HAL). This is permanent for this boot,
-                // so let the runtime fall back to 3DoF controllers.
-                if (message.contains("SLAM module could not create a session") ||
-                        message.contains("SLAM init") || message.contains("SLAM start")) {
-                    slamUnavailable = true;
-                }
             }
         } finally {
             latest = null;
@@ -311,8 +396,13 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         ByteBuffer handOutput = hands == null ? null
                 : ByteBuffer.allocate(2 * Cv10KitReport.HAND_POSE_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        // Keep the locator's own orientation whenever hands are requested: a SLAM session can
+        // open successfully and still never return a valid pose, in which case the hand SDK must
+        // be fed with the synthesized pose instead of waiting on SLAM forever.
+        RigOrientation rig = hands != null ? new RigOrientation() : null;
         Cv10KitReport.StereoFrame frame = null;
         Cv10KitReport.StereoFrame handPending = null;
+        byte[] handPendingHead = null;
         while (!Thread.currentThread().isInterrupted()) {
             if (cameraFailure != null) throw new IOException(cameraFailure);
             byte[] report = hid.read(50);
@@ -325,7 +415,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             if (head != null && head.deviceNs > lastImu) {
                 long observed = arrival - head.deviceNs;
                 offset = lastImu == 0 ? observed : Math.min(observed, offset + (head.deviceNs - lastImu) / 1000);
-                slam.push(head);
+                if (slam != null) slam.push(head);
+                if (rig != null) rig.integrate(head);
                 lastImu = head.deviceNs;
                 lastHidArrival = arrival;
             } else if (head != null && lastImu - head.deviceNs > STALE_NS) {
@@ -337,23 +428,33 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             if (frame == null) frame = stereo.getAndSet(null);
             if (frame == null || frame.frame.deviceNs > lastImu) continue;
             if (frame.frame.deviceNs > lastStereo) {
-                slam.push(frame);
+                if (slam != null) slam.push(frame);
                 lastStereo = frame.frame.deviceNs;
                 lastStereoArrival = arrival;
                 if (hands != null) {
                     if (handFrameTime != 0 && readHandFrame(hands, handOutput, handFrameTime, offset)) {
                         handFrameTime = 0;
                     }
-                    // The head worker computes asynchronously. Use the previous image at its own timestamp.
-                    if (handPending != null && hands.push(handPending)) handFrameTime = handPending.frame.deviceNs;
+                    // Hand SDK needs a head pose with every frame. Prefer the SLAM pose, but
+                    // fall back to the locator IMU orientation as soon as SLAM has no valid
+                    // pose; otherwise nativeStereo() rejects the frame and no hands are tracked.
+                    byte[] headPose = null;
+                    Cv10KitReport.HeadPose slamPose = slam == null ? null : slam.readPose(poseBuffer);
+                    if (slamPose == null || !nonZeroPosition(poseBuffer)) {
+                        headPose = Cv10KitHands.headPose(frame.frame.deviceNs, rig.x, rig.y, rig.z, rig.w);
+                    }
+                    if (handPending != null && hands.push(handPending, handPendingHead)) handFrameTime = handPending.frame.deviceNs;
                     handPending = frame;
+                    handPendingHead = headPose;
                 }
-                Cv10KitReport.HeadPose headPose = slam.readPose(poseBuffer);
-                if (headPose != null) {
-                    long mapped = (long) (headPose.deviceSeconds * 1e9) + offset;
-                    if (mapped > lastPoseTime && mapped <= arrival && arrival - mapped <= STALE_NS) {
-                        latest = new TimedPose(mapped, headPose.toHmd());
-                        lastPoseTime = mapped;
+                if (slam != null) {
+                    Cv10KitReport.HeadPose headPose = slam.readPose(poseBuffer);
+                    if (headPose != null) {
+                        long mapped = (long) (headPose.deviceSeconds * 1e9) + offset;
+                        if (mapped > lastPoseTime && mapped <= arrival && arrival - mapped <= STALE_NS) {
+                            latest = new TimedPose(mapped, headPose.toHmd());
+                            lastPoseTime = mapped;
+                        }
                     }
                 }
                 status = fresh(latest, arrival)
@@ -363,6 +464,12 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             }
             frame = null;
         }
+    }
+
+    /** The hand SDK rejects an all-zero head position; see Cv10KitHands.headPose(). */
+    private static boolean nonZeroPosition(byte[] pose) {
+        ByteBuffer data = ByteBuffer.wrap(pose).order(ByteOrder.LITTLE_ENDIAN);
+        return data.getFloat(0x10) != 0 && data.getFloat(0x14) != 0 && data.getFloat(0x18) != 0;
     }
 
     private static HandInput updateHand(Cv10KitHands hands, byte[] report, boolean right, long arrival,
@@ -377,8 +484,16 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         return previous;
     }
 
+    private static long lastHandQueryLogNs;
     private static boolean readHandFrame(Cv10KitHands hands, ByteBuffer output, long deviceNs, long offset) {
-        if (hands.poses(deviceNs, output.array()) != 0) return false;
+        int query = hands.poses(deviceNs, output.array());
+        long now = System.nanoTime();
+        if (now - lastHandQueryLogNs > 2_000_000_000L) {
+            lastHandQueryLogNs = now;
+            Log.i("CV10_HAND_POSE", "query=" + query + " L state=" + output.getInt(4) + " R state="
+                    + output.getInt(Cv10KitReport.HAND_POSE_BYTES + 4));
+        }
+        if (query != 0) return false;
         for (int entry = 0; entry < 2; entry++) {
             int at = entry * Cv10KitReport.HAND_POSE_BYTES;
             boolean right = output.get(at) == '1';
@@ -400,12 +515,35 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
 
     private void startCamera(Thread job) {
         if (worker != job || job.isInterrupted()) return;
-        camera = new Cv10KitCamera(main, this);
+        boolean camera2 = false;
         try {
-            camera.open(this);
-        } catch (CameraAccessException | RuntimeException failure) {
-            onFailure(failure.getMessage());
+            camera2 = Cv10KitCamera.find(this) != null;
+        } catch (CameraAccessException | RuntimeException ignored) {
+            // Fall through to the direct V4L2 reader.
         }
+        if (camera2) {
+            camera = new Cv10KitCamera(main, this);
+            try {
+                camera.open(this);
+            } catch (CameraAccessException | RuntimeException failure) {
+                onFailure(failure.getMessage());
+            }
+            return;
+        }
+        // Some Camera HALs never list the kit's UVC interface although the kernel binds
+        // uvcvideo to it. Read the capture node directly in that case.
+        try {
+            v4l2 = Cv10KitV4l2.open(kit, this);
+        } catch (IOException | RuntimeException failure) {
+            onFailure("Locator V4L2 camera: " + failure.getMessage());
+        }
+    }
+
+    /** V4L2 frames arrive on the reader thread; the buffer is reused right after we return. */
+    @Override
+    public void onFrame(ByteBuffer data) {
+        Cv10KitReport.StereoFrame frame = Cv10KitReport.stereo(data, Cv10KitReport.FRAME_WIDTH, 1);
+        if (frame != null) stereo.set(frame);
     }
 
     @Override
@@ -422,6 +560,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     private void closeCamera() {
         if (camera != null) camera.close();
         camera = null;
+        if (v4l2 != null) v4l2.close();
+        v4l2 = null;
         stereo.set(null);
     }
 
