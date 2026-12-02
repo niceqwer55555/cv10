@@ -66,8 +66,12 @@ final class Cv10KitBlobDetector implements AutoCloseable {
     }
 
     private Interpreter interpreter;
-    private final float[] input = new float[IN_H * IN_W];
-    private final float[][] output = new float[1][OUT_H * OUT_W];
+    // Model spec is 1x120x160x1 -> 1x30x40x1 (NHWC). TFLite's Java bindings require
+    // both input and output buffers to match that rank; flat arrays fail CONV_2D with
+    // "input->dims->size != 4" and Object[] wrappers fail DataType resolution.
+    private final float[][][][] input = new float[1][IN_H][IN_W][1];
+    private final float[][][][] output = new float[1][OUT_H][OUT_W][1];
+    private final float[] heat = new float[OUT_H * OUT_W];
     private long framesRun;
     private long blobsSeen;
     private long lastLogNs;
@@ -117,7 +121,6 @@ final class Cv10KitBlobDetector implements AutoCloseable {
         if (interpreter == null || y8 == null || y8.length < SRC_W * SRC_H) return null;
         try {
             // 4x4 MAX pool + normalize. Reading as unsigned via & 0xff.
-            int idx = 0;
             for (int by = 0; by < IN_H; by++) {
                 int row = by * POOL * SRC_W;
                 for (int bx = 0; bx < IN_W; bx++) {
@@ -130,14 +133,15 @@ final class Cv10KitBlobDetector implements AutoCloseable {
                             if (v > m) m = v;
                         }
                     }
-                    input[idx++] = m / 255.0f;
+                    input[0][by][bx][0] = m / 255.0f;
                 }
             }
-            Object[] in = new Object[] {input};
-            Object[] out = new Object[] {output};
-            interpreter.run(in, out);
+            interpreter.run(input, output);
             framesRun++;
-            List<Blob> peaks = nms(output[0], threshold);
+            for (int y = 0; y < OUT_H; y++) {
+                for (int x = 0; x < OUT_W; x++) heat[y * OUT_W + x] = output[0][y][x][0];
+            }
+            List<Blob> peaks = nms(heat, threshold);
             blobsSeen += peaks.size();
             return peaks;
         } catch (Throwable failure) {
