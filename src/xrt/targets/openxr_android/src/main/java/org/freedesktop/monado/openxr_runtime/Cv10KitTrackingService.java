@@ -386,7 +386,33 @@ public final class Cv10KitTrackingService extends Service
             stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (worker != null) return START_NOT_STICKY;
+        boolean handsRequested = intent.getBooleanExtra(EXTRA_HANDS, false);
+        // A session can be started head-only (START OPENXR HEAD TRACKING) before the
+        // capability probe or the 6DoF KIT button asks for hands. The hand SDK is built
+        // once when the worker starts, so a head-only worker can never serve hands.
+        // Upgrade it in place: stop the old worker, release the camera/USB, and start a
+        // fresh one with hands enabled. Without this the late hands=true intent was
+        // silently dropped and SteamVR never saw a controller (trackingHands stayed false).
+        if (worker != null) {
+            if (handsRequested && !trackingHands) {
+                Thread old = worker;
+                Log.i("CV10_HAND_POSE", "upgrading locator worker to hands mode");
+                old.interrupt();
+                try {
+                    old.join(2000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                worker = null;
+                trackingWorker = null;
+                trackingHands = false;
+                leftInput = rightInput = null;
+                leftPose = rightPose = null;
+                pnpLeftPose = pnpRightPose = null;
+            } else {
+                return START_NOT_STICKY;
+            }
+        }
         try {
             showNotification();
             if (trackingWorker != null) throw new IOException("Wait for the previous locator session to close.");
@@ -397,7 +423,7 @@ public final class Cv10KitTrackingService extends Service
                 throw new IOException("Android USB permission is required for the locator.");
             }
             status = "Starting OpenXR locator tracking…";
-            boolean hands = intent.getBooleanExtra(EXTRA_HANDS, false);
+            boolean hands = handsRequested;
             trackingHands = hands;
             kit = device;
             worker = new Thread(() -> runTracking(usb, device, hands), "CV10 locator tracking");
@@ -640,7 +666,16 @@ public final class Cv10KitTrackingService extends Service
     private static HandInput updateHand(Cv10KitHands hands, byte[] report, boolean right, long arrival,
             HandInput previous) throws IOException {
         Cv10KitReport.Hand current = Cv10KitReport.hand(report, right, arrival);
-        if (current == null || previous != null && current.deviceNs == previous.data.deviceNs) return previous;
+        if (current == null) return previous;
+        // Some kit firmware freezes the controller IMU clock at a non-zero value while the
+        // low-power magnetometer/stick keep streaming. In that case deviceNs never advances,
+        // and the old de-dup made the hand look stale forever (readHand rejected it, so even
+        // the synthetic-grip fallback was skipped and SteamVR drew that controller grey).
+        // A freshly arrived HID report is live input regardless of the device timestamp: keep
+        // the payload but refresh its arrival time so freshness checks and the fallback work.
+        if (previous != null && current.deviceNs == previous.data.deviceNs) {
+            return new HandInput(arrival, previous.data);
+        }
         // The u32 clock can roll over or reset if a controller reconnects. When the firmware
         // leaves clockTicks stopped, hand() substituted the HID arrival time so the tracker
         // still receives timestamped samples (its visual PnP does not need device IMU time).
@@ -648,7 +683,7 @@ public final class Cv10KitTrackingService extends Service
             hands.push(current, right);
             return new HandInput(arrival, current);
         }
-        return previous;
+        return new HandInput(arrival, previous.data);
     }
 
     private static long lastHandQueryLogNs;
