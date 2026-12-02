@@ -178,7 +178,8 @@ def bundledKitAssets = layout.buildDirectory.dir('generated/cv10-kit-sdk-assets'
 if (cv10KitSdkAssets) {
     def sdkAssets = rootProject.file(cv10KitSdkAssets)
     def requiredAssets = ['libarvr_slam.so', 'hand-config.bin', 'SDmmm1_fp16_480_640.om', 'libc++_shared.so',
-                          'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so', 'libVR6Dof.so']
+                          'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so',
+                          'libVR6Dof.so', 'blob_detector.tflite']
         .collect { "cv10-kit-sdk/${it}".toString() }
     def missingAssets = requiredAssets.findAll { !new File(sdkAssets, it).isFile() }
     if (missingAssets) {
@@ -362,6 +363,8 @@ dependencies {
     implementation "com.mikepenz:aboutlibraries:${latestAboutLibsRelease}"
     implementation "androidx.cardview:cardview:$androidxCardViewVersion"
     implementation "androidx.recyclerview:recyclerview:$androidxRecyclerViewVersion"
+    // Optional diagnostic LED-blob detector (diagnostic only, never feeds hand pose).
+    implementation 'org.tensorflow:tensorflow-lite:2.14.0'
     outOfProcessImplementation 'org.khronos.openxr:openxr_loader_for_android:1.1.65'
 
 

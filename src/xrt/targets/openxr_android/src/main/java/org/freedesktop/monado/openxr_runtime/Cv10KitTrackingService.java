@@ -401,12 +401,15 @@ public final class Cv10KitTrackingService extends Service
                     throw failure;
                 }
             }
-            try (Cv10KitSlam openSlam = slam; Cv10KitHands openHands = hands) {
+            // Optional diagnostic blob detector. Purely best-effort: it never feeds pose, and if
+            // TFLite or the model asset is missing it quietly becomes a no-op.
+            try (Cv10KitSlam openSlam = slam; Cv10KitHands openHands = hands;
+                 Cv10KitBlobDetector blobDetector = Cv10KitBlobDetector.create(this)) {
                 status = slam == null ? "Hand tracker loaded without head SLAM. Starting camera…"
                         : hands == null ? "Starting external Y8 camera for OpenXR head tracking…"
                         : "Hand tracker loaded. Starting external Y8 camera…";
                 main.post(() -> startCamera(job));
-                track(hid, slam, hands);
+                track(hid, slam, hands, blobDetector);
             }
         } catch (InterruptedException stopped) {
             job.interrupt();
@@ -439,10 +442,14 @@ public final class Cv10KitTrackingService extends Service
         return Cv10KitCalibration.hand(data.data);
     }
 
-    private void track(Cv10KitHid hid, Cv10KitSlam slam, Cv10KitHands hands) throws IOException {
+    private void track(Cv10KitHid hid, Cv10KitSlam slam, Cv10KitHands hands,
+            Cv10KitBlobDetector blobDetector) throws IOException {
         long lastHidArrival = System.nanoTime(), lastStereoArrival = lastHidArrival;
         long lastImu = 0, lastStereo = 0, offset = 0, lastPoseTime = 0;
         long handFrameTime = 0;
+        // Diagnostic blob sampling throttled to ~1 in 30 frames to keep inference cheap.
+        long blobSampleCountdown = 0;
+        long lastBlobLogNs = 0;
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         ByteBuffer handOutput = hands == null ? null
                 : ByteBuffer.allocate(2 * Cv10KitReport.HAND_POSE_BYTES).order(ByteOrder.LITTLE_ENDIAN);
@@ -481,6 +488,25 @@ public final class Cv10KitTrackingService extends Service
                 if (slam != null) slam.push(frame);
                 lastStereo = frame.frame.deviceNs;
                 lastStereoArrival = arrival;
+                // DIAGNOSTIC ONLY: sample the camera for LED blobs to tell "no light in frame"
+                // apart from "light present but pose solving failed". Never affects pose/output.
+                if (blobDetector != null && blobDetector.isAvailable() && --blobSampleCountdown <= 0) {
+                    blobSampleCountdown = 30;
+                    java.util.List<Cv10KitBlobDetector.Blob> blobs =
+                            blobDetector.detect(frame.camera0, 0.35f);
+                    if (blobs != null && (System.nanoTime() - lastBlobLogNs > 2_000_000_000L)) {
+                        lastBlobLogNs = System.nanoTime();
+                        StringBuilder where = new StringBuilder();
+                        for (int i = 0; i < blobs.size() && i < 8; i++) {
+                            Cv10KitBlobDetector.Blob b = blobs.get(i);
+                            where.append('(').append(b.sourceX()).append(',').append(b.sourceY())
+                                    .append(":").append(String.format("%.2f", b.confidence)).append(')');
+                        }
+                        Log.i("CV10_BLOB_DETECT", "frame=" + frame.frame.frameNumber
+                                + " blobs=" + blobs.size() + (blobs.isEmpty() ? " [NO LED IN VIEW]"
+                                : " " + where) + " (diagnostic only)");
+                    }
+                }
                 if (hands != null) {
                     if (handFrameTime != 0 && readHandFrame(hands, handOutput, handFrameTime, offset)) {
                         handFrameTime = 0;
