@@ -224,6 +224,47 @@ public final class Cv10KitTrackingService extends Service
 
     private static long lastHandStateLogNs;
     private static long lastHandTrackedLogNs;
+
+    /**
+     * When the stock optical tracker cannot localize a hand (SDK state 255) the controller would
+     * otherwise be reported untracked and SteamVR draws it grey. Offer a degraded grip pose that
+     * is anchored relative to the freshest head pose, so the icon lights up and the buttons and
+     * stick remain usable. This is NOT optical 6DoF: it is a fixed-offset fallback. A valid SDK
+     * pose always takes precedence. Set the system property cv10.synthetic_grip=0 to disable it.
+     */
+    private static boolean syntheticGripEnabled() {
+        return !"0".equals(System.getProperty("cv10.synthetic_grip", "1"));
+    }
+
+    /** Rotate a vector by a quaternion (xyzw) and return the world-space components. */
+    private static float[] rotateByQuat(float qx, float qy, float qz, float qw,
+                                        float vx, float vy, float vz) {
+        float tx = 2f * (qy * vz - qz * vy);
+        float ty = 2f * (qz * vx - qx * vz);
+        float tz = 2f * (qx * vy - qy * vx);
+        return new float[] {
+                vx + qw * tx + (qy * tz - qz * ty),
+                vy + qw * ty + (qz * tx - qx * tz),
+                vz + qw * tz + (qx * ty - qy * tx)
+        };
+    }
+
+    /** Head-anchored grip: slightly out to each side, below and in front of the head. */
+    private static Cv10KitReport.HmdPose syntheticGripPose(boolean right) {
+        float hx = 0f, hy = 0f, hz = 0f, qx = 0f, qy = 0f, qz = 0f, qw = 1f;
+        TimedPose head = latest;
+        if (fresh(head, System.nanoTime())) {
+            Cv10KitReport.HmdPose p = head.pose;
+            hx = p.x; hy = p.y; hz = p.z;
+            qx = p.qx; qy = p.qy; qz = p.qz; qw = p.qw;
+        }
+        float lx = right ? 0.22f : -0.22f, ly = -0.30f, lz = -0.28f;
+        float[] world = rotateByQuat(qx, qy, qz, qw, lx, ly, lz);
+        return Cv10KitReport.HmdPose.synthetic(
+                hx + world[0], hy + world[1], hz + world[2],
+                new float[] {qx, qy, qz, qw});
+    }
+
     static long readHand(boolean right, float[] out, long[] poseTimestamp) {
         HandInput input = right ? rightInput : leftInput;
         long now = System.nanoTime();
@@ -237,11 +278,20 @@ public final class Cv10KitTrackingService extends Service
         if (!requested || !inputFresh) return 0;
         TimedPose sample = right ? rightPose : leftPose;
         boolean tracked = fresh(sample, now);
+        boolean synthetic = false;
+        if (!tracked && syntheticGripEnabled()) {
+            Cv10KitReport.HmdPose grip = syntheticGripPose(right);
+            // A fresh monotonic timestamp keeps native report_is_fresh() satisfied and is
+            // strictly greater than the previous pose, so the relation history advances.
+            sample = new TimedPose(now, grip);
+            tracked = true;
+            synthetic = true;
+        }
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
             lastHandTrackedLogNs = now;
-            Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " TRACKED pos=(" +
-                    sample.pose.x + "," + sample.pose.y + "," + sample.pose.z + ") quat=(" + sample.pose.qx +
-                    "," + sample.pose.qy + "," + sample.pose.qz + "," + sample.pose.qw + ")");
+            Log.i("CV10_HAND_POSE", (right ? "R" : "L") + (synthetic ? " SYNTHETIC" : " TRACKED") +
+                    " pos=(" + sample.pose.x + "," + sample.pose.y + "," + sample.pose.z + ") quat=(" +
+                    sample.pose.qx + "," + sample.pose.qy + "," + sample.pose.qz + "," + sample.pose.qw + ")");
         }
         out[4] = tracked ? 1 : 0;
         poseTimestamp[0] = tracked ? sample.timeNs : 0;

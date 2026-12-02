@@ -185,6 +185,11 @@ final class Cv10KitReport {
             qz = q[2] * inverseNorm;
             qw = q[3] * inverseNorm;
         }
+
+        /** Build a pose from a synthetic grip fallback (already in HMD axes). */
+        static HmdPose synthetic(float x, float y, float z, float[] q) {
+            return new HmdPose(x, y, z, q);
+        }
     }
 
     static HeadPose headPose(byte[] data) {
