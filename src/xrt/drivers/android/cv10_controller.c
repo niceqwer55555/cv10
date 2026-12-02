@@ -6,7 +6,6 @@
 #include "cv10_touchpad.h"
 #include "cv10_device.h"
 
-#include <inttypes.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -472,7 +471,6 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 	if (!buffer) return;
 	jlongArray pose_time = (*env)->NewLongArray(env, 1);
 	if (!pose_time) return;
-	uint64_t kit_log_ns = 0;
 	while (os_thread_helper_is_running(&d->worker)) {
 		int64_t timestamp = (*env)->CallStaticLongMethod(env, cls, read, (jboolean)d->right, buffer, pose_time);
 		if (clear_exception(env)) break;
@@ -483,14 +481,6 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 			if (clear_exception(env)) break;
 			(*env)->GetLongArrayRegion(env, pose_time, 0, 1, &pose_ns);
 			if (clear_exception(env)) break;
-			uint64_t now_log = os_monotonic_get_ns();
-			if (now_log - kit_log_ns > 2 * U_TIME_1S_IN_NS) {
-				kit_log_ns = now_log;
-				U_LOG_E("CV10_KIT_JNI %s: ts=%" PRId64 " pose_ns=%" PRId64 " tracked=%.0f pos=(%.2f,%.2f,%.2f) "
-				        "fresh_ts=%d fresh_pose=%d",
-				        d->right ? "R" : "L", timestamp, (int64_t)pose_ns, values[4], values[7], values[8], values[9],
-				        report_is_fresh(timestamp), report_is_fresh(pose_ns));
-			}
 			update_report(d, timestamp, pose_ns, values);
 		} else {
 			update_report(d, 0, 0, NULL);
@@ -740,30 +730,10 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		return XRT_ERROR_INPUT_UNSUPPORTED;
 	}
 	os_thread_helper_lock(&d->worker);
-	{
-		static uint64_t pose_query_log_ns;
-		uint64_t now_q = os_monotonic_get_ns();
-		if (now_q - pose_query_log_ns > 2 * U_TIME_1S_IN_NS) {
-			pose_query_log_ns = now_q;
-			U_LOG_E("CV10_POSE_QUERY %s name=%s report=%d orient=%d pose=%d pose_ns=%" PRId64 " at_ns=%" PRId64,
-			        d->right ? "R" : "L", name, report_is_fresh(d->report_ns), d->orientation_valid,
-			        report_is_fresh(d->pose_ns), d->pose_ns, at_ns);
-		}
-	}
 	if (report_is_fresh(d->report_ns) && d->orientation_valid && report_is_fresh(d->pose_ns)) {
 		struct cv10_hand_pose pose = {.grip = *out, .aim_orientation = {0, 0, 0, 1}};
 		get_hand_pose_locked(d, at_ns, &pose);
 		*out = pose.grip;
-		if (d->kit) {
-			static uint64_t pose_flags_log_ns;
-			uint64_t now_f = os_monotonic_get_ns();
-			if (now_f - pose_flags_log_ns > 2 * U_TIME_1S_IN_NS) {
-				pose_flags_log_ns = now_f;
-				U_LOG_E("CV10_POSE_FLAGS %s flags=0x%x pos=(%.2f,%.2f,%.2f)", d->right ? "R" : "L",
-				        (unsigned)out->relation_flags, out->pose.position.x, out->pose.position.y,
-				        out->pose.position.z);
-			}
-		}
 		if (alvr_grip) {
 			// Invert the Quest 2 render model's SteamVR tip pitch, measured as -37.4 degrees.
 			const struct xrt_vec3 x = {1, 0, 0};

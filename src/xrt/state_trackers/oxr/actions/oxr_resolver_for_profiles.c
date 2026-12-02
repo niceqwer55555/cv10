@@ -182,7 +182,14 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 	U_ZERO(info);
 
 	const bool cv10_phone = dev->name == XRT_DEVICE_CV10_PHONE;
-	const bool cv10 = cv10_phone || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER;
+	// The 6DoF kit hands are created as XRT_DEVICE_SIMPLE_CONTROLLER (see
+	// cv10_kit_controller_create): they expose the native Simple grip/aim poses and the
+	// Simple controller button set, but no Huawei-specific profile. Without including them
+	// here the resolver skips both native-profile attempts below, every suggested binding
+	// ends in "No rebinding or fallback", xrSyncActions leaves the grip/aim actions
+	// inactive, ALVR never locates the spaces and SteamVR draws grey controllers.
+	const bool cv10 = cv10_phone || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER ||
+	                  dev->name == XRT_DEVICE_SIMPLE_CONTROLLER;
 
 	// We are overriding the device name with a different one.
 	if (override_device_name != XRT_DEVICE_INVALID && override_device_name != dev->name) {
