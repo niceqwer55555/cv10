@@ -406,7 +406,7 @@ cv10_device_create(void)
 	bool six_dof_capable = cv10_kit_six_dof_capable();
 	bool tracking_requested = cv10_kit_mode("trackingRequested");
 	d->use_kit = six_dof_capable || tracking_requested;
-	U_LOG_I("CV10 tracking path: %s (sixDofCapable=%d, trackingRequested=%d)",
+	U_LOG_E("CV10 tracking path: %s (sixDofCapable=%d, trackingRequested=%d)",
 	        d->use_kit ? "6DoF locator kit" : "3DoF USB-IMU fallback",
 	        six_dof_capable ? 1 : 0, tracking_requested ? 1 : 0);
 	xdev->hmd->view_count = 2;

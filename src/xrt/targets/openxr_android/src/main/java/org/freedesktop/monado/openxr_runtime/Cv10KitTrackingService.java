@@ -471,37 +471,54 @@ public final class Cv10KitTrackingService extends Service
             Cv10KitCalibration.ImuCalibration imu = Cv10KitCalibration.locatorImu(locator.data);
             byte[] parameters = Cv10KitSlamParameters.encode(cameras, imu);
             byte[] handsParameters = null;
+            // The stock SLAM/hand SDKs need Huawei vendor services and an NPU. On hosts that
+            // lack them (e.g. Snapdragon phones) the constructors can hang for a long time or
+            // the engine rejects every frame (nativeStereo -1). Both used to stall or kill the
+            // worker, freezing the controllers grey. cv10.no_stock_sdk=1 runs the pure-Java
+            // path instead: locator IMU head pose + software PnP + synthetic grip, all of which
+            // are hardware independent and keep the controllers live.
+            final boolean noStockSdk = !"0".equals(System.getProperty("cv10.no_stock_sdk", "1"));
+            // Hand calibration feeds two things: the stock SDK (needs all bytes, strict) and
+            // the software PnP LED rig (best-effort). Reading it can take ~24 s and occasionally
+            // fails on this kit; in pure-software mode a failure must not kill the worker —
+            // the synthetic-grip fallback does not need calibration at all.
             if (useHands) {
-                Cv10KitCalibration.HandCalibration left = readHandCalibration(hid, Cv10KitCalibration.Component.LEFT);
-                Cv10KitCalibration.HandCalibration right = readHandCalibration(hid, Cv10KitCalibration.Component.RIGHT);
-                handsParameters = Cv10KitHandParameters.encode(Cv10KitHands.template(this), parameters,
-                        cameras[0], imu, left, right);
-                // Feed the real kit calibration into the software PnP fallback: the 3D LED layout
-                // and the camera intrinsics are all that the solver needs beyond the 2D blobs.
-                leftLedRig = left.ledPositions;
-                rightLedRig = right.ledPositions;
-                Cv10KitCalibration.CameraCalibration cam0 = cameras[0];
-                pnpIntrinsics = new Cv10KitPnp.Intrinsics(
-                        cam0.intrinsics[0], cam0.intrinsics[1], cam0.intrinsics[2], cam0.intrinsics[3]);
-                Log.i("CV10_PNP", "calibration loaded: LEDs=" + left.ledPositions.length
-                        + " fx=" + cam0.intrinsics[0] + " fy=" + cam0.intrinsics[1]
-                        + " cx=" + cam0.intrinsics[2] + " cy=" + cam0.intrinsics[3]);
+                try {
+                    Cv10KitCalibration.HandCalibration left = readHandCalibration(hid, Cv10KitCalibration.Component.LEFT);
+                    Cv10KitCalibration.HandCalibration right = readHandCalibration(hid, Cv10KitCalibration.Component.RIGHT);
+                    if (left != null && right != null) {
+                        leftLedRig = left.ledPositions;
+                        rightLedRig = right.ledPositions;
+                        Cv10KitCalibration.CameraCalibration cam0 = cameras[0];
+                        pnpIntrinsics = new Cv10KitPnp.Intrinsics(
+                                cam0.intrinsics[0], cam0.intrinsics[1], cam0.intrinsics[2], cam0.intrinsics[3]);
+                        Log.i("CV10_PNP", "calibration loaded: LEDs=" + left.ledPositions.length);
+                        if (!noStockSdk) {
+                            handsParameters = Cv10KitHandParameters.encode(Cv10KitHands.template(this), parameters,
+                                    cameras[0], imu, left, right);
+                        }
+                    }
+                } catch (IOException | RuntimeException failure) {
+                    Log.w("CV10_PNP", "hand calibration unavailable: " + failure.getMessage());
+                    if (!noStockSdk) throw failure;
+                }
             }
-            // The stock SLAM module needs vendor services that some devices lack. The optical hand
-            // tracker does not: it only needs a head pose next to every frame, so hands keep
-            // tracking against the locator's own IMU orientation when SLAM cannot open.
             Cv10KitSlam slam = null;
             String slamFailure = null;
-            try {
-                slam = new Cv10KitSlam(this, parameters);
-                Log.i("CV10_6DOF_PROBE", "head SLAM session created");
-            } catch (IOException | RuntimeException failure) {
-                slamFailure = String.valueOf(failure.getMessage());
-                Log.i("CV10_6DOF_PROBE", "head SLAM unavailable, tracking hands without it: " + slamFailure);
-                if (!useHands) throw failure;
+            if (!noStockSdk) {
+                try {
+                    slam = new Cv10KitSlam(this, parameters);
+                    Log.i("CV10_6DOF_PROBE", "head SLAM session created");
+                } catch (IOException | RuntimeException failure) {
+                    slamFailure = String.valueOf(failure.getMessage());
+                    Log.i("CV10_6DOF_PROBE", "head SLAM unavailable, tracking hands without it: " + slamFailure);
+                    if (!useHands) throw failure;
+                }
+            } else {
+                Log.i("CV10_6DOF_PROBE", "stock SLAM disabled by cv10.no_stock_sdk");
             }
             Cv10KitHands hands = null;
-            if (useHands) {
+            if (useHands && !noStockSdk) {
                 try {
                     hands = new Cv10KitHands(this, handsParameters);
                     handsUnavailable = false;
@@ -575,7 +592,9 @@ public final class Cv10KitTrackingService extends Service
             if (cameraFailure != null) throw new IOException(cameraFailure);
             byte[] report = hid.read(50);
             long arrival = System.nanoTime();
-            if (hands != null && report != null) {
+            if (report != null) {
+                // HID input must be parsed even when the stock SDK is skipped: readHand()'s
+                // synthetic-grip fallback depends on a fresh HandInput to feed the controllers.
                 leftInput = updateHand(hands, report, false, arrival, leftInput);
                 rightInput = updateHand(hands, report, true, arrival, rightInput);
             }
@@ -688,7 +707,7 @@ public final class Cv10KitTrackingService extends Service
         // leaves clockTicks stopped, hand() substituted the HID arrival time so the tracker
         // still receives timestamped samples (its visual PnP does not need device IMU time).
         if (previous == null || current.deviceNs > previous.data.deviceNs || arrival - previous.arrivalNs > STALE_NS) {
-            hands.push(current, right);
+            if (hands != null) hands.push(current, right);
             return new HandInput(arrival, current);
         }
         return new HandInput(arrival, previous.data);
