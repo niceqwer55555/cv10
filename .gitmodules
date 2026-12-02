@@ -8,3 +8,7 @@
 	path = ports/pocket-xr-cv10
 	url = https://github.com/RayforLoy/pocket-xr-cv10.git
 	branch = main
+[submodule "ports/cv10-mirror"]
+	path = ports/cv10-mirror
+	url = https://github.com/RayforLoy/CV10-projector.git
+	branch = main
