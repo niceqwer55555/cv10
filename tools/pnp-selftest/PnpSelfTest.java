@@ -61,6 +61,22 @@ public final class PnpSelfTest {
         return Cv10KitPnp.solve(seed, pairs, K, imuRotation, 40.0);
     }
 
+    /** Solve with unordered blobs (no LED indices): RANSAC-P3P automatic association. */
+    private static Cv10KitPnp.Pose trialAuto(Random rng, double noise, double drop,
+                                              double wx, double wy, double wz,
+                                              double tx, double ty, double tz) {
+        double[][] leds = Cv10KitFakeBlobs.syntheticLedRig();
+        Cv10KitPnp.Pose truth = Cv10KitFakeBlobs.truth(wx, wy, wz, tx, ty, tz);
+        double[] pixels = Cv10KitFakeBlobs.project(leds, truth, K);
+        double[] corrupted = Cv10KitFakeBlobs.corrupt(pixels, rng, noise, drop);
+        double[] imuRotation = Cv10KitPnp.quatMul(truth.q,
+                Cv10KitPnp.quatFromRotationVector(
+                        (rng.nextDouble() - 0.5) * 0.10,
+                        (rng.nextDouble() - 0.5) * 0.10,
+                        (rng.nextDouble() - 0.5) * 0.10));
+        return Cv10KitPnp.solveFromBlobs(leds, corrupted, K, imuRotation, 5);
+    }
+
     public static void main(String[] args) {
         System.out.println("=== CV10 software-PnP self test ===");
         System.out.printf("intrinsics fx=%.1f fy=%.1f cx=%.1f cy=%.1f  LEDs=%d%n",
@@ -108,6 +124,41 @@ public final class PnpSelfTest {
             }
             check("random volume repeatability", good >= total - 1,
                     String.format("good=%d/%d worstAng=%.3fdeg worstTerr=%.4fm", good, total, worstAng, worstTerr));
+        }
+
+        System.out.println("-- path 2: automatic association (RANSAC-P3P, no LED indices) --");
+
+        // Case 4: noiseless, no drop-out, moderate tilt — must recover via P3P consensus.
+        {
+            Cv10KitPnp.Pose s = trialAuto(new Random(11), 0.0, 0.0, 0.12, -0.08, 0.06, 0.02, -0.02, 0.30);
+            double ang = Cv10KitFakeBlobs.angleDeg(s.q, Cv10KitFakeBlobs.truth(0.12, -0.08, 0.06, 0, 0, 0.30).q);
+            double terr = Cv10KitFakeBlobs.translationError(s.t, new double[] {0.02, -0.02, 0.30});
+            check("auto noiseless", s != null && ang < 6.0 && terr < 0.03,
+                    s == null ? "null pose" : String.format("rms=%.3fpx inliers=%d/%d ang=%.3fdeg terr=%.4fm",
+                            s.rmsPixels, s.inliers, s.pairs, ang, terr));
+        }
+
+        // Case 5: noise + 25% drop-out + shuffle, several random poses.
+        {
+            Random rng = new Random(12);
+            int good = 0, total = 6;
+            double worstAng = 0, worstTerr = 0;
+            for (int i = 0; i < total; i++) {
+                double wx = (rng.nextDouble() - 0.5) * 0.4;
+                double wy = (rng.nextDouble() - 0.5) * 0.4;
+                double wz = (rng.nextDouble() - 0.5) * 0.4;
+                double tx = (rng.nextDouble() - 0.5) * 0.10;
+                double ty = (rng.nextDouble() - 0.5) * 0.10;
+                double tz = 0.26 + rng.nextDouble() * 0.12;
+                Cv10KitPnp.Pose s = trialAuto(rng, 0.5, 0.25, wx, wy, wz, tx, ty, tz);
+                double ang = s == null ? 999 : Cv10KitFakeBlobs.angleDeg(s.q, Cv10KitFakeBlobs.truth(wx, wy, wz, 0, 0, tz).q);
+                double terr = s == null ? 999 : Cv10KitFakeBlobs.translationError(s.t, new double[] {tx, ty, tz});
+                worstAng = Math.max(worstAng, ang);
+                worstTerr = Math.max(worstTerr, terr);
+                if (s != null && ang < 12.0 && terr < 0.04) good++;
+            }
+            check("auto noisy/occluded", good >= total - 2,
+                    String.format("good=%d/%d worstAng=%.2fdeg worstTerr=%.4fm", good, total, worstAng, worstTerr));
         }
 
         System.out.printf("%nRESULT: %d passed, %d failed%n", passed, failed);

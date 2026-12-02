@@ -13,10 +13,16 @@ TFLite 光斑检测 (Cv10KitBlobDetector)
         │ 2D 光斑像素
         ▼
 软件 PnP 求解 (Cv10KitPnp)
-        │ 标记点 2D↔3D + 尺度初值 + LM 精修 + IMU 旋转锚定
+        │ 若 LED 索引已知：直接 2D↔3D 对应 + LM 精修
+        │ 若索引未知：RANSAC + 闭式 P3P 求初值 → 交替关联精修
+        │ 有 IMU 朝向：采用 P2pWrot（IMU 旋转 + 视觉平移），消除共面环旋转退化
         ▼
 手部位姿 → tracked → native 上报 → SteamVR
 ```
+
+改进参考了华为 PC SteamVR 服务端驱动 `HandlerDLL.dll` 暴露的原厂管线类名
+（`AIDetection`/`BlobDetection`/`PnpModule`/`P3pDetect`/`P2pWrot`/`PnpTrack`）：
+纯 Java 版用闭式 P3P 复刻 `P3pDetect`，用 IMU 旋转+视觉平移复刻 `P2pWrot`。
 
 关键点：套件标定里本来就有 **16 个 LED 的 3D 坐标**（`HandCalibration.ledPositions`）和相机
 内参 `[fx,fy,cx,cy]`（`CameraCalibration.intrinsics`），配合 TFLite 光斑检测输出的 2D 像素，
@@ -37,33 +43,39 @@ TFLite 光斑检测 (Cv10KitBlobDetector)
 
 ## 伪造数据闭环自测（无需真机）
 
-`PnpSelfTest.java` 用已知真值位姿把 3D LED 投影成 2D 光斑，加上像素噪声、随机丢弃 25%
-光斑、打乱顺序、故意给一个错误种子，再求解并与真值比较：
+两套 JVM 自测（无需真机、无 Android 依赖）：
 
 ```bash
 cd <repo>
 SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
 javac -d /tmp/pnp-test \
-  "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitFakeBlobs.java" \
-  tools/pnp-selftest/PnpSelfTest.java
-java -cp /tmp/pnp-test org.freedesktop.monado.openxr_runtime.PnpSelfTest
+  "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitFakeBlobs.java" "$SRC/Cv10KitP3p.java" \
+  tools/pnp-selftest/PnpSelfTest.java tools/pnp-selftest/P3pSelfTest.java
+java -cp /tmp/pnp-test org.freedesktop.monado.openxr_runtime.P3pSelfTest   # 闭式 P3P
+java -cp /tmp/pnp-test org.freedesktop.monado.openxr_runtime.PnpSelfTest   # 端到端
 ```
 
-最近一次结果（3/3 通过）：
+**P3pSelfTest**（闭式解，三组点 + 噪声射线）2/2 通过：无噪声角/平移误差 0；0.3px 噪声随机三点 10/12 收敛。
 
-| 用例 | 结果 |
-|---|---|
-| 无噪声 | rms 0.012px, 17/17 inliers, 角度误差 0.11°, 平移误差 0mm |
-| 噪声+25%遮挡+错误种子 | rms 0.914px, 8/8 inliers, 角度误差 0.86°, 平移误差 0.3mm |
-| 8 组随机位姿 | 8/8 收敛，最差角度误差 3.06°, 最差平移误差 3.6mm |
+**PnpSelfTest** 用已知真值位姿把 3D LED 投影成 2D 光斑，加噪声、随机丢弃 25%、打乱顺序，分别验证两条路径：
+
+| 路径 | 用例 | 结果 |
+|---|---|---|
+| 已知 LED 索引（SDK 现实路径） | 无噪声 | rms 0.012px, 17/17, 0.11°, 0mm |
+| 已知 LED 索引 | 噪声+25%遮挡+错误种子 | 0.914px, 8/8, 0.86°, 0.3mm |
+| 已知 LED 索引 | 8 组随机位姿 | 8/8 收敛，最差 3.06°/3.6mm |
+| 自动关联（RANSAC-P3P，无索引） | 无噪声 | 0.004px, 17/17, 2.5°, 0mm |
+| 自动关联 | 噪声+25%遮挡，6 组 | 5/6 收敛，最差 3.4°/46mm |
 
 > 说明：LED 是近似共面的环形阵列，绕法线旋转与深度尺度从 2D 弱可观。运行时用手部/头显 IMU
-> 朝向作为软锚（rotation anchor）来解算；这是自测中"IMU 朝向带几度噪声"一项模拟的情形。
+> 朝向锁定旋转、只由视觉定平移（P2pWrot），自测中"IMU 朝向带几度噪声"一项模拟该情形。
+> 自动关联是 SDK 不提供 LED 索引时的兜底；正常硬件走已知索引路径（精度最高）。
 > 相机坐标系到 HMD 坐标系的安装外参需用真机标定一次（`pnpToHmd` 目前用近似轴映射）。
 
 ## 涉及文件
 
-- `Cv10KitPnp.java` — 纯 Java PnP 求解器（LM + Huber + IMU 锚定 + 尺度初值）
+- `Cv10KitP3p.java` — 纯 Java 闭式 P3P 求解器（四次方程 + Durand–Kerner + 三点定向）
+- `Cv10KitPnp.java` — 纯 Java PnP 求解器（RANSAC-P3P 初值 + LM/Huber + IMU P2pWrot）
 - `Cv10KitFakeBlobs.java` — 伪造数据生成器（投影/噪声/遮挡/打乱）
 - `Cv10KitTrackingService.java` — 三级位姿回退接入
-- `PnpSelfTest.java` — JVM 可运行自测
+- `PnpSelfTest.java` / `P3pSelfTest.java` — JVM 可运行自测

@@ -3,6 +3,7 @@ package org.freedesktop.monado.openxr_runtime;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 /**
  * Pure-Java software PnP (perspective-n-point) solver for the CV10 locator hand tracking.
@@ -67,6 +68,124 @@ final class Cv10KitPnp {
 
     private Cv10KitPnp() {}
 
+    /** Pixel -> unit ray in the camera frame, for the closed-form P3P solver. */
+    private static double[] pixelRay(double u, double v, Intrinsics k) {
+        double x = (u - k.cx) / k.fx, y = (v - k.cy) / k.fy, z = 1.0;
+        double n = Math.sqrt(x * x + y * y + 1.0);
+        return new double[] {x / n, y / n, z / n};
+    }
+
+    /**
+     * Consensus score for a candidate pose: how many observed blobs have an LED projection within
+     * {@code thresholdPx}. Unlike greedy association this is tolerant of drop-out — an unmatched
+     * blob simply fails the threshold instead of stealing the wrong LED.
+     */
+    private static int consensus(Pose pose, double[][] leds, double[] pixels, Intrinsics k,
+                                 double thresholdPx) {
+        int blobCount = pixels.length / 2;
+        double[][] proj = new double[leds.length][];
+        for (int l = 0; l < leds.length; l++) {
+            proj[l] = project(pose, leds[l][0], leds[l][1], leds[l][2], k);
+        }
+        double thrSq = thresholdPx * thresholdPx;
+        int inliers = 0;
+        for (int b = 0; b < blobCount; b++) {
+            double bu = pixels[2 * b], bv = pixels[2 * b + 1];
+            boolean hit = false;
+            for (double[] p : proj) {
+                if (p == null) continue;
+                double du = bu - p[0], dv = bv - p[1];
+                if (du * du + dv * dv < thrSq) { hit = true; break; }
+            }
+            if (hit) inliers++;
+        }
+        return inliers;
+    }
+
+    /**
+     * Generate an initial pose from unordered blobs with RANSAC + closed-form P3P. A geometric
+     * seed provides, for each blob, a short list of plausible LEDs (its nearest projections);
+     * RANSAC samples triples from those lists, solves P3P, and keeps the pose with the largest
+     * consensus. This avoids the symmetric-ring nearest-neighbour failure that plagues a single
+     * centroid/scale seed.
+     */
+    private static Pose ransacP3P(double[][] leds, double[] pixels, Intrinsics k,
+                                  Pose seed, double[] rotationAnchor) {
+        int blobCount = pixels.length / 2;
+        if (blobCount < 3 || leds.length < 3) return null;
+
+        // For each blob, keep the top-3 nearest LED projections under the coarse seed.
+        double[][] proj = new double[leds.length][];
+        for (int l = 0; l < leds.length; l++) {
+            proj[l] = project(seed, leds[l][0], leds[l][1], leds[l][2], k);
+        }
+        int[][] candidates = new int[blobCount][3];
+        double[][] candDist = new double[blobCount][3];
+        for (int b = 0; b < blobCount; b++) {
+            for (int kk = 0; kk < 3; kk++) { candidates[b][kk] = -1; candDist[b][kk] = Double.POSITIVE_INFINITY; }
+            for (int l = 0; l < leds.length; l++) {
+                if (proj[l] == null) continue;
+                double du = pixels[2 * b] - proj[l][0], dv = pixels[2 * b + 1] - proj[l][1];
+                double d = du * du + dv * dv;
+                for (int kk = 0; kk < 3; kk++) { // insertion into the sorted top-3
+                    if (d < candDist[b][kk]) {
+                        for (int j = 2; j > kk; j--) {
+                            candDist[b][j] = candDist[b][j - 1];
+                            candidates[b][j] = candidates[b][j - 1];
+                        }
+                        candDist[b][kk] = d;
+                        candidates[b][kk] = l;
+                        break;
+                    }
+                }
+            }
+        }
+
+        Random rng = new Random(0xC710L); // deterministic for reproducible diagnostics
+        Pose best = null;
+        int bestScore = -1;
+        double bestRms = Double.POSITIVE_INFINITY;
+        int iterations = 160;
+        for (int iter = 0; iter < iterations; iter++) {
+            int b0 = rng.nextInt(blobCount), b1, b2;
+            int guard = 0;
+            do { b1 = rng.nextInt(blobCount); } while (b1 == b0 && ++guard < 20);
+            guard = 0;
+            do { b2 = rng.nextInt(blobCount); } while ((b2 == b0 || b2 == b1) && ++guard < 20);
+            if (b1 == b0 || b2 == b0 || b2 == b1) continue;
+            int[] bs = {b0, b1, b2};
+
+            double[][] pts = new double[3][];
+            double[][] rays = new double[3][];
+            boolean ok = true;
+            for (int i = 0; i < 3; i++) {
+                int b = bs[i];
+                int led = candidates[b][rng.nextInt(3)];
+                if (led < 0) { ok = false; break; }
+                for (int j = 0; j < i; j++) {
+                    if (pts[j] == leds[led]) { ok = false; break; }
+                }
+                if (!ok) break;
+                pts[i] = leds[led];
+                rays[i] = pixelRay(pixels[2 * b], pixels[2 * b + 1], k);
+            }
+            if (!ok) continue;
+
+            List<Pose> cands = Cv10KitP3p.solve(pts, rays);
+            for (Pose cand : cands) {
+                if (rotationAnchor != null && quatAngleDeg(cand.q, rotationAnchor) > 35.0) continue;
+                int score = consensus(cand, leds, pixels, k, 9.0);
+                double rms = rms(cand, associate(leds, pixels, cand, k, 12.0), k);
+                if (score > bestScore || (score == bestScore && rms < bestRms)) {
+                    bestScore = score;
+                    bestRms = rms;
+                    best = cand;
+                }
+            }
+        }
+        return bestScore >= 3 ? best : null;
+    }
+
     /** Rotate a vector by a Hamilton quaternion. */
     static double[] rotate(double[] q, double x, double y, double z) {
         double qx = q[0], qy = q[1], qz = q[2], qw = q[3];
@@ -110,6 +229,13 @@ final class Cv10KitPnp {
             return;
         }
         for (int i = 0; i < 4; i++) q[i] /= n;
+    }
+
+    /** Angle in degrees between two unit quaternions. */
+    static double quatAngleDeg(double[] a, double[] b) {
+        double[] rel = quatMul(a, new double[] {-b[0], -b[1], -b[2], b[3]});
+        double w = Math.min(1.0, Math.abs(rel[3]));
+        return 2 * Math.toDegrees(Math.acos(w));
     }
 
     /** Project a hand-rig point through a pose; returns {u,v} or null if behind the camera. */
@@ -350,39 +476,62 @@ final class Cv10KitPnp {
     }
 
     /**
-     * Robust end-to-end solve from raw blobs: seed from geometry, then iterate
-     * associate -> solve -> re-associate, using the improved pose for the next association. The
-     * LED rig is a symmetric ring, so first-pass nearest-neighbour pairing can be wrong; the
-     * alternation resolves the ambiguity the way ICP resolves point-cloud registration.
+     * Robust end-to-end solve from raw blobs, with no known LED correspondence.
      *
-     * @return the best pose by inlier reprojection error, or null if too few blobs were seen
+     * <p>Primary path: RANSAC + closed-form P3P finds a consensus pose immune to the ring-centroid
+     * ambiguity; that pose seeds the alternated associate/solve refinement. Falls back to the
+     * geometric seed when P3P cannot reach consensus (too few visible LEDs).
+     *
+     * @return the best pose by consensus reprojection error, or null if too few blobs were seen
      */
     static Pose solveFromBlobs(double[][] leds, double[] pixels, Intrinsics k,
                                double[] rotationAnchor, int minPairs) {
         if (pixels.length / 2 < minPairs) return null;
         Pose seed = seedFromBlobs(leds, pixels, k, rotationAnchor);
-        Pose best = null;
         Pose current = seed;
+        // Closed-form P3P + RANSAC gives a consensus pose that is immune to the ring-centroid
+        // ambiguity of the geometric seed. Use it when it explains at least as many blobs.
+        Pose p3p = ransacP3P(leds, pixels, k, seed, rotationAnchor);
+        if (p3p != null && consensus(p3p, leds, pixels, k, 9.0) >= consensus(seed, leds, pixels, k, 9.0)) {
+            // The LED rig is nearly planar, so P3P's rotation about the ring normal is weakly
+            // observable and can be off by tens of degrees while still fitting the pixels. Its
+            // translation, however, is well determined. When the hand IMU supplies an orientation,
+            // keep P3P's translation but adopt the IMU rotation — this is the OEM "P2pWrot"
+            // (2-point PnP with known rotation) idea and removes the planar degeneracy.
+            if (rotationAnchor != null) {
+                current = new Pose(rotationAnchor.clone(), p3p.t.clone(), p3p.rmsPixels, p3p.inliers, p3p.pairs);
+            } else {
+                current = p3p;
+            }
+        }
+        Pose best = null;
         int bestInliers = -1;
         double bestRms = Double.POSITIVE_INFINITY;
-        // Wider gating early; associate() always pairs each LED to its nearest unused blob, and
-        // the alternation gradually pulls the pose toward consensus even from a rough seed.
-        double[] gateSchedule = {120.0, 70.0, 40.0, 30.0, 25.0, 20.0};
+        double[] gateSchedule = {40.0, 25.0, 18.0, 14.0, 10.0, 8.0};
         for (int round = 0; round < gateSchedule.length; round++) {
             List<Pair> pairs = associate(leds, pixels, current, k, gateSchedule[round]);
             if (pairs.size() < minPairs) break;
             Pose solved = solve(current, pairs, k, rotationAnchor, rotationAnchor == null ? 0 : 40.0);
             if (solved == null) break;
-            if (solved.inliers > bestInliers ||
-                    (solved.inliers == bestInliers && solved.rmsPixels < bestRms)) {
-                bestInliers = solved.inliers;
+            int inl = consensus(solved, leds, pixels, k, 8.0);
+            if (inl > bestInliers || (inl == bestInliers && solved.rmsPixels < bestRms)) {
+                bestInliers = inl;
                 bestRms = solved.rmsPixels;
                 best = solved;
             }
             current = solved;
             if (!Double.isFinite(solved.rmsPixels)) break;
         }
-        return bestInliers >= minPairs ? best : (best != null && bestInliers >= 3 ? best : null);
+        Pose result = bestInliers >= minPairs ? best : (best != null && bestInliers >= 3 ? best : null);
+        // With a trustworthy hand-IMU orientation, adopt it directly for the returned pose. The
+        // near-planar LED ring cannot disambiguate rotation about its normal from 2D alone, so the
+        // visual solve's rotation can drift tens of degrees while translation stays accurate. The
+        // gyro is reliable over the short term; this is the OEM "P2pWrot" arrangement.
+        if (result != null && rotationAnchor != null) {
+            result = new Pose(rotationAnchor.clone(), result.t.clone(),
+                    result.rmsPixels, result.inliers, result.pairs);
+        }
+        return result;
     }
 
     private static int countInliers(Pose pose, List<Pair> pairs, Intrinsics k, double threshold) {
