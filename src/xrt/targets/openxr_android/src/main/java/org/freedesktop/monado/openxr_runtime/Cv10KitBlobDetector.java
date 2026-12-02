@@ -28,6 +28,10 @@ import org.tensorflow.lite.Interpreter;
  * <p>Input: one 640x480 Y8 camera plane (unsigned bytes), downscaled 4x by a 4x4 MAX pool to
  * 160x120 (max preserves small bright LEDs; average would wash them out), normalized to [0,1].
  * Output: 40x30 heatmap; 3x3 non-max suppression yields blob centers.
+ *
+ * <p>The v2 model fuses two scales internally (shallow stride-4 + deep stride-8 FPN, mirroring
+ * the OEM SDmmm1 detector), but keeps the same 1x120x160x1 -> 1x30x40x1 tensor spec. The
+ * post-processing below is unchanged single-heatmap 3x3 NMS.
  */
 final class Cv10KitBlobDetector implements AutoCloseable {
     private static final String TAG = "CV10_BLOB_DETECT";

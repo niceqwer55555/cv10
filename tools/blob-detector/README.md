@@ -15,13 +15,35 @@ This detector **does not** produce hand pose and is **not** fed into tracking. T
 | `blobs=0 [NO LED IN VIEW]` | Optical problem: LED not lit / not in field of view / exposure too short. Pose cannot start because there is nothing to solve. |
 | `blobs=N` (with positions) but hand still grey | Downstream problem: light is visible, so the blocker is IMU / PnP / vendor-side filter, not the camera. |
 
-## Model
+## Model (v2 — dual-scale FPN)
 
 - Input: `1×120×160×1` float32 — one 640×480 Y8 camera plane, downscaled 4× by a **4×4 MAX pool**
   (max preserves small bright LEDs; average would erase them), normalized to `[0,1]`.
 - Output: `1×30×40×1` float32 — Gaussian heatmap; the Java side runs 3×3 non-max suppression
-  above a threshold to get blob centers.
-- Size: ~27 KB, fp16 weights, runs on CPU / NNAPI / DSP delegates.
+  above a threshold to get blob centers. **Tensor spec is identical to v1**, so no Java change
+  was needed.
+- Architecture mirrors the OEM `SDmmm1_fp16_480_640.om` (see `docs/cv10-ai-model-analysis.md`):
+  a shallow stride-4 branch (30×40, resolves small/distant LEDs) plus a deep stride-8 branch
+  (15×20 = OEM `out32` in source-frame terms, rejects bright-clutter false positives), fused by
+  nearest-neighbor upsample + concat + 1×1 conv. The two scales are fused **inside** the model,
+  so the Java post-processing stays a single-heatmap 3×3 NMS.
+- Size: ~96 KB, fp16 weights, runs on CPU / NNAPI / DSP delegates.
+
+Training data is now a mix of **controller LED rings** (elliptical perspective projection of
+6–16 LEDs with occlusion + motion smear, matching the real `syntheticLedRig`), scattered points,
+and empty/clutter frames (with explicit background suppression in the loss).
+
+### Measured (synthetic validation set, 500 frames)
+
+| Model | LED-frame recall | Empty-frame false positives | mean \|peaks−trueLed\| |
+|---|---|---|---|
+| v1 (27 KB, single scale) | 425/425 (100%) | 0/75 | 0.49 |
+| v2 (dual-scale FPN) | 425/425 (100%) | 0/75 | 0.41 |
+
+> Caveat: both models score near-perfect on **synthetic** frames because the signal is clean.
+> The dual-scale advantage (small/distant vs. large/near LEDs, clutter rejection) can only be
+> confirmed with real camera captures. This upgrade is architecture-correct, not a measured win
+> on-device.
 
 ## Regenerate
 
