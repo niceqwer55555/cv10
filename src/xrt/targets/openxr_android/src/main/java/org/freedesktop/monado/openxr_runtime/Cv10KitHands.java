@@ -35,6 +35,7 @@ final class Cv10KitHands implements AutoCloseable {
     };
 
     private long session;
+    private static long lastStereoRejectLogNs;
 
     private static File directory(Context context) { return new File(context.getFilesDir(), "cv10-6dof-hand-sdk"); }
 
@@ -173,6 +174,20 @@ final class Cv10KitHands implements AutoCloseable {
         int result = nativeStereo(session, frame.deviceNs, (int) frame.frameNumber, frame.exposureUs,
                 frame.frameMarker == 0, image.camera0, image.camera1, headPose);
         if (result == 1) return false;
+        if (result == -1) {
+            // The stock tracker rejects frames on hosts without Huawei's NPU (e.g. Snapdragon
+            // oneplus devices): nativeStereo() returns -1 for every frame. Throwing here used to
+            // kill the whole locator worker, so the controllers froze grey in SteamVR. The
+            // pure-Java blob detector + software PnP and the synthetic-grip fallback do not
+            // need this SDK, so just skip the frame and keep the worker (and its HID input,
+            // head pose and pose fallbacks) alive. Rate-limit the log to avoid flooding.
+            long now = System.nanoTime();
+            if (now - lastStereoRejectLogNs > 5_000_000_000L) {
+                lastStereoRejectLogNs = now;
+                android.util.Log.w("CV10_HAND_POSE", "stock hand SDK rejected frame (-1); using software fallbacks");
+            }
+            return false;
+        }
         check("Hand stereo", result);
         return true;
     }

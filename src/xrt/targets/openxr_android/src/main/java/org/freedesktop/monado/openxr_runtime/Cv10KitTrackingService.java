@@ -181,10 +181,13 @@ public final class Cv10KitTrackingService extends Service
             if (!usb.hasPermission(device)) return false;
             // Capability is complete. Auto-start the locator with both hands so
             // a session opened without the UI button still receives 6DoF data.
-            // The service de-dupes repeated starts; a background-start denial
-            // just leaves the runtime on its IMU fallback.
-            if (!trackingRequested()) {
+            // Gate on handsRequested(), not trackingRequested(): the service may already
+            // be running head-only (START OPENXR HEAD TRACKING), in which case a hands
+            // intent is still needed and onStartCommand upgrades the worker in place.
+            // Otherwise the controllers stay grey because trackingHands is never set.
+            if (!handsRequested()) {
                 try {
+                    Log.i("CV10_HAND_POSE", "capability probe requesting hands worker");
                     context.startForegroundService(new Intent(context, Cv10KitTrackingService.class)
                             .putExtra(UsbManager.EXTRA_DEVICE, device)
                             .putExtra(EXTRA_HANDS, true));
@@ -458,8 +461,11 @@ public final class Cv10KitTrackingService extends Service
 
     private void runTracking(UsbManager usb, UsbDevice device, boolean useHands) {
         Thread job = Thread.currentThread();
+        Log.i("CV10_6DOF_PROBE", "worker enter: hands=" + useHands);
         try (Cv10KitHid hid = Cv10KitHid.open(usb, device)) {
+            Log.i("CV10_6DOF_PROBE", "HID opened");
             Cv10KitCalibration.Calibration locator = Cv10KitCalibration.read(hid, Cv10KitCalibration.Component.LOCATOR);
+            Log.i("CV10_6DOF_PROBE", "locator calibration=" + (locator != null));
             if (locator == null) throw new IOException("The locator did not supply SLAM calibration.");
             Cv10KitCalibration.CameraCalibration[] cameras = Cv10KitCalibration.locatorCameras(locator.data);
             Cv10KitCalibration.ImuCalibration imu = Cv10KitCalibration.locatorImu(locator.data);
@@ -511,6 +517,7 @@ public final class Cv10KitTrackingService extends Service
                 status = slam == null ? "Hand tracker loaded without head SLAM. Starting camera…"
                         : hands == null ? "Starting external Y8 camera for OpenXR head tracking…"
                         : "Hand tracker loaded. Starting external Y8 camera…";
+                Log.i("CV10_6DOF_PROBE", "entering track loop: slam=" + (slam != null) + " hands=" + (hands != null));
                 main.post(() -> startCamera(job));
                 track(hid, slam, hands, blobDetector);
             }
@@ -520,6 +527,7 @@ public final class Cv10KitTrackingService extends Service
             if (!job.isInterrupted()) {
                 String message = String.valueOf(failure.getMessage());
                 status = "OpenXR locator tracking failed: " + message;
+                Log.e("CV10_6DOF_PROBE", "tracking worker failed: " + message, failure);
             }
         } finally {
             latest = null;
