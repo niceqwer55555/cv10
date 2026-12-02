@@ -47,6 +47,11 @@ public final class Cv10KitTrackingService extends Service
     private static volatile boolean trackingHands;
     private static volatile HandInput leftInput, rightInput;
     private static volatile TimedPose leftPose, rightPose;
+    // Software-PnP pose (second-level fallback, below a valid SDK pose but above the fixed grip).
+    private static volatile TimedPose pnpLeftPose, pnpRightPose;
+    // Calibration data needed by the software PnP, captured once the kit is opened.
+    private static volatile double[][] leftLedRig, rightLedRig;
+    private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicReference<Cv10KitReport.StereoFrame> stereo = new AtomicReference<>();
@@ -265,6 +270,58 @@ public final class Cv10KitTrackingService extends Service
                 new float[] {qx, qy, qz, qw});
     }
 
+    /** Software PnP is best-effort and can be disabled with cv10.pnp_solver=0. */
+    private static boolean softwarePnpEnabled() {
+        return !"0".equals(System.getProperty("cv10.pnp_solver", "1"));
+    }
+
+    /**
+     * Solve a hand pose from the latest detected LED blobs with the pure-Java PnP solver. The
+     * locator IMU orientation is used as the rotation anchor to break the planar-rig ambiguity.
+     * Returns null when there are not enough blobs, calibration is missing, or the fit fails.
+     * This never overrides a valid SDK pose; it is only a higher-quality alternative to the
+     * fixed head-anchored grip when the SDK reports state 255 (as on Qualcomm devices).
+     */
+    private static Cv10KitPnp.Pose solveSoftwarePnp(java.util.List<Cv10KitBlobDetector.Blob> blobs,
+                                                    boolean right) {
+        double[][] leds = right ? rightLedRig : leftLedRig;
+        Cv10KitPnp.Intrinsics k = pnpIntrinsics;
+        if (leds == null || k == null || blobs == null || blobs.size() < 5) return null;
+        double[] pixels = new double[2 * blobs.size()];
+        for (int i = 0; i < blobs.size(); i++) {
+            Cv10KitBlobDetector.Blob b = blobs.get(i);
+            pixels[2 * i] = b.sourceX();
+            pixels[2 * i + 1] = b.sourceY();
+        }
+        // The locator IMU gives the head orientation; with the grip held in front this is a good
+        // stand-in for the hand's camera-frame orientation and anchors the weak rotation axis.
+        double[] anchor = null;
+        TimedPose head = latest;
+        if (fresh(head, System.nanoTime())) {
+            Cv10KitReport.HmdPose p = head.pose;
+            anchor = new double[] {p.qx, p.qy, p.qz, p.qw};
+        }
+        Cv10KitPnp.Pose solved = Cv10KitPnp.solveFromBlobs(leds, pixels, k, anchor, 5);
+        if (solved == null || !solved.usable(5, 8.0)) return null;
+        return solved;
+    }
+
+    /** Convert a camera-frame PnP pose to a head-anchored HMD pose (approximate mounting frame). */
+    private static Cv10KitReport.HmdPose pnpToHmd(Cv10KitPnp.Pose pnp) {
+        float hx = 0f, hy = 0f, hz = 0f, qx = 0f, qy = 0f, qz = 0f, qw = 1f;
+        TimedPose head = latest;
+        if (fresh(head, System.nanoTime())) {
+            Cv10KitReport.HmdPose p = head.pose;
+            hx = p.x; hy = p.y; hz = p.z;
+            qx = p.qx; qy = p.qy; qz = p.qz; qw = p.qw;
+        }
+        // Camera +Z is forward, HMD -Z is forward; +Y is down in camera, up in HMD.
+        float[] world = rotateByQuat(qx, qy, qz, qw,
+                (float) pnp.t[0], (float) -pnp.t[1], (float) -pnp.t[2]);
+        return Cv10KitReport.HmdPose.synthetic(
+                hx + world[0], hy + world[1], hz + world[2], new float[] {qx, qy, qz, qw});
+    }
+
     static long readHand(boolean right, float[] out, long[] poseTimestamp) {
         HandInput input = right ? rightInput : leftInput;
         long now = System.nanoTime();
@@ -278,18 +335,28 @@ public final class Cv10KitTrackingService extends Service
         if (!requested || !inputFresh) return 0;
         TimedPose sample = right ? rightPose : leftPose;
         boolean tracked = fresh(sample, now);
-        boolean synthetic = false;
+        String source = tracked ? "SDK" : null;
+        // Fallback 1: software PnP from LED blobs — real optical translation, not a fixed offset.
+        if (!tracked && softwarePnpEnabled()) {
+            TimedPose pnpSample = right ? pnpRightPose : pnpLeftPose;
+            if (fresh(pnpSample, now)) {
+                sample = pnpSample;
+                tracked = true;
+                source = "PNP";
+            }
+        }
+        // Fallback 2: fixed head-anchored grip — keeps the icon lit and buttons usable.
         if (!tracked && syntheticGripEnabled()) {
             Cv10KitReport.HmdPose grip = syntheticGripPose(right);
             // A fresh monotonic timestamp keeps native report_is_fresh() satisfied and is
             // strictly greater than the previous pose, so the relation history advances.
             sample = new TimedPose(now, grip);
             tracked = true;
-            synthetic = true;
+            source = "SYNTHETIC";
         }
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
             lastHandTrackedLogNs = now;
-            Log.i("CV10_HAND_POSE", (right ? "R" : "L") + (synthetic ? " SYNTHETIC" : " TRACKED") +
+            Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " " + source +
                     " pos=(" + sample.pose.x + "," + sample.pose.y + "," + sample.pose.z + ") quat=(" +
                     sample.pose.qx + "," + sample.pose.qy + "," + sample.pose.qz + "," + sample.pose.qw + ")");
         }
@@ -377,6 +444,16 @@ public final class Cv10KitTrackingService extends Service
                 Cv10KitCalibration.HandCalibration right = readHandCalibration(hid, Cv10KitCalibration.Component.RIGHT);
                 handsParameters = Cv10KitHandParameters.encode(Cv10KitHands.template(this), parameters,
                         cameras[0], imu, left, right);
+                // Feed the real kit calibration into the software PnP fallback: the 3D LED layout
+                // and the camera intrinsics are all that the solver needs beyond the 2D blobs.
+                leftLedRig = left.ledPositions;
+                rightLedRig = right.ledPositions;
+                Cv10KitCalibration.CameraCalibration cam0 = cameras[0];
+                pnpIntrinsics = new Cv10KitPnp.Intrinsics(
+                        cam0.intrinsics[0], cam0.intrinsics[1], cam0.intrinsics[2], cam0.intrinsics[3]);
+                Log.i("CV10_PNP", "calibration loaded: LEDs=" + left.ledPositions.length
+                        + " fx=" + cam0.intrinsics[0] + " fy=" + cam0.intrinsics[1]
+                        + " cx=" + cam0.intrinsics[2] + " cy=" + cam0.intrinsics[3]);
             }
             // The stock SLAM module needs vendor services that some devices lack. The optical hand
             // tracker does not: it only needs a head pose next to every frame, so hands keep
@@ -503,8 +580,20 @@ public final class Cv10KitTrackingService extends Service
                                     .append(":").append(String.format("%.2f", b.confidence)).append(')');
                         }
                         Log.i("CV10_BLOB_DETECT", "frame=" + frame.frame.frameNumber
-                                + " blobs=" + blobs.size() + (blobs.isEmpty() ? " [NO LED IN VIEW]"
-                                : " " + where) + " (diagnostic only)");
+                                + " blobs=" + blobs.size() + (blobs.isEmpty() ? " [NO LED IN VIEW]" : " " + where));
+                    }
+                    // Software PnP: turn the detected blobs into a real hand translation. Never
+                    // overrides a valid SDK pose (readHand prefers the SDK sample). Best-effort.
+                    if (softwarePnpEnabled() && hands != null && blobs != null && blobs.size() >= 5) {
+                        long solvedNs = System.nanoTime();
+                        Cv10KitPnp.Pose rightPnp = solveSoftwarePnp(blobs, true);
+                        Cv10KitPnp.Pose leftPnp = solveSoftwarePnp(blobs, false);
+                        if (rightPnp != null) {
+                            pnpRightPose = new TimedPose(solvedNs, pnpToHmd(rightPnp));
+                        }
+                        if (leftPnp != null) {
+                            pnpLeftPose = new TimedPose(solvedNs, pnpToHmd(leftPnp));
+                        }
                     }
                 }
                 if (hands != null) {
@@ -589,6 +678,11 @@ public final class Cv10KitTrackingService extends Service
         rightInput = null;
         leftPose = null;
         rightPose = null;
+        pnpLeftPose = null;
+        pnpRightPose = null;
+        leftLedRig = null;
+        rightLedRig = null;
+        pnpIntrinsics = null;
     }
 
     private void startCamera(Thread job) {
