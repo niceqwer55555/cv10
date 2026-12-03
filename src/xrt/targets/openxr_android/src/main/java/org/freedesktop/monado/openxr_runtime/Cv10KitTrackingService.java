@@ -192,10 +192,15 @@ public final class Cv10KitTrackingService extends Service
     static boolean sixDofCapable(Context context) {
         if (handsUnavailable) { Log.i("CV10_6DOF_PROBE", "false: handsUnavailable"); return false; }
         boolean slam = Cv10KitSlam.available(context), hands = Cv10KitHands.configured(context);
-        Log.i("CV10_6DOF_PROBE", "slam=" + slam + " hands=" + hands);
-        // The hand SDK alone suffices: without the SLAM module the hands are tracked against
-        // the locator's IMU orientation and the head keeps its USB-IMU 3DoF.
-        if (!hands) return false;
+        boolean headSlam = slam && headSlamEnabled();
+        Log.i("CV10_6DOF_PROBE", "slam=" + slam + " hands=" + hands + " headSlam=" + headSlam);
+        // Real head 6DoF needs only the head SLAM module (libarvr_slam.so — no NPU dependency).
+        // The hand SDK is optional: on non-NPU hosts it is skipped (no_stock_sdk=1) and hands
+        // are tracked with per-hand IMU orientation + software PnP translation. So capability is
+        // satisfied if EITHER the head SLAM module is present OR the hand SDK is configured.
+        // Requiring hands alone used to block the entire pure-software 6DoF path on hosts that
+        // never imported the NPU hand model.
+        if (!headSlam && !hands) return false;
         boolean cam = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
         Log.i("CV10_6DOF_PROBE", "camera=" + cam);
         if (!cam) return false;
@@ -312,6 +317,18 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /**
+     * Head SLAM uses libarvr_slam.so, whose DT_NEEDED list contains only stock Android
+     * libraries (android/log/EGL/GLESv3/z/dl/m/c) — it has NO HiAI/NPU dependency. Only the
+     * hand module (libVR6Dof.so) needs the HiAI stack that fails on Snapdragon hosts. The old
+     * cv10.no_stock_sdk switch disabled BOTH, needlessly throwing away real head 6DoF on
+     * non-NPU hosts. This dedicated switch keeps head SLAM on by default and lets no_stock_sdk
+     * govern only the hand SDK. Disable with cv10.head_slam=0 to force the 3DoF IMU head.
+     */
+    private static boolean headSlamEnabled() {
+        return !"0".equals(System.getProperty("cv10.head_slam", "1"));
+    }
+
+    /**
      * Solve a hand pose from the latest detected LED blobs with the pure-Java PnP solver. The
      * locator IMU orientation is used as the rotation anchor to break the planar-rig ambiguity.
      * Returns null when there are not enough blobs, calibration is missing, or the fit fails.
@@ -373,10 +390,21 @@ public final class Cv10KitTrackingService extends Service
         boolean tracked = fresh(sample, now);
         String source = tracked ? "SDK" : null;
         // Fallback 1: software PnP from LED blobs — real optical translation, not a fixed offset.
+        // Combine the PnP translation with this hand's own IMU orientation so this is a genuine
+        // 6DoF pose (real position + real per-hand rotation), not just a translated head pose.
+        // If the per-hand IMU is unavailable we still accept the PnP position (head orientation).
         if (!tracked && softwarePnpEnabled()) {
             TimedPose pnpSample = right ? pnpRightPose : pnpLeftPose;
             if (fresh(pnpSample, now)) {
-                sample = pnpSample;
+                long imuNs = right ? rightImuNs : leftImuNs;
+                RigOrientation imu = right ? rightHandImu : leftHandImu;
+                if (handImuOrientationEnabled() && imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
+                    Cv10KitReport.HmdPose p = pnpSample.pose;
+                    sample = new TimedPose(pnpSample.timeNs, Cv10KitReport.HmdPose.synthetic(
+                            p.x, p.y, p.z, new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()}));
+                } else {
+                    sample = pnpSample;
+                }
                 tracked = true;
                 source = "PNP";
             }
@@ -520,12 +548,14 @@ public final class Cv10KitTrackingService extends Service
             Cv10KitCalibration.ImuCalibration imu = Cv10KitCalibration.locatorImu(locator.data);
             byte[] parameters = Cv10KitSlamParameters.encode(cameras, imu);
             byte[] handsParameters = null;
-            // The stock SLAM/hand SDKs need Huawei vendor services and an NPU. On hosts that
-            // lack them (e.g. Snapdragon phones) the constructors can hang for a long time or
-            // the engine rejects every frame (nativeStereo -1). Both used to stall or kill the
-            // worker, freezing the controllers grey. cv10.no_stock_sdk=1 runs the pure-Java
-            // path instead: locator IMU head pose + software PnP + synthetic grip, all of which
-            // are hardware independent and keep the controllers live.
+            // The stock HAND SDK (libVR6Dof.so) links the HiAI/NPU stack and rejects every
+            // frame on Snapdragon hosts (nativeStereo -1 / state 255), so cv10.no_stock_sdk
+            // skips it. The HEAD SLAM module (libarvr_slam.so) is different: its DT_NEEDED
+            // list has only stock Android libraries and it has no NPU dependency at all, so
+            // it is safe — and required for real head 6DoF — on the same hosts. We therefore
+            // gate the two independently: cv10.head_slam (default on) controls head SLAM,
+            // cv10.no_stock_sdk (default on) controls only the hand SDK. If head SLAM fails
+            // to open we still run the locator-IMU 3DoF head with software hand fallbacks.
             final boolean noStockSdk = !"0".equals(System.getProperty("cv10.no_stock_sdk", "1"));
             // Hand calibration feeds two things: the stock SDK (needs all bytes, strict) and
             // the software PnP LED rig (best-effort). Reading it can take ~24 s and occasionally
@@ -554,17 +584,20 @@ public final class Cv10KitTrackingService extends Service
             }
             Cv10KitSlam slam = null;
             String slamFailure = null;
-            if (!noStockSdk) {
+            if (headSlamEnabled()) {
                 try {
                     slam = new Cv10KitSlam(this, parameters);
-                    Log.i("CV10_6DOF_PROBE", "head SLAM session created");
+                    Log.i("CV10_6DOF_PROBE", "head SLAM session created (real head 6DoF available)");
                 } catch (IOException | RuntimeException failure) {
                     slamFailure = String.valueOf(failure.getMessage());
-                    Log.i("CV10_6DOF_PROBE", "head SLAM unavailable, tracking hands without it: " + slamFailure);
-                    if (!useHands) throw failure;
+                    Log.i("CV10_6DOF_PROBE", "head SLAM unavailable, falling back to locator-IMU 3DoF head: " + slamFailure);
+                    // Head SLAM is optional: the locator IMU still provides a 3DoF head and the
+                    // software hand fallbacks keep both controllers live. Never kill the worker
+                    // here — the old head-only throw was what froze controllers grey on hosts
+                    // where the (now unnecessary) NPU path had failed.
                 }
             } else {
-                Log.i("CV10_6DOF_PROBE", "stock SLAM disabled by cv10.no_stock_sdk");
+                Log.i("CV10_6DOF_PROBE", "head SLAM disabled by cv10.head_slam=0 (3DoF IMU head)");
             }
             Cv10KitHands hands = null;
             if (useHands && !noStockSdk) {
@@ -684,9 +717,14 @@ public final class Cv10KitTrackingService extends Service
                         Log.i("CV10_BLOB_DETECT", "frame=" + frame.frame.frameNumber
                                 + " blobs=" + blobs.size() + (blobs.isEmpty() ? " [NO LED IN VIEW]" : " " + where));
                     }
-                    // Software PnP: turn the detected blobs into a real hand translation. Never
-                    // overrides a valid SDK pose (readHand prefers the SDK sample). Best-effort.
-                    if (softwarePnpEnabled() && hands != null && blobs != null && blobs.size() >= 5) {
+                    // Software PnP: turn the detected blobs into a real hand translation. This is
+                    // the pure-software replacement for the NPU-only hand SDK and does NOT need
+                    // `hands` (libVR6Dof.so) at all — it only uses the detected blobs, the per-hand
+                    // LED rig and the camera intrinsics, all loaded from HID calibration above.
+                    // The old `hands != null` guard made this branch dead whenever no_stock_sdk=1
+                    // (the default), silently discarding real optical translation. solveSoftwarePnp
+                    // self-checks ledRig/intrinsics/blob count, so guard here on blobs only.
+                    if (softwarePnpEnabled() && blobs != null && blobs.size() >= 5) {
                         long solvedNs = System.nanoTime();
                         Cv10KitPnp.Pose rightPnp = solveSoftwarePnp(blobs, true);
                         Cv10KitPnp.Pose leftPnp = solveSoftwarePnp(blobs, false);

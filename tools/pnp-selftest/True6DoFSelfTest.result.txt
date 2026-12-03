@@ -1,0 +1,33 @@
+=== True-6DoF fix self-test (drives REAL readHand via reflection) ===
+
+T1 head SLAM switch (libarvr_slam.so has no NPU dependency)
+  [PASS] headSlamEnabled default/ON
+  [PASS] headSlamEnabled OFF when cv10.head_slam=0
+  [PASS] headSlamEnabled back to default ON
+
+T2 HAND_IMU fallback with independent per-hand orientation
+  [PASS] readHand L tracked (out[4]=1)
+  [PASS] readHand R tracked (out[4]=1)
+  [PASS] L quaternion unit norm
+  [PASS] R quaternion unit norm
+  [PASS] L/R orientations independent (|dot|<0.999)
+
+T3 PnP real translation combined with per-hand IMU rotation (TRUE 6DoF)
+  [PASS] PnP path tracked
+  [PASS] PnP real translation X -> out[7] (got=0.1200 want=0.1200)
+  [PASS] PnP real translation Y -> out[8] (got=-0.4500 want=-0.4500)
+  [PASS] PnP real translation Z -> out[9] (got=-0.3300 want=-0.3300)
+  [PASS] orientation qx = LEFT IMU qx (got=0.0000 want=0.0000)
+  [PASS] orientation qy = LEFT IMU qy (got=-0.7071 want=-0.7071)
+  [PASS] orientation qz = LEFT IMU qz (got=0.0000 want=0.0000)
+  [PASS] orientation qw = LEFT IMU qw (got=0.7071 want=0.7071)
+
+T4 PnP position retained when per-hand IMU is stale
+  [PASS] still tracked from PnP alone
+  [PASS] PnP translation preserved (got=0.1200 want=0.1200)
+  [PASS] orientation falls back to PnP head {0,0,0,1} (got=1.0000 want=1.0000)
+
+T5 every fallback disabled -> tracked=0 (native leaves controller grey)
+  [PASS] tracked=0 when all fallbacks disabled
+
+=== RESULT: passed=20 failed=0 ===

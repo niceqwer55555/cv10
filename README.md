@@ -198,6 +198,7 @@ Fold7 上的 CV10 Compute 合成使用同时支持图形和计算的 Vulkan 队�
 - **扩展功能 → Huawei 6DoF Kit** 提供校准读取、Y8 双目、头部定位和左右手柄的实验入口。本地构建可内置校验后的原厂 ARM64 头显 SLAM、手柄追踪库和模型。界面保留手动导入。实时定位依然从所接套件读取标定值，完整 6DoF 尚待真机验收。[连接与校准流程](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/controller/README.md)
 - **6DoF 左右手柄的识别修复与验证** 默认走 6DoF 左右手、找不到 kit 自动回退手机+3DoF；记录手柄灰的根因链、四级 tracked 回退、native/binding 修复与伪造数据端到端自测，见 [CV10 6DoF 手柄识别修复说明](docs/cv10-6dof-hand-fix.md)。
 - **硬件到软件全栈工作链（AI 速读）** 从硬件/USB-HID、Camera2/V4L2、原厂 SLAM/NPU，到 Java 四级回退、native tracked 判定、OpenXR binding 与 ALVR/SteamVR 识别，逐层给出数据流、代码位置、判定点、开关与 logcat 标签，见 [CV10 全栈工作链](docs/cv10-full-stack.md)。
+- **真 6DoF 恢复** 头部 SLAM（`libarvr_slam.so`，零 NPU 依赖）通过 `cv10.head_slam`（默认开）与手部 NPU SDK 解耦；手部软件 PnP 真实平移 + 每手 IMU 朝向组合为真 6DoF，不再被 `no_stock_sdk` 误伤。20/20 JVM 自测通过，见全栈文档 §6.4。
 
 ## 原厂手机线
 

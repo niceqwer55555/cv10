@@ -71,6 +71,13 @@ javac -d /tmp/recog \
 java -cp /tmp/recog org.freedesktop.monado.openxr_runtime.ControllerRecognitionSelfTest
 ```
 
+**真 6DoF 自测（True6DoFSelfTest）** 需要一套最小 Android stub 才能编译（因为要驱动真实的
+`Cv10KitTrackingService.readHand()`）。stub 是通过反射注入数据的测试替身，不参与运行时。
+编译单元 = 所有 stub + 真实 `Cv10KitReport/Pnp/P3p/Calibration/TrackingService` + 测试类。
+直接用已生成的 class 运行：`java -cp <classes> org.freedesktop.monado.openxr_runtime.True6DoFSelfTest`。
+20/20 断言覆盖：头部 SLAM 开关、每手 IMU 朝向独立、PnP 真实平移 + 每手 IMU 朝向 = 真 6DoF、
+PnP 单独降级、全关 tracked=0。结果见 `True6DoFSelfTest.result.txt`。
+
 **HandImuSelfTest** 验证左右手朝向独立：给左右各 1 秒不同角速度（左手绕 Y、右手绕 X），
 检查两手四元数明显不同、全程单位范数、reset 恢复单位四元数——**4/4 通过**。
 
@@ -115,6 +122,7 @@ java -cp /tmp/recog org.freedesktop.monado.openxr_runtime.ControllerRecognitionS
 ## 涉及文件
 
 - `ControllerRecognitionSelfTest.java` — 伪造 kit HID → 四关识别链端到端自测（21 断言）
+- `True6DoFSelfTest.java` — 反射驱动真实 `readHand()`，验证头部 SLAM 解耦 + PnP 真平移 + 每手 IMU 朝向组合成真 6DoF（20 断言）
 - `Cv10KitP3p.java` — 纯 Java 闭式 P3P 求解器（四次方程 + Durand–Kerner + 三点定向）
 - `Cv10KitPnp.java` — 纯 Java PnP 求解器（RANSAC-P3P 初值 + LM/Huber + IMU P2pWrot）
 - `Cv10KitFakeBlobs.java` — 伪造数据生成器（投影/噪声/遮挡/打乱）

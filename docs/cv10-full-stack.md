@@ -4,7 +4,7 @@ doc_type: architecture / full-stack-map
 audience: AI-agent + human maintainer
 updated: 2026-12-03
 repo: niceqwer55555/cv10
-head_commit: f9f4e68
+head_commit: (working tree, true-6DoF fix pending commit)
 device: Galaxy Z Fold7 (Android 15+) + HUAWEI VR Glass CV10
 runtime: Monado CV10 (out-of-process, org.freedesktop.monado.openxr_runtime)
 related_docs:
@@ -157,7 +157,7 @@ if (handImuOrientationEnabled()) {
     else       { leftHandImu.integrate(current);  leftImuNs  = arrival; }
 }
 ```
-即使跳过原厂 SDK（`cv10.no_stock_sdk=1`）也执行，保证 `readHand()` 有实时、每手独立的旋转源。
+即使跳过手部 SDK（`cv10.no_stock_sdk=1`）也执行，保证 `readHand()` 有实时、每手独立的旋转源。
 
 ### 3.5 四级位姿回退 `readHand(Z[F[J)J`（:361-424）——识别关键
 
@@ -165,16 +165,18 @@ if (handImuOrientationEnabled()) {
 输入: right, out[10], poseTimestamp[1]
 前置: requested && inputFresh，否则 return 0（未 tracked）
 
-Level 1  SDK 真值     leftPose/rightPose fresh → source="SDK"      （真 6DoF）
-Level 2  软件 PnP     pnpLeft/RightPose fresh → source="PNP"        （真实平移，LED 几何解算）
-Level 3  每手 IMU     该手 RigOrientation 四元数 + 头锚位置 → "HAND_IMU"（左右独立，无相机/NPU/BLE）
+Level 1  SDK 真值     leftPose/rightPose fresh → source="SDK"      （真 6DoF，原厂 NPU）
+Level 2  软件 PnP     pnpLeft/RightPose fresh → source="PNP"        （真实平移 + 该手 IMU 朝向 = 真 6DoF）
+Level 3  每手 IMU     该手 RigOrientation 四元数 + 头锚位置 → "HAND_IMU"（左右独立，无相机/NPU/BLE，朝向真/平移头锚）
 Level 4  头锚合成     固定头锚 grip → "SYNTHETIC"                  （仅保证图标亮、按键可用）
 
 输出: out[0..3]=四元数(qx,qy,qz,qw)  out[4]=tracked(0/1)
       out[5]=select  out[6]=menu     out[7..9]=位置(x,y,z)
       poseTimestamp[0]=位姿时间ns
 ```
-> 层级 3/4 是降级位姿（旋转真实/固定，平移头锚式），非完整光学 6DoF；真 6DoF 平移需 Level 1 或 2。
+> **Level 2 是真 6DoF**（修复后）：PnP 从 LED 光斑解出真实平移，与该手 IMU 的真实朝向组合
+> （`readHand()` `source="PNP"` 分支）。此前该分支被多余的 `hands != null` 门控成死路径，
+> 默认 `no_stock_sdk=1` 时永远不执行——已修复。Level 3/4 仍是降级位姿（平移头锚式）。
 
 ### 3.6 软件 PnP / 光斑检测（不依赖 NPU）
 
@@ -306,13 +308,23 @@ G4 OpenXR      SIMPLE_CONTROLLER 纳入 oculus/touch binding → ALVR 拿到 gri
 逐字节构造合法 128B kit HID report → 喂**真实** `Cv10KitReport` 解析器 → 逐层核对 G1–G4，**21/21 断言通过**。
 结论：识别判定链成立；真机图标最终显示仍需真头显确认。
 
+### 6.4 真 6DoF 位姿修复验证（`tools/pnp-selftest/True6DoFSelfTest.java`）
+
+反射驱动**真实** `Cv10KitTrackingService.readHand()`，注入伪造 HID/PnP/IMU 数据，**20/20 断言通过**：
+- T1 `headSlamEnabled()` 默认 ON、`cv10.head_slam=0` 时 OFF。
+- T2 无 SDK/PnP 时走 `HAND_IMU`，左右朝向独立（不同四元数）。
+- T3 PnP 真实平移（`out[7..9]=(0.12,-0.45,-0.33)`）+ 该手 IMU 朝向（`out[0..3]`）= 真 6DoF，且证明朝向不是 PnP 的头朝向副本。
+- T4 PnP 在 IMU 失效时退化为仅位置；T5 全关时 `tracked=0`。
+> 这两条自测一起覆盖"识别链"与"真 6DoF 位姿"两个层次。源码与 stub 编译验证：真实 `Cv10KitTrackingService.java` 可编译。
+
 ---
 
 ## 7. 系统属性开关表
 
 | 属性 | 默认 | 作用 |
 |---|---|---|
-| `cv10.no_stock_sdk` | `1` | 非 NPU 主机跳过原厂 SDK，避免 state=255 卡死 |
+| `cv10.no_stock_sdk` | `1` | 非 NPU 主机跳过**手部** SDK（`libVR6Dof.so`，需 HiAI），避免 state=255 卡死；不再影响头部 SLAM |
+| `cv10.head_slam` | `1` | 头部 SLAM（`libarvr_slam.so`，零 NPU 依赖）开关；默认开以保留头部真 6DoF，置 0 强制 3DoF IMU 头 |
 | `cv10.pnp_solver` | `1` | 软件 PnP 回退（Level 2）开关 |
 | `cv10.hand_imu_orientation` | `1` | 每手 IMU 朝向回退（Level 3）开关 |
 | `cv10.synthetic_grip` | `1` | 头锚合成 grip（Level 4）开关；全关则手柄未 tracked |
@@ -351,7 +363,14 @@ push main → GitHub Actions "Build Monado CV10"（.github/workflows/build.yml�
 
 ## 10. 当前能力边界与未决项
 
-1. **识别 ≠ 精度**：本栈解决"手柄能否被识别/图标亮/按键可用"。Level 3/4 回退位姿是降级 3DoF 式，非完整光学 6DoF；真 6DoF 平移需 Level 1（原厂 SDK，需 HiAI/NPU）或 Level 2（有效光斑+PnP）。
+1. **真 6DoF 已恢复（2026-12-03 修复）**：
+   - **头部**：`libarvr_slam.so` 零 NPU 依赖（DT_NEEDED 仅标准 Android 库），新增 `cv10.head_slam=1` 与 `no_stock_sdk` 解耦，默认启用头部真 6DoF；旧逻辑把两者一起关是误伤。
+   - **手部**：Level 2 软件 PnP（LED 光斑 → 真实平移）+ 每手 IMU 朝向 = 真 6DoF，已去掉阻挡它的 `hands != null` 门控。
+   - 完整能力仍需套件 LED 光斑可见 + 逐机标定；无光斑时降级到 Level 3/4（平移头锚式）。真机光学位姿精度待验收。
+   - **诚实的边界**：本修复打通的是"真 6DoF 的数据路径"（头部 SLAM 载入、PnP 平移+IMU 朝向组合），
+     但原厂 `libarvr_slam.so` 在无特征输入上会返回 `-1`/全零（协议文档 §头显输入的 Windows 离线探针已记录），
+     所以**真机仍需真实双目场景 + 有效标定才能解出非零位姿**。代码路径通 ≠ 光学位姿一定有效，真机必须实测确认。
+   - 20/20 JVM 自测（`tools/pnp-selftest/True6DoFSelfTest.java`）驱动真实 `readHand()` 验证通过上述路径。
 2. **真机待验收**：Fold7 上外接 Y8、HiAI 模型加载、三设备有效位姿、SteamVR 图标最终显示需真头显确认。模拟器无法验证（无 `/dev/kvm`、无 kit USB）。
 3. **逆向归档**：`vendor/cv10-kit-sdk/reverse-engineered/libctrl3dof.so` 仅参考，未集成、未提交。
 4. **凭据安全**：历史对话明文出现的 GitHub token 应尽快吊销换发。

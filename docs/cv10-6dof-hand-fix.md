@@ -94,7 +94,8 @@ kit 手柄创建为 XRT_DEVICE_SIMPLE_CONTROLLER
 
 | 属性 | 默认 | 作用 |
 |---|---|---|
-| `cv10.no_stock_sdk` | `1` | 非 NPU 主机跳过原厂 SDK,避免 state=255 卡死 |
+| `cv10.no_stock_sdk` | `1` | 非 NPU 主机跳过**手部** SDK(`libVR6Dof.so`,需 HiAI),避免 state=255 卡死;不再影响头部 SLAM |
+| `cv10.head_slam` | `1` | 头部 SLAM(`libarvr_slam.so`,零 NPU 依赖)开关;默认开保留头部真 6DoF,置 0 强制 3DoF IMU 头 |
 | `cv10.pnp_solver` | `1` | 关闭软件 PnP 回退 |
 | `cv10.hand_imu_orientation` | `1` | 关闭每手 IMU 朝向回退 |
 | `cv10.synthetic_grip` | `1` | 关闭头锚合成 grip(全关则手柄未 tracked) |
@@ -102,8 +103,11 @@ kit 手柄创建为 XRT_DEVICE_SIMPLE_CONTROLLER
 
 ## 五、边界与待办
 
-- 本修复解决的是"能否被识别"(图标亮、按键/摇杆可用),层 3/4 的回退位姿是**降级 3DoF 式**,
-  不是完整光学 6DoF;真 6DoF 平移需 SDK 或软件 PnP 解出有效光斑位姿。
+- 识别链解决"能否被识别"(图标亮、按键/摇杆可用)。真 6DoF 位姿于 2026-12-03 补充修复:
+  - 头部:`libarvr_slam.so` 无 NPU 依赖,新增 `cv10.head_slam=1` 与 `no_stock_sdk` 解耦,默认恢复头部真 6DoF;旧逻辑误把它和手部一起关掉。
+  - 手部:Level 2 软件 PnP(LED 光斑→真实平移)+ 每手 IMU 朝向 = 真 6DoF,已去掉阻挡它的 `hands != null` 门控(此前是死路径)。
+  - 完整光学 6DoF 仍需套件 LED 光斑可见 + 逐机标定;无光斑时降级到层 3/4(平移头锚式)。
+  - 20/20 JVM 自测(`True6DoFSelfTest.java`)驱动真实 `readHand()` 验证,详见全栈文档 §6.4。
 - 伪造数据自测验证的是判定链成立,**最终真机 SteamVR/ALVR 图标显示仍需一次真头显确认**。
 - 相机权限未授予时,即使插着 kit,`sixDofCapable()` 也会判定不可用并回退 3DoF,请先查 `CV10_6DOF_PROBE` 日志。
 - 逆向归档 `vendor/cv10-kit-sdk/reverse-engineered/`(原厂 `libctrl3dof.so`)仅作参考,未集成、未提交。
