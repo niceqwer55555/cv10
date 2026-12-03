@@ -200,14 +200,20 @@ Java_org_freedesktop_monado_openxr_1runtime_Cv10KitV4l2_nativeFind(JNIEnv *env, 
 		char node[64];
 		snprintf(node, sizeof(node), "/dev/video%u", index);
 		int probe = open(node, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-		if (probe < 0) continue;
+		if (probe < 0) {
+			if (index < 8 || index >= 32) LOGI("nativeFind: %s open failed errno=%d (%s)", node, errno, strerror(errno));
+			continue;
+		}
 		struct v4l2_capability capability;
 		memset(&capability, 0, sizeof(capability));
-		bool match = ioctl(probe, VIDIOC_QUERYCAP, &capability) == 0 &&
-		             strstr((const char *)capability.card, "6DoF Gaming Kit") != nullptr;
+		int qc = ioctl(probe, VIDIOC_QUERYCAP, &capability);
+		bool match = qc == 0 && strstr((const char *)capability.card, "6DoF Gaming Kit") != nullptr;
+		LOGI("nativeFind: %s opened, QUERYCAP=%d card='%s' match=%d", node, qc,
+		     qc == 0 ? (const char *)capability.card : "?", match ? 1 : 0);
 		close(probe);
 		if (match) return env->NewStringUTF(node);
 	}
+	LOGE("nativeFind: no matching UVC capture node found");
 	return nullptr;
 }
 

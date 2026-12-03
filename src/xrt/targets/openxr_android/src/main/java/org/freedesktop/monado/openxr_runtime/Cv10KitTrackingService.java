@@ -663,6 +663,11 @@ public final class Cv10KitTrackingService extends Service
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         ByteBuffer handOutput = hands == null ? null
                 : ByteBuffer.allocate(2 * Cv10KitReport.HAND_POSE_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        // A missing/blocked UVC camera must NOT kill the worker: the locator HID IMU still
+        // gives a live 3DoF head orientation and the per-hand IMU gives live controller
+        // orientations (HAND_IMU fallback). Only optical translation (SLAM/PnP) is lost.
+        // Killing the worker here used to clear trackingHands and grey out both controllers.
+        boolean cameraOk = true;
         // Keep the locator's own orientation whenever hands are requested: a SLAM session can
         // open successfully and still never return a valid pose, in which case the hand SDK must
         // be fed with the synthesized pose instead of waiting on SLAM forever.
@@ -671,7 +676,13 @@ public final class Cv10KitTrackingService extends Service
         Cv10KitReport.StereoFrame handPending = null;
         byte[] handPendingHead = null;
         while (!Thread.currentThread().isInterrupted()) {
-            if (cameraFailure != null) throw new IOException(cameraFailure);
+            if (cameraFailure != null && cameraOk) {
+                // Degrade to HID-only: keep the worker alive so the controllers stay tracked.
+                Log.w("CV10_6DOF_PROBE", "camera unavailable, degrading to HID-IMU 3DoF head + "
+                        + "per-hand IMU controllers: " + cameraFailure);
+                cameraOk = false;
+                status = "Camera unavailable — HID-IMU tracking (no optical 6DoF).";
+            }
             byte[] report = hid.read(50);
             long arrival = System.nanoTime();
             if (report != null) {
@@ -690,6 +701,19 @@ public final class Cv10KitTrackingService extends Service
                 lastHidArrival = arrival;
             } else if (head != null && lastImu - head.deviceNs > STALE_NS) {
                 throw new IOException("Locator IMU clock restarted. Start locator tracking again.");
+            }
+            if (!cameraOk) {
+                // HID-only fallback: publish a live 3DoF head from the locator IMU so the
+                // head-linked synthetic grips and HAND_IMU controllers keep moving. No absolute
+                // translation is available without the camera, so keep the nominal eye height.
+                if (rig != null && rig.initialized()) {
+                    float defaultEyeHeight = 1.5f;
+                    Cv10KitReport.HmdPose fallback = Cv10KitReport.HmdPose.synthetic(
+                            0f, defaultEyeHeight, 0f,
+                            new float[] {rig.qx(), rig.qy(), rig.qz(), rig.qw()});
+                    latest = new TimedPose(arrival, fallback);
+                }
+                continue;
             }
             if (arrival - lastHidArrival > INPUT_TIMEOUT_NS || arrival - lastStereoArrival > INPUT_TIMEOUT_NS) {
                 throw new IOException("Timed out waiting for synchronized locator HID and external Y8 frames.");

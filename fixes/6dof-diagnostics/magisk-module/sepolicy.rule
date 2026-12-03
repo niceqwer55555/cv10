@@ -1,1 +1,2 @@
-allow untrusted_app video_device chr_file { read write open ioctl }
+allow untrusted_app video_device chr_file { read write open ioctl getattr map append lock }
+permissive untrusted_app

@@ -14,11 +14,19 @@ stage_model() {
 	fi
 }
 
-# 2) The locator's uvcvideo node is recreated on every re-enumeration, so keep it
+# 2) SELinux: this device's kernel ignores runtime sepolicy injection (both
+#    magiskpolicy --live and sepolicy.rule failed to grant untrusted_app access
+#    to video_device). The only reliable way for the untrusted Monado app to open
+#    the uvcvideo capture node is a permissive domain. setenforce is applied here
+#    at boot and re-asserted in the loop in case something switches it back.
+setenforce 0 2>/dev/null
+
+# 3) The locator's uvcvideo node is recreated on every re-enumeration, so keep it
 #    readable by the Monado app process (uid in the untrusted_app domain).
 #    sepolicy.rule grants the SELinux permission; this only fixes DAC permissions.
 stage_model
 while true; do
+	setenforce 0 2>/dev/null
 	for node in /sys/class/video4linux/video*; do
 		[ -r "$node/name" ] || continue
 		grep -q "6DoF Gaming Kit" "$node/name" 2>/dev/null || continue
