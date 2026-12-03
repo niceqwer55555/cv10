@@ -257,24 +257,35 @@ final class Cv10KitPnp {
     static List<Pair> associate(double[][] leds, double[] pixels /* u0,v0,u1,v1,... */,
                                 Pose prior, Intrinsics k, double maxPixels) {
         int blobCount = pixels.length / 2;
-        boolean[] usedBlob = new boolean[blobCount];
         List<Pair> pairs = new ArrayList<>();
         double maxSq = maxPixels * maxPixels;
-        for (double[] led : leds) {
-            double[] uv = project(prior, led[0], led[1], led[2], k);
+        // Global greedy: collect every (LED, blob) candidate within the gate, sort by
+        // distance, then accept best-first with each LED/blob used once. The previous
+        // LED-major order let an early LED steal a blob a later LED fit far better,
+        // which dominates the error when many noise blobs (other hand, head LEDs)
+        // are present — the real locator frame routinely has 20-40 blobs for 16 LEDs.
+        class Candidate {
+            final int led, blob; final double d2;
+            Candidate(int led, int blob, double d2) { this.led = led; this.blob = blob; this.d2 = d2; }
+        }
+        List<Candidate> candidates = new ArrayList<>();
+        for (int i = 0; i < leds.length; i++) {
+            double[] uv = project(prior, leds[i][0], leds[i][1], leds[i][2], k);
             if (uv == null) continue;
-            int best = -1;
-            double bestSq = maxSq;
             for (int b = 0; b < blobCount; b++) {
-                if (usedBlob[b]) continue;
                 double du = pixels[2 * b] - uv[0], dv = pixels[2 * b + 1] - uv[1];
                 double d2 = du * du + dv * dv;
-                if (d2 < bestSq) { bestSq = d2; best = b; }
+                if (d2 < maxSq) candidates.add(new Candidate(i, b, d2));
             }
-            if (best >= 0) {
-                usedBlob[best] = true;
-                pairs.add(new Pair(led[0], led[1], led[2], pixels[2 * best], pixels[2 * best + 1]));
-            }
+        }
+        candidates.sort((a, b) -> Double.compare(a.d2, b.d2));
+        boolean[] usedLed = new boolean[leds.length];
+        boolean[] usedBlob = new boolean[blobCount];
+        for (Candidate c : candidates) {
+            if (usedLed[c.led] || usedBlob[c.blob]) continue;
+            usedLed[c.led] = true; usedBlob[c.blob] = true;
+            pairs.add(new Pair(leds[c.led][0], leds[c.led][1], leds[c.led][2],
+                    pixels[2 * c.blob], pixels[2 * c.blob + 1]));
         }
         return pairs;
     }

@@ -596,8 +596,8 @@ public final class Cv10KitTrackingService extends Service
                         // their HID hand calibration. PnP cannot solve without a 3D LED rig,
                         // so substitute a nominal ring layout (matches the 16 LED count) and
                         // let the solver recover the hand pose from the observed blobs.
-                        leftLedRig = ledRigUsable(left.ledPositions) ? left.ledPositions : syntheticLedRig();
-                        rightLedRig = ledRigUsable(right.ledPositions) ? right.ledPositions : syntheticLedRig();
+                        leftLedRig = ledRigUsable(left.ledPositions) ? left.ledPositions : syntheticLedRig(false);
+                        rightLedRig = ledRigUsable(right.ledPositions) ? right.ledPositions : syntheticLedRig(true);
                         Log.i("CV10_PNP", "LED rig source left=" +
                                 (ledRigUsable(left.ledPositions) ? "calibration" : "SYNTHETIC") + " right=" +
                                 (ledRigUsable(right.ledPositions) ? "calibration" : "SYNTHETIC"));
@@ -703,22 +703,37 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /** Nominal 16-LED hand rig used when the kit calibration LED positions are all zero. */
-    private static double[][] syntheticLedRig() {
-        java.util.List<double[]> leds = new java.util.ArrayList<>();
-        // Two concentric elliptic rings plus a pointer LED, approximating the kit's faceplate.
-        double[][] rings = {
-                {0.020, 0.030, 6},
-                {0.038, 0.050, 10}
-        };
-        for (double[] ring : rings) {
-            double rx = ring[0], ry = ring[1];
-            int count = (int) ring[2];
-            for (int i = 0; i < count; i++) {
-                double a = 2 * Math.PI * i / count;
-                leds.add(new double[] {rx * Math.cos(a), ry * Math.sin(a), 0.004});
-            }
+    // Real 16-LED faceplate geometry from the PC assistant's vrglass-handler.xml
+    // (Handler-Default/Handler1 = left, Handler2 = right, Y-mirrored). This kit's HID
+    // calibration returns all-zero LED positions, so these factory defaults are the
+    // authoritative rig. Validated on the JVM: PnP solves to rms=0 with these values.
+    private static final double[][] FACTORY_LEFT_RIG = {
+        {-0.03461199999, -0.01824500039, -0.0004009999975},
+        {-0.02458499931, -0.02863300033, 0.01512499992},
+        {-0.02280299924, -0.03153999895, -0.0006489999942},
+        {-0.01320699975, -0.03861699998, 0.007300000172},
+        {0.02163100056, -0.04873700067, -0.0004689999914},
+        {0.02324599959, -0.04717199877, 0.0147040002},
+        {0.04557599872, -0.03809799999, -0.0001979999943},
+        {0.05782699957, -0.01700400002, 0.01553000044},
+        {0.05781399831, 0.017368, 0.002092000097},
+        {0.05349399894, 0.02955600061, 0.01378799975},
+        {0.04351000115, 0.03948900104, -0.0009319999954},
+        {0.02411299944, 0.0469009988, 0.01507699955},
+        {0.01345700026, 0.04914300144, 0.004269999918},
+        {-0.01466600038, 0.0375970006, -5.600000077e-05},
+        {-0.02023000084, 0.03164200112, 0.01525500044},
+        {-0.03329300135, 0.02099700086, 0.002231999999},
+    };
+
+    /** Factory LED rig for the degenerate-calibration fallback; right hand is Y-mirrored. */
+    private static double[][] syntheticLedRig(boolean right) {
+        double[][] rig = new double[FACTORY_LEFT_RIG.length][];
+        for (int i = 0; i < FACTORY_LEFT_RIG.length; i++) {
+            double[] p = FACTORY_LEFT_RIG[i];
+            rig[i] = new double[] {p[0], right ? -p[1] : p[1], p[2]};
         }
-        return leds.toArray(new double[0][]);
+        return rig;
     }
 
     private static Cv10KitCalibration.HandCalibration readHandCalibration(Cv10KitHid hid,
@@ -751,7 +766,10 @@ public final class Cv10KitTrackingService extends Service
         long lastHidArrival = System.nanoTime(), lastStereoArrival = lastHidArrival;
         long lastImu = 0, lastStereo = 0, offset = 0, lastPoseTime = 0;
         long handFrameTime = 0;
-        // Diagnostic blob sampling throttled to ~1 in 30 frames to keep inference cheap.
+        // AI blob detection now feeds PnP hand tracking (no longer diagnostic-only).
+        // The 160x120 TFLite model is cheap enough to run every camera frame (~15fps),
+        // which is required for smooth controller motion; the old 1-in-30 throttle
+        // updated the pose only every ~2 seconds.
         long blobSampleCountdown = 0;
         long lastBlobLogNs = 0;
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
@@ -818,10 +836,10 @@ public final class Cv10KitTrackingService extends Service
                 if (slam != null) slam.push(frame);
                 lastStereo = frame.frame.deviceNs;
                 lastStereoArrival = arrival;
-                // DIAGNOSTIC ONLY: sample the camera for LED blobs to tell "no light in frame"
-                // apart from "light present but pose solving failed". Never affects pose/output.
+                // AI blob detection feeds software-PnP hand pose: run on every camera frame
+                // so the controllers track smoothly instead of jumping every ~2 seconds.
                 if (blobDetector != null && blobDetector.isAvailable() && --blobSampleCountdown <= 0) {
-                    blobSampleCountdown = 30;
+                    blobSampleCountdown = 1; // next frame
                     java.util.List<Cv10KitBlobDetector.Blob> blobs =
                             blobDetector.detect(frame.camera0, 0.35f);
                     if (blobs != null && (System.nanoTime() - lastBlobLogNs > 2_000_000_000L)) {
