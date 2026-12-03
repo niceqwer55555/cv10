@@ -59,6 +59,10 @@ public final class Cv10KitTrackingService extends Service
     // Calibration data needed by the software PnP, captured once the kit is opened.
     private static volatile double[][] leftLedRig, rightLedRig;
     private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics;
+    // Stereo geometry (camera1 relative to camera0) from the two cameras' Tbc. Enables genuine
+    // stereo depth for hand translation instead of the monocular scale guess.
+    private static volatile Cv10KitStereoPnp.RelativePose stereoRel;
+    private static long lastStereoDiagNs;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicReference<Cv10KitReport.StereoFrame> stereo = new AtomicReference<>();
@@ -313,6 +317,15 @@ public final class Cv10KitTrackingService extends Service
         return !"0".equals(System.getProperty("cv10.pnp_solver", "1"));
     }
 
+    /**
+     * Stereo hand PnP uses BOTH Y8 cameras: epipolar-matched LED pairs are triangulated for real
+     * disparity depth (replacing the monocular scale guess), with rotation taken from the per-hand
+     * IMU anchor. Disable with cv10.stereo_pnp=0 to fall back to monocular PnP.
+     */
+    private static boolean stereoPnpEnabled() {
+        return !"0".equals(System.getProperty("cv10.stereo_pnp", "1"));
+    }
+
     /** Per-hand IMU orientation fallback. Disable with cv10.hand_imu_orientation=0. */
     private static boolean handImuOrientationEnabled() {
         return !"0".equals(System.getProperty("cv10.hand_imu_orientation", "1"));
@@ -383,6 +396,70 @@ public final class Cv10KitTrackingService extends Service
         if (solved == null) return null;
         if (solved.pairs < 4 || solved.rmsPixels > 30.0 || !Double.isFinite(solved.rmsPixels)) return null;
         return solved;
+    }
+
+    /** Adapt an AI blob to the stereo solver's pixel-observation interface. */
+    private static final class BlobObservation implements Cv10KitStereoPnp.Observation {
+        final Cv10KitBlobDetector.Blob blob;
+        BlobObservation(Cv10KitBlobDetector.Blob blob) { this.blob = blob; }
+        public float sourceX() { return blob.sourceX(); }
+        public float sourceY() { return blob.sourceY(); }
+    }
+
+    private static java.util.List<Cv10KitStereoPnp.Observation> adaptBlobs(
+            java.util.List<Cv10KitBlobDetector.Blob> blobs) {
+        java.util.List<Cv10KitStereoPnp.Observation> out = new java.util.ArrayList<>(blobs.size());
+        for (Cv10KitBlobDetector.Blob b : blobs) out.add(new BlobObservation(b));
+        return out;
+    }
+
+    /**
+     * Stereo hand solve: real disparity depth from camera0+camera1, rotation from this hand's IMU
+     * anchor. The monocular solve supplies the association prior. Returns a pose in camera-frame
+     * form so it can flow through the existing pnpToHmd() path. Null if stereo is unavailable.
+     */
+    private static Cv10KitPnp.Pose solveStereoHand(java.util.List<Cv10KitBlobDetector.Blob> blobs0,
+                                                   java.util.List<Cv10KitBlobDetector.Blob> blobs1,
+                                                   boolean right) {
+        Cv10KitStereoPnp.RelativePose rel = stereoRel;
+        double[][] leds = right ? rightLedRig : leftLedRig;
+        if (rel == null || leds == null || pnpIntrinsics == null) return null;
+        if (blobs0 == null || blobs1 == null || blobs0.size() < 5 || blobs1.size() < 5) return null;
+
+        // Association prior: prefer the monocular PnP pose (RANSAC P3P, order independent).
+        Cv10KitPnp.Pose prior = solveSoftwarePnp(blobs0, right);
+        if (prior == null) {
+            // Monocular failed: build a rough prior from this hand's IMU rotation and a nominal
+            // 0.5 m depth centered on the blob centroid. Stereo still gives the real depth.
+            long imuNs = right ? rightImuNs : leftImuNs;
+            RigOrientation imu = right ? rightHandImu : leftHandImu;
+            double[] q = (imuNs > 0 && imu.initialized())
+                    ? new double[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()}
+                    : new double[] {0, 0, 0, 1};
+            Cv10KitPnp.normalize(q);
+            double su = 0, sv = 0;
+            for (Cv10KitBlobDetector.Blob b : blobs0) { su += b.sourceX(); sv += b.sourceY(); }
+            su /= blobs0.size(); sv /= blobs0.size();
+            double z = 0.5;
+            double tx = (su - pnpIntrinsics.cx) * z / pnpIntrinsics.fx;
+            double ty = (sv - pnpIntrinsics.cy) * z / pnpIntrinsics.fy;
+            prior = new Cv10KitPnp.Pose(q, new double[] {tx, ty, z}, 0, 0, 0);
+        }
+
+        Cv10KitStereoPnp.StereoPose stereo = Cv10KitStereoPnp.solve(
+                adaptBlobs(blobs0), adaptBlobs(blobs1), leds, pnpIntrinsics, rel, prior, 12.0, 8.0);
+        if (stereo == null || !stereo.usable(5, 0.03)) return null;
+        long ns = System.nanoTime();
+        if (ns - lastStereoDiagNs > 2_000_000_000L) {
+            lastStereoDiagNs = ns;
+            Log.i("CV10_STEREO_PNP", (right ? "R" : "L") + " " + Cv10KitStereoPnp.lastStereoDiag
+                    + " t=(" + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
+                            stereo.t[0], stereo.t[1], stereo.t[2]) + ")");
+        }
+        // Map 3D residual (metres) into the rmsPixels slot so the existing quality gate works:
+        // a 0.03 m residual is roughly a few pixels at 0.5 m, well under the 30 px ceiling.
+        double pseudoRms = stereo.rmsMeters * 200.0;
+        return new Cv10KitPnp.Pose(stereo.q, stereo.t, pseudoRms, stereo.inliers, stereo.pairs);
     }
 
     /** Convert a camera-frame PnP pose to a head-anchored HMD pose (approximate mounting frame). */
@@ -604,6 +681,24 @@ public final class Cv10KitTrackingService extends Service
                         Cv10KitCalibration.CameraCalibration cam0 = cameras[0];
                         pnpIntrinsics = new Cv10KitPnp.Intrinsics(
                                 cam0.intrinsics[0], cam0.intrinsics[1], cam0.intrinsics[2], cam0.intrinsics[3]);
+                        // Both cameras' Tbc (camera -> locator IMU) give the stereo baseline:
+                        // camera1-in-camera0 relative pose. Only use it if the translation is a
+                        // plausible baseline (a few cm); a zero/invalid Tbc disables stereo PnP.
+                        if (cameras.length >= 2 && cameras[0].tbc != null && cameras[1].tbc != null) {
+                            Cv10KitStereoPnp.RelativePose rel =
+                                    Cv10KitStereoPnp.relativeFromTbc(cameras[0].tbc, cameras[1].tbc);
+                            double baseline = Math.sqrt(rel.t[0]*rel.t[0] + rel.t[1]*rel.t[1] + rel.t[2]*rel.t[2]);
+                            if (baseline > 0.005 && baseline < 0.5 && Double.isFinite(baseline)) {
+                                stereoRel = rel;
+                                Log.i("CV10_PNP", String.format(java.util.Locale.ROOT,
+                                        "stereo baseline=%.4f m tbc0=%s tbc1=%s",
+                                        baseline, java.util.Arrays.toString(cameras[0].tbc),
+                                        java.util.Arrays.toString(cameras[1].tbc)));
+                            } else {
+                                stereoRel = null;
+                                Log.w("CV10_PNP", "stereo baseline implausible (" + baseline + "), using monocular PnP");
+                            }
+                        }
                         Log.i("CV10_PNP", "calibration loaded: LEDs=" + left.ledPositions.length);
                         {
                             double minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9,minZ=1e9,maxZ=-1e9;
@@ -862,14 +957,21 @@ public final class Cv10KitTrackingService extends Service
                     // self-checks ledRig/intrinsics/blob count, so guard here on blobs only.
                     if (softwarePnpEnabled() && blobs != null && blobs.size() >= 5) {
                         long solvedNs = System.nanoTime();
-                        Cv10KitPnp.Pose rightPnp = solveSoftwarePnp(blobs, true);
-                        Cv10KitPnp.Pose leftPnp = solveSoftwarePnp(blobs, false);
-                        if (rightPnp != null) {
-                            pnpRightPose = new TimedPose(solvedNs, pnpToHmd(rightPnp));
+                        // Stereo path: detect LEDs in camera1 too and triangulate for real depth.
+                        // Falls back to monocular per hand when stereo fails (one view empty,
+                        // implausible depth, or too few matched pairs).
+                        java.util.List<Cv10KitBlobDetector.Blob> blobs1 = null;
+                        boolean tryStereo = stereoPnpEnabled() && stereoRel != null;
+                        if (tryStereo) {
+                            blobs1 = blobDetector.detect(frame.camera1, 0.35f);
+                            tryStereo = blobs1 != null && blobs1.size() >= 5;
                         }
-                        if (leftPnp != null) {
-                            pnpLeftPose = new TimedPose(solvedNs, pnpToHmd(leftPnp));
-                        }
+                        Cv10KitPnp.Pose rightPnp = tryStereo ? solveStereoHand(blobs, blobs1, true) : null;
+                        Cv10KitPnp.Pose leftPnp = tryStereo ? solveStereoHand(blobs, blobs1, false) : null;
+                        if (rightPnp == null) rightPnp = solveSoftwarePnp(blobs, true);
+                        if (leftPnp == null) leftPnp = solveSoftwarePnp(blobs, false);
+                        if (rightPnp != null) pnpRightPose = new TimedPose(solvedNs, pnpToHmd(rightPnp));
+                        if (leftPnp != null) pnpLeftPose = new TimedPose(solvedNs, pnpToHmd(leftPnp));
                     }
                 }
                 if (hands != null) {

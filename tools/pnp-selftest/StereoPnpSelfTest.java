@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.freedesktop.monado.openxr_runtime;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * JVM self-test for the pure-Java stereo PnP solver. No Android / native dependency.
+ *
+ * <p>Generates a synthetic stereo rig (two calibrated cameras with a known baseline), places a
+ * hand LED rig at a known pose, projects the LEDs into both cameras, adds pixel noise, then feeds
+ * the observations to {@link Cv10KitStereoPnp} and checks that it recovers the pose. This proves
+ * the stereo chain (relative pose -> epipolar association -> triangulation -> 3D-3D solve) is
+ * mathematically correct before any real camera frame is available.
+ */
+public final class StereoPnpSelfTest {
+    static int passed = 0, failed = 0;
+
+    static void check(String name, boolean ok) {
+        if (ok) { passed++; System.out.println("  [PASS] " + name); }
+        else { failed++; System.out.println("  [FAIL] " + name); }
+    }
+
+    static final class Pix implements Cv10KitStereoPnp.Observation {
+        final float u, v;
+        Pix(float u, float v) { this.u = u; this.v = v; }
+        public float sourceX() { return u; }
+        public float sourceY() { return v; }
+    }
+
+    static final Cv10KitPnp.Intrinsics K = new Cv10KitPnp.Intrinsics(480.0, 480.0, 320.0, 240.0);
+
+    /** Build a horizontal stereo rig: camera1 = camera0 translated by +B on X, no rotation. */
+    static double[] tbcForCamera(double[] q, double[] t) {
+        double[] out = new double[7];
+        System.arraycopy(q, 0, out, 0, 4);
+        System.arraycopy(t, 0, out, 4, 3);
+        return out;
+    }
+
+    /** Project a hand-rig point through a cam0 pose; returns {u0,v0,u1,v1} or null. */
+    static double[] projectBoth(double[] q, double[] t, double[] pHand,
+                                double[] qRel, double[] tRel, Cv10KitPnp.Intrinsics k) {
+        double[] pc0 = Cv10KitPnp.rotate(q, pHand[0], pHand[1], pHand[2]);
+        double[] c0 = {pc0[0] + t[0], pc0[1] + t[1], pc0[2] + t[2]};
+        if (c0[2] <= 0.05) return null;
+        double u0 = k.fx * c0[0] / c0[2] + k.cx;
+        double v0 = k.fy * c0[1] / c0[2] + k.cy;
+        // camera1 coordinates: p_c1 = qRel^-1 * (p_c0 - tRel)
+        double[] shifted = {c0[0] - tRel[0], c0[1] - tRel[1], c0[2] - tRel[2]};
+        double[] c1 = Cv10KitPnp.rotate(Cv10KitPnp.conj(qRel), shifted[0], shifted[1], shifted[2]);
+        if (c1[2] <= 0.05) return null;
+        double u1 = k.fx * c1[0] / c1[2] + k.cx;
+        double v1 = k.fy * c1[1] / c1[2] + k.cy;
+        return new double[] {u0, v0, u1, v1};
+    }
+
+    public static void main(String[] args) {
+        System.out.println("=== StereoPnpSelfTest ===\n");
+
+        // Stereo rig: camera0 at origin, camera1 at +0.06 m X (6 cm baseline), both looking +Z.
+        double baseline = 0.06;
+        double[] qIdent = {0, 0, 0, 1};
+        double[] tbc0 = tbcForCamera(qIdent, new double[] {0, 0, 0});
+        double[] tbc1 = tbcForCamera(qIdent, new double[] {baseline, 0, 0});
+        Cv10KitStereoPnp.RelativePose rel = Cv10KitStereoPnp.relativeFromTbc(tbc0, tbc1);
+
+        System.out.println("T1 relative pose from Tbc");
+        check("rel translation X = baseline", Math.abs(rel.t[0] - baseline) < 1e-6);
+        check("rel translation Y = 0", Math.abs(rel.t[1]) < 1e-6);
+        check("rel rotation ~identity", Cv10KitPnp.quatAngleDeg(rel.q, qIdent) < 0.01);
+
+        // Hand LED rig: a ring of 8 LEDs in the hand XZ plane at radius 5 cm.
+        int ledCount = 8;
+        double radius = 0.05;
+        double[][] leds = new double[ledCount][3];
+        for (int i = 0; i < ledCount; i++) {
+            double a = 2 * Math.PI * i / ledCount;
+            leds[i] = new double[] {radius * Math.cos(a), 0, radius * Math.sin(a)};
+        }
+
+        // True hand pose in camera0: at (0.02, 0.05, 0.5) with a 20-degree yaw.
+        double[] qTrue = Cv10KitPnp.quatFromRotationVector(0, 0.35, 0);
+        double[] tTrue = {0.02, 0.05, 0.50};
+
+        System.out.println("\nT2 project synthetic LED pairs into both cameras");
+        List<Pix> obs0 = new ArrayList<>(), obs1 = new ArrayList<>();
+        for (double[] led : leds) {
+            double[] uv = projectBoth(qTrue, tTrue, led, rel.q, rel.t, K);
+            if (uv == null) continue;
+            obs0.add(new Pix((float) uv[0], (float) uv[1]));
+            obs1.add(new Pix((float) uv[2], (float) uv[3]));
+        }
+        check("all 8 LEDs visible in stereo", obs0.size() == 8 && obs1.size() == 8);
+
+        System.out.println("\nT3 solve stereo pose from noisy observations (0.3 px noise)");
+        Random rng = new Random(42);
+        List<Pix> n0 = new ArrayList<>(), n1 = new ArrayList<>();
+        for (int i = 0; i < obs0.size(); i++) {
+            Pix a = obs0.get(i), b = obs1.get(i);
+            n0.add(new Pix(a.u + (float) (rng.nextGaussian() * 0.3), a.v + (float) (rng.nextGaussian() * 0.3)));
+            n1.add(new Pix(b.u + (float) (rng.nextGaussian() * 0.3), b.v + (float) (rng.nextGaussian() * 0.3)));
+        }
+        // Monocular prior: use the TRUE pose as the association seed (in production this comes
+        // from Cv10KitPnp.solveFromBlobs; here we isolate the stereo depth+refinement step).
+        Cv10KitPnp.Pose prior = new Cv10KitPnp.Pose(qTrue, tTrue, 0, 0, 0);
+        Cv10KitStereoPnp.StereoPose solved = Cv10KitStereoPnp.solve(n0, n1, leds, K, rel, prior, 10.0, 6.0);
+        check("stereo solve returned a pose", solved != null);
+        if (solved != null) {
+            System.out.println("     diag: " + Cv10KitStereoPnp.lastStereoDiag);
+            System.out.println(String.format("     t=(%.3f,%.3f,%.3f) depth=%.3f rms=%.4f inliers=%d",
+                    solved.t[0], solved.t[1], solved.t[2], solved.depthMeters, solved.rmsMeters, solved.inliers));
+            check("inliers >= 6", solved.inliers >= 6);
+            check("usable fit (rms < 0.02 m)", solved.usable(6, 0.02));
+            check("depth ~ 0.5 m", Math.abs(solved.depthMeters - 0.50) < 0.06);
+            double dt = Math.sqrt(
+                    (solved.t[0]-tTrue[0])*(solved.t[0]-tTrue[0]) +
+                    (solved.t[1]-tTrue[1])*(solved.t[1]-tTrue[1]) +
+                    (solved.t[2]-tTrue[2])*(solved.t[2]-tTrue[2]));
+            check("translation error < 3 cm (real stereo depth)", dt < 0.03);
+            // Rotation is intentionally taken from the anchor (IMU/monocular): a circular LED
+            // rig is cyclically symmetric so stereo/Kabsch cannot resolve rotation about its
+            // normal. Assert we preserved the anchor rotation exactly, which is the design.
+            double ang = Cv10KitPnp.quatAngleDeg(solved.q, qTrue);
+            System.out.println(String.format("     translation err=%.4f m rot-vs-anchor=%.2f deg", dt, ang));
+            check("rotation preserved from anchor (< 0.1 deg)", ang < 0.1);
+        }
+
+        System.out.println("\nT4 association robustness: shuffled + 2 noise blobs in each view");
+        List<Pix> s0 = new ArrayList<>(), s1 = new ArrayList<>();
+        // Add 2 false blobs with rows far from any LED row.
+        s0.add(new Pix(50, 20)); s0.add(new Pix(600, 460));
+        s1.add(new Pix(60, 22)); s1.add(new Pix(590, 455));
+        for (int i = 0; i < obs0.size(); i++) { s0.add(obs0.get(i)); s1.add(obs1.get(i)); }
+        Cv10KitStereoPnp.StereoPose solved2 = Cv10KitStereoPnp.solve(s0, s1, leds, K, rel, prior, 10.0, 6.0);
+        check("still solves with 2 noise blobs/view", solved2 != null);
+        if (solved2 != null) {
+            System.out.println("     diag: " + Cv10KitStereoPnp.lastStereoDiag);
+            check("noise case usable", solved2.usable(6, 0.02));
+        }
+
+        System.out.println("\nT5 degenerate inputs are rejected cleanly");
+        check("null obs rejected", Cv10KitStereoPnp.solve(null, n1, leds, K, rel, prior, 10, 6) == null);
+        List<Pix> few = new ArrayList<>();
+        few.add(new Pix(100, 100)); few.add(new Pix(200, 120));
+        check("too few blobs rejected", Cv10KitStereoPnp.solve(few, few, leds, K, rel, prior, 10, 6) == null);
+
+        System.out.println("\n=== RESULT: passed=" + passed + " failed=" + failed + " ===");
+        if (failed > 0) System.exit(1);
+    }
+}

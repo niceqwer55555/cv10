@@ -69,6 +69,12 @@ java -cp /tmp/handimu HandImuSelfTest
 javac -d /tmp/recog \
   "$SRC/Cv10KitReport.java" tools/pnp-selftest/ControllerRecognitionSelfTest.java
 java -cp /tmp/recog org.freedesktop.monado.openxr_runtime.ControllerRecognitionSelfTest
+
+# 双目立体 PnP 自测（Cv10KitStereoPnp，无 Android 依赖，可直接编译运行）
+javac -d /tmp/stereo \
+  "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" "$SRC/Cv10KitStereoPnp.java" \
+  tools/pnp-selftest/StereoPnpSelfTest.java
+java -cp /tmp/stereo org.freedesktop.monado.openxr_runtime.StereoPnpSelfTest
 ```
 
 **真 6DoF 自测（True6DoFSelfTest）** 需要一套最小 Android stub 才能编译（因为要驱动真实的
@@ -123,6 +129,8 @@ PnP 单独降级、全关 tracked=0。结果见 `True6DoFSelfTest.result.txt`。
 
 - `ControllerRecognitionSelfTest.java` — 伪造 kit HID → 四关识别链端到端自测（21 断言）
 - `True6DoFSelfTest.java` — 反射驱动真实 `readHand()`，验证头部 SLAM 解耦 + PnP 真平移 + 每手 IMU 朝向组合成真 6DoF（20 断言）
+- `Cv10KitStereoPnp.java`（源码在 `src/.../openxr_runtime/`）— 双目立体 PnP：视差预测配对 + 三角测量真实深度 + IMU 锚定旋转
+- `StereoPnpSelfTest.java` — 合成双目帧验证：基线/配对/三角测量/平移精度/抗噪（14 断言，0.3px 噪声平移误差 1.4mm）
 - `Cv10KitP3p.java` — 纯 Java 闭式 P3P 求解器（四次方程 + Durand–Kerner + 三点定向）
 - `Cv10KitPnp.java` — 纯 Java PnP 求解器（RANSAC-P3P 初值 + LM/Huber + IMU P2pWrot）
 - `Cv10KitFakeBlobs.java` — 伪造数据生成器（投影/噪声/遮挡/打乱）

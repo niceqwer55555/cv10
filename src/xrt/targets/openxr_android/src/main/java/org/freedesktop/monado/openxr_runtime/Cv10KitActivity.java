@@ -60,6 +60,9 @@ public final class Cv10KitActivity extends Activity {
     private Cv10KitCamera camera;
     private int cameraFrames, metadataFrames;
     private Cv10KitReport.StereoFrame firstStereo;
+    // Continuous stereo burst for offline dual-camera analysis (capped to bound memory).
+    private static final int STEREO_BURST_MAX = 20;
+    private final java.util.ArrayList<Cv10KitReport.StereoFrame> stereoBurst = new java.util.ArrayList<>();
     private long firstImageTimestampNs, firstCallbackNs;
     private Thread cameraSave;
     private Thread slamWorker;
@@ -518,15 +521,21 @@ public final class Cv10KitActivity extends Activity {
             if (stereo == null) return;
             headSample.frame.set(stereo);
             decoded = stereo.frame;
-        } else if (firstStereo == null) {
-            long callbackNs = SystemClock.elapsedRealtimeNanos();
-            firstStereo = Cv10KitReport.stereo(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
-            if (firstStereo == null) return;
-            firstImageTimestampNs = frame.getTimestamp();
-            firstCallbackNs = callbackNs;
-            decoded = firstStereo.frame;
         } else {
-            decoded = Cv10KitReport.frame(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
+            // Pure camera-sampling mode: collect a continuous stereo burst for offline analysis.
+            long callbackNs = SystemClock.elapsedRealtimeNanos();
+            Cv10KitReport.StereoFrame stereo =
+                    Cv10KitReport.stereo(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
+            if (stereo == null) return;
+            synchronized (stereoBurst) {
+                if (stereoBurst.size() < STEREO_BURST_MAX) stereoBurst.add(stereo);
+            }
+            if (firstStereo == null) {
+                firstStereo = stereo;
+                firstImageTimestampNs = frame.getTimestamp();
+                firstCallbackNs = callbackNs;
+            }
+            decoded = stereo.frame;
         }
         if (decoded != null) {
             metadataFrames++;
@@ -540,16 +549,24 @@ public final class Cv10KitActivity extends Activity {
 
     private void finishCameraSample() {
         Cv10KitReport.StereoFrame sample = firstStereo;
+        java.util.List<Cv10KitReport.StereoFrame> burst;
+        synchronized (stereoBurst) {
+            burst = new java.util.ArrayList<>(stereoBurst);
+            stereoBurst.clear();
+        }
         closeCamera();
         cameraStatus.setText(cameraStatus.getText() + "\nY8 frames " + cameraFrames +
-                " · frames with metadata " + metadataFrames);
-        if (sample == null) return;
+                " · frames with metadata " + metadataFrames + " · burst " + burst.size());
+        if (sample == null && burst.isEmpty()) return;
         long sensorNs = firstImageTimestampNs;
         long callbackNs = firstCallbackNs;
         cameraSave = new Thread(() -> {
             String result;
             try {
-                result = "\n" + saveStereo(sample, sensorNs, callbackNs).getAbsolutePath();
+                // Prefer the multi-frame burst; fall back to a single frame if empty.
+                File saved = burst.size() > 1 ? saveStereoBurst(burst, sensorNs, callbackNs)
+                        : saveStereo(sample, sensorNs, callbackNs);
+                result = "\n" + saved.getAbsolutePath() + " (" + Math.max(1, burst.size()) + " frames)";
             } catch (IOException | RuntimeException failure) {
                 result = "\nCould not save stereo images: " + failure.getMessage();
             }
@@ -560,6 +577,54 @@ public final class Cv10KitActivity extends Activity {
             });
         }, "CV10 stereo sample");
         cameraSave.start();
+    }
+
+    /** Save a continuous burst of stereo frames as one zip with per-frame metadata and SHA-256. */
+    private File saveStereoBurst(java.util.List<Cv10KitReport.StereoFrame> frames,
+                                 long firstImageTimestampNs, long firstCallbackNs) throws IOException {
+        File directory = getExternalFilesDir("kit-stereo");
+        if (directory == null) directory = getFilesDir();
+        File file = new File(directory, "stereo-burst-" + System.currentTimeMillis() + ".zip");
+        StringBuilder manifest = new StringBuilder();
+        manifest.append("format=Y8-burst\nframes=").append(frames.size())
+                .append("\nwidth=").append(Cv10KitReport.CAMERA_WIDTH)
+                .append("\nheight=").append(Cv10KitReport.CAMERA_HEIGHT).append('\n');
+        StringBuilder sums = new StringBuilder();
+        ByteArrayOutputStream archive = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(archive)) {
+            for (int i = 0; i < frames.size(); i++) {
+                Cv10KitReport.StereoFrame stereo = frames.get(i);
+                Cv10KitReport.Frame f = stereo.frame;
+                String base = String.format(Locale.ROOT, "f%03d-", i);
+                byte[] c0 = stereo.camera0, c1 = stereo.camera1;
+                zipEntry(zip, base + "camera0.y8", c0);
+                zipEntry(zip, base + "camera1.y8", c1);
+                sums.append(sha256Hex(c0)).append("  ").append(base).append("camera0.y8\n");
+                sums.append(sha256Hex(c1)).append("  ").append(base).append("camera1.y8\n");
+                String meta = String.format(Locale.ROOT,
+                        "frame=%d device_ns=%d exposure_us=%d marker=%d image_ts_ns=%d callback_ns=%d\n",
+                        f.frameNumber, f.deviceNs, f.exposureUs, f.frameMarker,
+                        i == 0 ? firstImageTimestampNs : 0L, i == 0 ? firstCallbackNs : 0L);
+                zipEntry(zip, base + "frame.txt", meta.getBytes(StandardCharsets.UTF_8));
+                manifest.append(base).append("frame_number=").append(f.frameNumber)
+                        .append(" device_ns=").append(f.deviceNs).append('\n');
+            }
+            zipEntry(zip, "manifest.txt", manifest.toString().getBytes(StandardCharsets.UTF_8));
+            zipEntry(zip, "SHA256SUMS", sums.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        writeArchive(file, archive);
+        return file;
+    }
+
+    private static String sha256Hex(byte[] data) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(data);
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+            return sb.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return "UNAVAILABLE";
+        }
     }
 
     private File saveStereo(Cv10KitReport.StereoFrame stereo, long imageTimestampNs, long callbackNs)

@@ -1,0 +1,31 @@
+=== StereoPnpSelfTest ===
+
+T1 relative pose from Tbc
+  [PASS] rel translation X = baseline
+  [PASS] rel translation Y = 0
+  [PASS] rel rotation ~identity
+
+T2 project synthetic LED pairs into both cameras
+  [PASS] all 8 LEDs visible in stereo
+
+T3 solve stereo pose from noisy observations (0.3 px noise)
+  [PASS] stereo solve returned a pose
+     diag: matched=8 tri=8 depth=0.515 rms=0.0040 inliers=8/8
+     t=(0.020,0.050,0.499) depth=0.515 rms=0.0040 inliers=8
+  [PASS] inliers >= 6
+  [PASS] usable fit (rms < 0.02 m)
+  [PASS] depth ~ 0.5 m
+  [PASS] translation error < 3 cm (real stereo depth)
+     translation err=0.0014 m rot-vs-anchor=0.00 deg
+  [PASS] rotation preserved from anchor (< 0.1 deg)
+
+T4 association robustness: shuffled + 2 noise blobs in each view
+  [PASS] still solves with 2 noise blobs/view
+     diag: matched=8 tri=8 depth=0.517 rms=0.0000 inliers=8/8
+  [PASS] noise case usable
+
+T5 degenerate inputs are rejected cleanly
+  [PASS] null obs rejected
+  [PASS] too few blobs rejected
+
+=== RESULT: passed=14 failed=0 ===

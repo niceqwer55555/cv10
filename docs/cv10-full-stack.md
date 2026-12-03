@@ -13,7 +13,8 @@ related_docs:
   - docs/cv10-6dof-hand-fix.md           # 手柄"灰/认不到"修复说明
   - docs/cv10-ai-model-analysis.md       # 原厂 NPU 光斑模型结构
   - tools/pnp-selftest/README.md         # 伪造数据端到端自测
-keywords: [6DoF, 3DoF, HID, V4L2, Y8, SLAM, PnP, P3P, RANSAC, IMU, Mahony, TFLite, HiAI, OpenXR, interaction-profile, binding, ALVR, SteamVR, tracked]
+  - docs/cv10-stereo-verification.md     # 双目攻坚：立体 PnP + 抓帧 + 头部 SLAM 真机验证
+keywords: [6DoF, 3DoF, HID, V4L2, Y8, stereo, disparity, baseline, SLAM, PnP, P3P, RANSAC, IMU, Mahony, TFLite, HiAI, OpenXR, interaction-profile, binding, ALVR, SteamVR, tracked]
 ---
 
 # CV10 全栈工作链
