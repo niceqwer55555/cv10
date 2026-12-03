@@ -49,6 +49,13 @@ public final class Cv10KitTrackingService extends Service
     private static volatile TimedPose leftPose, rightPose;
     // Software-PnP pose (second-level fallback, below a valid SDK pose but above the fixed grip).
     private static volatile TimedPose pnpLeftPose, pnpRightPose;
+    // Per-hand IMU orientation. The stock SDK is skipped on non-NPU hosts (no_stock_sdk=1),
+    // so without these the kit grips would share one fixed head-anchored rotation. Each hand's
+    // own acc/gyro (from its half of the kit HID report) is integrated independently, giving the
+    // left and right controllers their own live orientation with no camera, NPU or BLE required.
+    private static final RigOrientation leftHandImu = new RigOrientation();
+    private static final RigOrientation rightHandImu = new RigOrientation();
+    private static volatile long leftImuNs, rightImuNs;
     // Calibration data needed by the software PnP, captured once the kit is opened.
     private static volatile double[][] leftLedRig, rightLedRig;
     private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics;
@@ -68,25 +75,36 @@ public final class Cv10KitTrackingService extends Service
      * the head keeps its USB-IMU 3DoF.
      */
     private static final class RigOrientation {
-        private float x, y, z, w = 1f;
+        // Written by the tracking worker, read by the native controller thread via readHand().
+        private volatile float x, y, z, w = 1f;
         private long lastNs;
 
         void integrate(Cv10KitReport.Head sample) {
-            float norm = (float) Math.sqrt(sample.ax * sample.ax + sample.ay * sample.ay + sample.az * sample.az);
-            long dtNs = sample.deviceNs - lastNs;
+            integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
+        }
+
+        /** Integrate a controller hand's IMU (same body-frame acc/gyro as the locator head). */
+        void integrate(Cv10KitReport.Hand sample) {
+            integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
+        }
+
+        private void integrate(long deviceNs, float ax, float ay, float az,
+                               float gx, float gy, float gz) {
+            float norm = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+            long dtNs = deviceNs - lastNs;
             if (lastNs == 0) {
-                if (norm > 5f) alignUp(sample.ax / norm, sample.ay / norm, sample.az / norm);
-                lastNs = sample.deviceNs;
+                if (norm > 5f) alignUp(ax / norm, ay / norm, az / norm);
+                lastNs = deviceNs;
                 return;
             }
-            lastNs = sample.deviceNs;
+            lastNs = deviceNs;
             if (dtNs <= 0 || dtNs > 50_000_000L) return;
             float dt = dtNs * 1e-9f;
-            float wx = sample.gx, wy = sample.gy, wz = sample.gz;
+            float wx = gx, wy = gy, wz = gz;
             if (norm > 5f && norm < 15f) {
                 // Mahony-style proportional correction: rotate the measured up toward the
                 // world +Z axis predicted by the current orientation. Yaw is unaffected.
-                float ux = sample.ax / norm, uy = sample.ay / norm, uz = sample.az / norm;
+                float ux = ax / norm, uy = ay / norm, uz = az / norm;
                 float vx = 2 * (x * z - w * y), vy = 2 * (y * z + w * x), vz = 1 - 2 * (x * x + y * y);
                 float k = 2f * dt;
                 wx += k * (uy * vz - uz * vy);
@@ -104,6 +122,16 @@ public final class Cv10KitTrackingService extends Service
             y = ny / length;
             z = nz / length;
             w = nw / length;
+        }
+
+        float qx() { return x; }
+        float qy() { return y; }
+        float qz() { return z; }
+        float qw() { return w; }
+        boolean initialized() { return lastNs != 0; }
+
+        void reset() {
+            x = 0; y = 0; z = 0; w = 1f; lastNs = 0;
         }
 
         /** Initial orientation: the shortest rotation that takes the measured up vector to +Z. */
@@ -278,6 +306,11 @@ public final class Cv10KitTrackingService extends Service
         return !"0".equals(System.getProperty("cv10.pnp_solver", "1"));
     }
 
+    /** Per-hand IMU orientation fallback. Disable with cv10.hand_imu_orientation=0. */
+    private static boolean handImuOrientationEnabled() {
+        return !"0".equals(System.getProperty("cv10.hand_imu_orientation", "1"));
+    }
+
     /**
      * Solve a hand pose from the latest detected LED blobs with the pure-Java PnP solver. The
      * locator IMU orientation is used as the rotation anchor to break the planar-rig ambiguity.
@@ -348,7 +381,23 @@ public final class Cv10KitTrackingService extends Service
                 source = "PNP";
             }
         }
-        // Fallback 2: fixed head-anchored grip — keeps the icon lit and buttons usable.
+        // Fallback 2: live orientation from this hand's own IMU (acc/gyro integration). This is
+        // the no-NPU equivalent of the stock libctrl3dof engine: each hand rotates independently,
+        // no camera / BLE / vendor HAL needed. Position is still the head-anchored grip because
+        // without optical blobs there is no absolute translation; use it only as a rotation.
+        if (!tracked && handImuOrientationEnabled()) {
+            long imuNs = right ? rightImuNs : leftImuNs;
+            RigOrientation imu = right ? rightHandImu : leftHandImu;
+            if (imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
+                Cv10KitReport.HmdPose grip = syntheticGripPose(right);
+                sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
+                        grip.x, grip.y, grip.z,
+                        new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()}));
+                tracked = true;
+                source = "HAND_IMU";
+            }
+        }
+        // Fallback 3: fixed head-anchored grip — keeps the icon lit and buttons usable.
         if (!tracked && syntheticGripEnabled()) {
             Cv10KitReport.HmdPose grip = syntheticGripPose(right);
             // A fresh monotonic timestamp keeps native report_is_fresh() satisfied and is
@@ -708,6 +757,17 @@ public final class Cv10KitTrackingService extends Service
         // still receives timestamped samples (its visual PnP does not need device IMU time).
         if (previous == null || current.deviceNs > previous.data.deviceNs || arrival - previous.arrivalNs > STALE_NS) {
             if (hands != null) hands.push(current, right);
+            // Integrate each hand's own IMU into an independent orientation. This runs even
+            // when the stock SDK is skipped, so readHand() has a live, per-hand rotation source.
+            if (handImuOrientationEnabled()) {
+                if (right) {
+                    rightHandImu.integrate(current);
+                    rightImuNs = arrival;
+                } else {
+                    leftHandImu.integrate(current);
+                    leftImuNs = arrival;
+                }
+            }
             return new HandInput(arrival, current);
         }
         return new HandInput(arrival, previous.data);
@@ -742,6 +802,9 @@ public final class Cv10KitTrackingService extends Service
         rightPose = null;
         pnpLeftPose = null;
         pnpRightPose = null;
+        leftImuNs = rightImuNs = 0L;
+        leftHandImu.reset();
+        rightHandImu.reset();
         leftLedRig = null;
         rightLedRig = null;
         pnpIntrinsics = null;

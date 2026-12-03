@@ -34,11 +34,18 @@ TFLite 光斑检测 (Cv10KitBlobDetector)
 |---|---|---|
 | 1 | SDK 真值 | 原厂位姿有效时使用（真 6DoF） |
 | 2 | 软件 PnP | SDK 失效时，由 LED 光斑几何解算真实平移 |
-| 3 | 头锚合成 grip | 前两级都不可用时，固定偏移，仅保证图标亮、按键可用 |
+| 3 | 每手 IMU 朝向 | 光斑也不可用时，左右手各自从 HID 的 acc/gyro 积分出朝向（等价原厂 libctrl3dof），位置仍为头锚偏移；左右独立、跟手转，不需要相机/NPU/BLE |
+| 4 | 头锚合成 grip | 前三级都不可用时，固定偏移+头显朝向，仅保证图标亮、按键可用 |
+
+关键点：kit 的 USB-HID report 一次携带**左右两只手**各自的 acc/gyro（`Cv10KitReport.Hand`，
+`HAND_STRIDE=0x24` 分段），所以左右朝向可以独立解算，不需要 BLE（BLE 的 CF20 报文里
+根本没有左右位，是独立的 3DoF 链路）。原厂靠 kit 标定的 LED 布局/序列号分左右，
+SDK pose 用 `'0'/'1'` 标记；我们直接用 HID report 的左右分段。
 
 系统属性开关：
 
-- `cv10.pnp_solver=0` — 关闭软件 PnP，退回原两级逻辑
+- `cv10.pnp_solver=0` — 关闭软件 PnP
+- `cv10.hand_imu_orientation=0` — 关闭每手 IMU 朝向（退回固定头锚）
 - `cv10.synthetic_grip=0` — 关闭头锚合成 grip
 
 ## 伪造数据闭环自测（无需真机）
@@ -53,7 +60,14 @@ javac -d /tmp/pnp-test \
   tools/pnp-selftest/PnpSelfTest.java tools/pnp-selftest/P3pSelfTest.java
 java -cp /tmp/pnp-test org.freedesktop.monado.openxr_runtime.P3pSelfTest   # 闭式 P3P
 java -cp /tmp/pnp-test org.freedesktop.monado.openxr_runtime.PnpSelfTest   # 端到端
+
+# 每手 IMU 朝向自测（无包依赖，可直接编译运行）
+javac -d /tmp/handimu tools/pnp-selftest/HandImuSelfTest.java
+java -cp /tmp/handimu HandImuSelfTest
 ```
+
+**HandImuSelfTest** 验证左右手朝向独立：给左右各 1 秒不同角速度（左手绕 Y、右手绕 X），
+检查两手四元数明显不同、全程单位范数、reset 恢复单位四元数——**4/4 通过**。
 
 **P3pSelfTest**（闭式解，三组点 + 噪声射线）2/2 通过：无噪声角/平移误差 0；0.3px 噪声随机三点 10/12 收敛。
 
@@ -77,5 +91,5 @@ java -cp /tmp/pnp-test org.freedesktop.monado.openxr_runtime.PnpSelfTest   # 端
 - `Cv10KitP3p.java` — 纯 Java 闭式 P3P 求解器（四次方程 + Durand–Kerner + 三点定向）
 - `Cv10KitPnp.java` — 纯 Java PnP 求解器（RANSAC-P3P 初值 + LM/Huber + IMU P2pWrot）
 - `Cv10KitFakeBlobs.java` — 伪造数据生成器（投影/噪声/遮挡/打乱）
-- `Cv10KitTrackingService.java` — 三级位姿回退接入
-- `PnpSelfTest.java` / `P3pSelfTest.java` — JVM 可运行自测
+- `Cv10KitTrackingService.java` — 四级位姿回退接入（含每手 IMU 朝向 `RigOrientation`）
+- `PnpSelfTest.java` / `P3pSelfTest.java` / `HandImuSelfTest.java` — JVM 可运行自测
