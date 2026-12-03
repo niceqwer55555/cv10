@@ -417,11 +417,17 @@ final class Cv10KitPnp {
         double[] rad3 = new double[n], rad2 = new double[b];
         for (int i = 0; i < n; i++) rad3[i] = Math.hypot(leds[i][0] - lcx, leds[i][1] - lcy);
         for (int i = 0; i < b; i++) rad2[i] = Math.hypot(pixels[2 * i] - uc, pixels[2 * i + 1] - vc);
-        double r3 = 0, r2 = 0;
+        double r3 = 0;
         for (double x : rad3) r3 = Math.max(r3, x);
-        for (double x : rad2) r2 = Math.max(r2, x);
-        double z0 = r2 > 1.0 ? 0.5 * (k.fx + k.fy) * r3 / r2 : 0.30;
-        z0 = Math.max(0.12, Math.min(1.2, z0));
+        // Use a high percentile instead of the max: a single noise blob from the other hand
+        // or a head LED at the image edge would otherwise double r2 and halve the depth seed.
+        java.util.Arrays.sort(rad2);
+        double r2 = rad2[(int) (0.75 * (rad2.length - 1))];
+        double z0 = r2 > 1.0 ? 0.5 * (k.fx + k.fy) * r3 / r2 : 0.35;
+        // A grip is held roughly 0.25-0.6 m in front of the locator camera. Never let a
+        // noisy envelope push the seed below that physical floor (the old 0.12 m clamp
+        // gave a depth 3x too small and made P3P solve from the wrong geometry).
+        z0 = Math.max(0.25, Math.min(1.2, z0));
 
         // Refine depth within a narrow band around the geometric estimate. A wide Chamfer scan is
         // biased by occluded LEDs (it shrinks the rig to fit sparse blobs), so keep it tight.
