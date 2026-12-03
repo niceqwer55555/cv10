@@ -300,6 +300,7 @@ public final class Cv10KitTrackingService extends Service
     private static long lastHandStateLogNs;
     private static long lastHandTrackedLogNs;
     private static long lastPnpDiagNs;
+    private static long lastCam1DiagNs;
     private static long lastHeadDiagNs;
 
     /**
@@ -472,11 +473,18 @@ public final class Cv10KitTrackingService extends Service
         if (rel == null || leds == null || pnpIntrinsics == null) return null;
         if (blobs0 == null || blobs1 == null || blobs0.size() < 5 || blobs1.size() < 5) return null;
 
-        // Association prior: prefer the monocular PnP pose (RANSAC P3P, order independent).
+        // Association prior: prefer the monocular PnP pose (RANSAC P3P, order independent),
+        // but ONLY if its depth is physically plausible. A noisy monocular solve can collapse
+        // to t.z ~ 0.05 m; projecting the LED rig with that prior misses every camera0 blob,
+        // stereo pairs 0-1 LEDs and falls back to the same bad monocular pose. Reject those.
         Cv10KitPnp.Pose prior = solveSoftwarePnp(blobs0, right);
+        if (prior != null && (!Double.isFinite(prior.t[2]) || prior.t[2] < 0.15 || prior.t[2] > 0.9)) {
+            prior = null;
+        }
         if (prior == null) {
-            // Monocular failed: build a rough prior from this hand's IMU rotation and a nominal
-            // 0.5 m depth centered on the blob centroid. Stereo still gives the real depth.
+            // Monocular failed or implausible: build a rough prior from this hand's IMU
+            // rotation and a nominal 0.4 m depth centered on the blob centroid. Stereo
+            // triangulation then recovers the real depth from disparity.
             long imuNs = right ? rightImuNs : leftImuNs;
             RigOrientation imu = right ? rightHandImu : leftHandImu;
             double[] q = (imuNs > 0 && imu.initialized())
@@ -486,15 +494,22 @@ public final class Cv10KitTrackingService extends Service
             double su = 0, sv = 0;
             for (Cv10KitBlobDetector.Blob b : blobs0) { su += b.sourceX(); sv += b.sourceY(); }
             su /= blobs0.size(); sv /= blobs0.size();
-            double z = 0.5;
+            double z = 0.4;
             double tx = (su - pnpIntrinsics.cx) * z / pnpIntrinsics.fx;
             double ty = (sv - pnpIntrinsics.cy) * z / pnpIntrinsics.fy;
             prior = new Cv10KitPnp.Pose(q, new double[] {tx, ty, z}, 0, 0, 0);
         }
 
         Cv10KitStereoPnp.StereoPose stereo = Cv10KitStereoPnp.solve(
-                adaptBlobs(blobs0), adaptBlobs(blobs1), leds, pnpIntrinsics, rel, prior, 12.0, 8.0);
-        if (stereo == null || !stereo.usable(5, 0.03)) return null;
+                adaptBlobs(blobs0), adaptBlobs(blobs1), leds, pnpIntrinsics, rel, prior, 35.0, 16.0);
+        if (stereo == null || !stereo.usable(5, 0.03)) {
+            long failDiagNs = System.nanoTime();
+            if (failDiagNs - lastStereoDiagNs > 2_000_000_000L) {
+                lastStereoDiagNs = failDiagNs;
+                Log.i("CV10_STEREO_PNP", (right ? "R" : "L") + " FAIL " + Cv10KitStereoPnp.lastStereoDiag);
+            }
+            return null;
+        }
         long ns = System.nanoTime();
         if (ns - lastStereoDiagNs > 2_000_000_000L) {
             lastStereoDiagNs = ns;
@@ -1079,6 +1094,13 @@ public final class Cv10KitTrackingService extends Service
                         if (tryStereo) {
                             blobs1 = blobDetector.detect(frame.camera1, 0.35f);
                             tryStereo = blobs1 != null && blobs1.size() >= 5;
+                            long cam1DiagNs = System.nanoTime();
+                            if (cam1DiagNs - lastCam1DiagNs > 2_000_000_000L) {
+                                lastCam1DiagNs = cam1DiagNs;
+                                Log.i("CV10_CAM1_DIAG", "cam0=" + blobs.size() +
+                                        " cam1=" + (blobs1 == null ? -1 : blobs1.size()) +
+                                        " stereo=" + tryStereo);
+                            }
                         }
                         Cv10KitPnp.Pose rightPnp = tryStereo ? solveStereoHand(blobs, blobs1, true) : null;
                         Cv10KitPnp.Pose leftPnp = tryStereo ? solveStereoHand(blobs, blobs1, false) : null;
