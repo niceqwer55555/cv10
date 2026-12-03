@@ -4,7 +4,7 @@ doc_type: architecture / full-stack-map
 audience: AI-agent + human maintainer
 updated: 2026-12-03
 repo: niceqwer55555/cv10
-head_commit: (working tree, true-6DoF fix pending commit)
+head_commit: 429106e
 device: Galaxy Z Fold7 (Android 15+) + HUAWEI VR Glass CV10
 runtime: Monado CV10 (out-of-process, org.freedesktop.monado.openxr_runtime)
 related_docs:
