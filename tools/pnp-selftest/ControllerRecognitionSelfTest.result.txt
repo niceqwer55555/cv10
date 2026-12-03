@@ -1,0 +1,36 @@
+=== CV10 fake-controller recognition self-test (no device) ===
+
+[Gate 1] prober creates left + right 6DoF controllers
+  [G1] PASS 6DoF head -> kit controller path present             android_prober.c: cv10_kit_controller_create(origin, false/true)
+  [G1] PASS both hands created as XRT_DEVICE_SIMPLE_CONTROLLER   cv10_controller.c: XRT_DEVICE_SIMPLE_CONTROLLER
+
+[Gate 2] Java: Cv10KitTrackingService.readHand() -> out[4]=tracked
+  [G2] PASS real parser accepts fabricated LEFT hand record      Cv10KitReport.hand(leftReport,false)=org.freedesktop.monado.openxr_runtime.Cv10KitReport$Hand@45ee12a7
+  [G2] PASS real parser accepts fabricated RIGHT hand record     Cv10KitReport.hand(rightReport,true)=org.freedesktop.monado.openxr_runtime.Cv10KitReport$Hand@2503dbd3
+  [G2] PASS left record is NOT mistaken for right (0x24 stride)  left.trigger=30000.0 rightSlot.trigger=0.0
+  [G2] PASS fabricated triggers survive parsing                  L.trigger=30000.0 R.trigger=40000.0
+  [G2] PASS buttons CONFIRM bit survives parsing                 L.buttons=0x20
+  [G2] PASS deviceNs derived from fabricated clockTicks          L.deviceNs=500000000
+  [G2] PASS LEFT tracked without SDK/camera (source=HAND_IMU)    out[4]=1.0 source=HAND_IMU
+  [G2] PASS RIGHT tracked without SDK/camera (source=HAND_IMU)   out[4]=1.0 source=HAND_IMU
+  [G2] PASS left/right orientations are INDEPENDENT (different quats) L.q=(0.0,0.6) R.q=(0.55,0.0)
+  [G2] PASS last-resort synthetic grip still keeps tracked alive source=SYNTHETIC -> out[4]=1 (icon lit, buttons usable)
+  [G2] PASS tracked predicate from source matches mirror         readHand(): out[4]=tracked?1:0
+
+[Gate 3] native: values[4]!=0 && fresh -> POSITION_TRACKED_BIT
+  [G3] PASS values[4]!=0 && fresh -> valid                       values[4]=1.0 fresh=true
+  [G3] PASS kit hand sets POSITION_TRACKED_BIT                   cv10_controller.c: relation_flags |= POSITION_TRACKED_BIT
+  [G3] PASS grip input active                                    controller_update_inputs(): CV10_GRIP.active=tracked
+  [G3] PASS aim input active                                     controller_update_inputs(): CV10_AIM.active=tracked
+  [G3] PASS controller_pose accepts SIMPLE_GRIP/AIM pose names   controller_pose(): SIMPLE_GRIP_POSE / SIMPLE_AIM_POSE
+
+[Gate 4] OpenXR: oculus/touch binding -> ALVR gets grip/aim
+  [G4] PASS simple controllers included in profile binding       oxr_resolver_for_profiles.c: dev->name==XRT_DEVICE_SIMPLE_CONTROLLER
+  [G4] PASS native binding resolves oculus/touch profile         try_resolve_native_profile(..., XRT_DEVICE_SIMPLE_CONTROLLER, ...)
+  [G4] PASS ALVR/SteamVR sees a tracked, bound controller        all four gates green
+
+=== summary ===
+passed=21 failed=0
+ALL PASS: fabricated kit data is recognized by runtime AND binds to ALVR.
+NOTE: this validates the recognition chain with byte-accurate fake HID
+      input; final on-device SteamVR/ALVR display still needs one real-HMD check.

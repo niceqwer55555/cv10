@@ -64,6 +64,11 @@ java -cp /tmp/pnp-test org.freedesktop.monado.openxr_runtime.PnpSelfTest   # 端
 # 每手 IMU 朝向自测（无包依赖，可直接编译运行）
 javac -d /tmp/handimu tools/pnp-selftest/HandImuSelfTest.java
 java -cp /tmp/handimu HandImuSelfTest
+
+# 端到端「伪造手柄数据 → runtime 识别 → ALVR binding」自测（复用真实 Cv10KitReport 解析器）
+javac -d /tmp/recog \
+  "$SRC/Cv10KitReport.java" tools/pnp-selftest/ControllerRecognitionSelfTest.java
+java -cp /tmp/recog org.freedesktop.monado.openxr_runtime.ControllerRecognitionSelfTest
 ```
 
 **HandImuSelfTest** 验证左右手朝向独立：给左右各 1 秒不同角速度（左手绕 Y、右手绕 X），
@@ -86,8 +91,30 @@ java -cp /tmp/handimu HandImuSelfTest
 > 自动关联是 SDK 不提供 LED 索引时的兜底；正常硬件走已知索引路径（精度最高）。
 > 相机坐标系到 HMD 坐标系的安装外参需用真机标定一次（`pnpToHmd` 目前用近似轴映射）。
 
+## 伪造数据端到端识别自测（ControllerRecognitionSelfTest）
+
+回答一个具体问题：**伪造一份 kit HID 数据，左右 6DoF 手柄能否一路被识别到 ALVR？**
+识别是四道串联关卡，全部通过 ALVR/SteamVR 才会画出可使用的手柄；任一关断了手柄就灰掉。
+自测用逐字节构造的合法 kit report（`0x30=0x20`、左手记录 `0x31`、右手 `0x31+0x24`，
+各 `0x23` 字节小端）喂给**真实的 `Cv10KitReport` 解析器**（同包一起编译），再镜像 Java
+回退与 native 判定谓词，最后静态核对 binding 接线。逐层输出 PASS/FAIL：
+
+| 关卡 | 判定点 | 伪造数据下的结果 |
+|---|---|---|
+| G1 prober | 6DoF 头 → 左右两个 `XRT_DEVICE_SIMPLE_CONTROLLER` | PASS |
+| G2 Java | 真实解析器接收伪造左右手报告；左右按 `0x24` 步进不串位；trigger/buttons/deviceNs 保留 | PASS |
+| G2 Java | 无 SDK、无相机时 `HAND_IMU`（及兜底 `SYNTHETIC`）仍输出 `out[4]=tracked=1`，左右朝向独立 | PASS |
+| G3 native | `values[4]!=0 && fresh` → `POSITION_TRACKED_BIT`，grip/aim active | PASS |
+| G4 OpenXR | simple controller 纳入 oculus/touch binding，ALVR 拿到已解析的 grip/aim | PASS |
+
+**实测 21/21 全通过**，结论：伪造数据下运行时与 ALVR 两条识别链均打通。
+两侧手柄用不同角速度伪造，验证左右朝向相互独立（不是同一份数据复制）。
+> 注意：这是用逐字节伪造 HID 输入对「识别链」的验证；最终真机 SteamVR/ALVR 图标显示仍需在
+> 真头显上做一次确认。此自测只证明代码路径与判定条件成立，不替代真机光学位姿精度验证。
+
 ## 涉及文件
 
+- `ControllerRecognitionSelfTest.java` — 伪造 kit HID → 四关识别链端到端自测（21 断言）
 - `Cv10KitP3p.java` — 纯 Java 闭式 P3P 求解器（四次方程 + Durand–Kerner + 三点定向）
 - `Cv10KitPnp.java` — 纯 Java PnP 求解器（RANSAC-P3P 初值 + LM/Huber + IMU P2pWrot）
 - `Cv10KitFakeBlobs.java` — 伪造数据生成器（投影/噪声/遮挡/打乱）
