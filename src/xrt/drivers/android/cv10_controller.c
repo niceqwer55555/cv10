@@ -456,16 +456,6 @@ update_report_with_poses(struct cv10_controller *d,
 		// ALVR sees "INPUT NOT IN CACHE", grip/aim actions stay inactive and SteamVR
 		// draws grey controllers. Keep the input flags in sync on every HID report.
 		bool pose_tracked = valid && report_is_fresh(d->pose_ns);
-		if (d->kit) {
-			static int64_t live_debug_ns;
-			int64_t live_now = os_monotonic_get_ns();
-			if (live_now - live_debug_ns > 2 * U_TIME_1S_IN_NS) {
-				live_debug_ns = live_now;
-				U_LOG_D("CV10_LIVE %s: fresh=%d orient_valid=%d pose_fresh=%d tracked=%d",
-				        d->right ? "R" : "L", report_is_fresh(d->report_ns) ? 1 : 0,
-				        valid ? 1 : 0, report_is_fresh(d->pose_ns) ? 1 : 0, pose_tracked ? 1 : 0);
-			}
-		}
 		bool report_fresh = report_is_fresh(d->report_ns);
 		d->base.inputs[CV10_SELECT].active = report_fresh;
 		d->base.inputs[CV10_SELECT].timestamp = d->select_ns;
@@ -508,16 +498,6 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 	while (os_thread_helper_is_running(&d->worker)) {
 		int64_t java_timestamp = (*env)->CallStaticLongMethod(env, cls, read, (jboolean)d->right, buffer, pose_time);
 		if (clear_exception(env)) break;
-		{
-			static int64_t clk_debug_ns;
-			int64_t clk_now = os_monotonic_get_ns();
-			if (clk_now - clk_debug_ns > 2 * U_TIME_1S_IN_NS) {
-				clk_debug_ns = clk_now;
-				U_LOG_D("CV10_CLOCK %s: java=%lld native=%lld delta=%lld fresh=%d",
-				        d->right ? "R" : "L", (long long)java_timestamp, (long long)clk_now,
-				        (long long)(clk_now - java_timestamp), report_is_fresh(java_timestamp) ? 1 : 0);
-			}
-		}
 		// Java System.nanoTime() and native clock_gettime(CLOCK_MONOTONIC) can use
 		// different clocks on some Android builds (offset or RAW vs MONOTONIC). A
 		// freshly returned JNI call is live by definition: stamp it with the native
@@ -781,16 +761,6 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		return XRT_ERROR_INPUT_UNSUPPORTED;
 	}
 	os_thread_helper_lock(&d->worker);
-	if (d->kit) {
-		static int64_t pose_debug_ns;
-		int64_t pose_now = os_monotonic_get_ns();
-		if (pose_now - pose_debug_ns > 2 * U_TIME_1S_IN_NS) {
-			pose_debug_ns = pose_now;
-			U_LOG_E("CV10_POSE %s: name=%d called fresh=%d orient=%d pose_fresh=%d",
-			        d->right ? "R" : "L", (int)name, report_is_fresh(d->report_ns) ? 1 : 0,
-			        d->orientation_valid ? 1 : 0, report_is_fresh(d->pose_ns) ? 1 : 0);
-		}
-	}
 	if (report_is_fresh(d->report_ns) && d->orientation_valid && report_is_fresh(d->pose_ns)) {
 		struct cv10_hand_pose pose = {.grip = *out, .aim_orientation = {0, 0, 0, 1}};
 		get_hand_pose_locked(d, at_ns, &pose);
