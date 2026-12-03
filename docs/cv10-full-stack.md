@@ -1,0 +1,392 @@
+---
+title: CV10 全栈工作链（硬件 → 内核 → Native → Java → OpenXR → ALVR/SteamVR）
+doc_type: architecture / full-stack-map
+audience: AI-agent + human maintainer
+updated: 2026-12-03
+repo: niceqwer55555/cv10
+head_commit: f9f4e68
+device: Galaxy Z Fold7 (Android 15+) + HUAWEI VR Glass CV10
+runtime: Monado CV10 (out-of-process, org.freedesktop.monado.openxr_runtime)
+related_docs:
+  - controller/kit-6dof-protocol.md      # 6DoF 套件硬件协议（逆向原始字节）
+  - controller/cf20-protocol.md          # CF20 BLE 3DoF 手柄协议
+  - docs/cv10-6dof-hand-fix.md           # 手柄"灰/认不到"修复说明
+  - docs/cv10-ai-model-analysis.md       # 原厂 NPU 光斑模型结构
+  - tools/pnp-selftest/README.md         # 伪造数据端到端自测
+keywords: [6DoF, 3DoF, HID, V4L2, Y8, SLAM, PnP, P3P, RANSAC, IMU, Mahony, TFLite, HiAI, OpenXR, interaction-profile, binding, ALVR, SteamVR, tracked]
+---
+
+# CV10 全栈工作链
+
+> **给 AI 的速读**：本项目在 Galaxy Z Fold7 上用 Monado OpenXR runtime 驱动 HUAWEI VR Glass CV10。
+> 全栈分 6 层。核心设计是**双模式自动回退**：有定位套件（kit）走 6DoF（左右独立手柄），
+> 无 kit / 无权限 / 探测失败自动回退到手机 + CF20 3DoF。手柄能否在 SteamVR/ALVR 点亮，
+> 由一条**四关卡串联识别链**决定，任一环断开图标就灰。本文逐层给出数据、代码位置与判定点。
+
+## 0. 速查索引（AI 先读这里）
+
+| 我想知道… | 跳到 |
+|---|---|
+| 有哪些物理设备、USB VID/PID、走什么总线 | §1 硬件层 |
+| HID/Camera 原始字节格式、四元数从哪来 | §1.3 / §1.4 |
+| Android 侧谁读 HID、谁读相机、谁做 SLAM | §2 HAL/服务层 |
+| Java 四级位姿回退、每手 IMU 积分 | §3.4 / §3.5 |
+| native 如何轮询 Java、何时置 tracked | §4.2 / §4.3 |
+| 为什么 ALVR 认不到手柄、binding 怎么修 | §5.2 |
+| 手柄图标灰的三处断点 | §6 识别链 |
+| 默认 6DoF / 回退 3DoF 的代码证据 | §4.1 / §6.1 |
+| 系统属性开关、logcat 标签 | §7 开关表 / §8 日志 |
+| 构建与 Release 流程 | §9 构建链 |
+
+---
+
+## 1. 硬件层（Hardware）
+
+### 1.1 设备清单与总线拓扑
+
+| 设备 | 总线 / 接口 | 标识 | 提供数据 | 用途 |
+|---|---|---|---|---|
+| CV10 眼镜（头显） | USB-C 显示 + USB HID | VID `0x12d1` PID `0x107e` | 头显 IMU（3DoF 旋转）、显示（3200×1600@90Hz） | 3DoF 头 / 显示 |
+| 定位套件 kit（locator） | USB HID | VID `0x12d1` PID `0x3a09`（十进制 4817:14857） | 头显 IMU + 左右手各一份 IMU/按键 + 校准 | 6DoF 追踪源 |
+| 定位器双目相机 | USB / Camera2（外接 Y8） | 1280×481 Y8 `0x20203859` | 双目灰度 640×480×2 | 视觉 SLAM / 光斑 |
+| CF20 手柄 | BLE GATT | 私有服务 `622f5b2a-…0258` | 20B 报告：四元数+IMU+按键 | 3DoF 手柄 |
+| 手机触摸/按键 | Android 输入 | — | 触摸分区、音量/电源键 | 3DoF「手机手柄」 |
+| NPU（麒麟 990 HiAI/Davinci） | vendor HAL | libhiai*.so | 光斑检测 .om 推理 | 原厂手柄视觉 |
+
+**关键事实**：CV10 眼镜 IMU 是 `12d1:107e`，定位套件是 `12d1:3a09`，两者是不同 USB 设备。
+kit 用 HID 接口 2 的中断 IN 读 128 字节报告。原厂 Android 走 `/dev/hwvr3`，PC 助手走 HID `ReadFile`。
+
+### 1.2 两条独立手柄链路（务必区分）
+
+```
+链路 A —— 6DoF 套件（kit，USB HID 12d1:3a09）
+  定位器双目 Y8 + 头/左/右三份 HID IMU + 逐机校准
+   → 原厂 libarvr_slam.so（头） + libVR6Dof.so（双手，HiAI NPU）
+   → 左右手 6DoF 位姿。一次 HID 报告含左右两只手（0x24 字节分段）
+
+链路 B —— CF20 蓝牙手柄（BLE GATT）+ 手机手柄（Android 输入）
+  CF20 20B BLE 报告（含四元数 x,y,z,w）+ 手机触摸
+   → 3DoF 朝向 + 手臂模型/固定位置的模拟平移
+```
+
+> **易错点**：BLE CF20 的四元数**无左右字段**，不能用来区分 kit 的左右手柄。
+> kit 的左右区分靠 HID 报告内的 `0x24` 字节分段（左手 `0x31`、右手 `0x55`），
+> 原厂 SDK 用手柄索引 1/2 和 pose 里的 ASCII `'0'/'1'` 标记。
+
+### 1.3 kit HID 128B 报告格式（逆向证据）
+
+- 头报告：`[0x14]=0`、`[0x1b]=1`；`0x0c–0x13` 大端纳秒时间；加速度 `0x15/17/19`（×0.000244×9.8）、角速度 `0x1c/1e/20`（×0.07×π/180）。
+- 手报告：`[0x30]=0x20` 确认；左手从 `0x31`、右手从 `0x55`，各 0x23 字节有效负载（ stride `0x24`）：
+
+| 相对偏移 | 格式 | 内容 |
+|---|---|---|
+| 0x00 | u8 位域 | bit5 确认 / bit4 返回 / bit1 Home / bit3 摇杆按下 |
+| 0x01 | u32 大端 | 手柄计时（×倍率→秒） |
+| 0x05/07/09 | s16×3 | 加速度 ×0.0047884039 |
+| 0x0b/0d/0f | s16×3 | 角速度 ×0.0021305280 |
+| 0x11/13/15 | u16×3 | 疑似磁传感器 |
+| 0x17 | u8 | 计时倍率 |
+| 0x18 | u8 | 电量 |
+| 0x19/1b | s16×2 | 扳机/握持 ×25 |
+| 0x1d/1f | s16×2 | 摇杆 `X=(raw+1499)/3046`，`Y=1-(raw+1642)/3035` |
+| 0x21/0x22 | u8 位域 | 触摸位 |
+
+- 校准查询：64B 请求 `02 <选择器> 80 00 <协议> <命令> <序号>`，选择器 0/1/2 = 定位器/左手 `83`/右手 `82`。
+
+### 1.4 相机与 CF20 报告
+
+- 相机：Camera2 选 1280×481 Y8，拆成两路 640×480；末行内嵌 `u64 LE 设备ns / u32 帧号 / u16 曝光 / u8 A帧标志`。
+- CF20 输入 20B：偏移0 按键位域；1–8 四组 s16 = x,y,w,z（`/32767`，y/w 取负）；9–14 加速度/角速度；15–16 触摸；17 电量。固件 ≥4.0.5 用 bit0 报校准完成。
+
+### 1.5 位姿数学（原厂，供对照）
+
+- 头 SLAM 结果：`0x10` 三个 f32 位置 xyz，`0x1c` 四元数 wxyz→xyzw；`TransSlamCoord2Hmd` 右乘对齐四元数 `(0.211309,0.211309,0.0468461,0.953154)`，减偏移 `(-0.059,-0.029,0.018)`，轴重排 `(x,z,-y)` 再绕 X +90°。
+- 手部接口 `libVR6Dof.so`：输入 `fmt:yuv + imu@helmet + imu@controller + pose@slam`，输出 `fmt:pose@org:vr6dof`；`imu@controller` 载荷 `0x01` 是左右标记（ASCII '0'/'1'）。状态 255 = 无有效位姿（非 NPU 主机常见）。
+- 光斑检测 `BlobDetection::DetectBlobs` + `P3PSolver::CalcPose`，模型 `SDmmm1_fp16_480_640.om`（YOLO-tiny 风格双尺度 FPN，见 §3.6）。
+
+---
+
+## 2. Android HAL / 服务层
+
+| 组件 | 类 / 文件 | 职责 |
+|---|---|
+| HID 读取 | `Cv10KitHid.java` + `cv10_kit_hid.cpp` | USB Host 打开 `12d1:3a09`，中断 IN 读 128B 报告 |
+| 相机采集 | `Cv10KitCamera.java`（Camera2）/ `Cv10KitV4l2.java` + `cv10_kit_v4l2.cpp` | 外接 Y8 双目帧，回调 `Frames.onImage/onFrame` |
+| 头 SLAM 桥 | `Cv10KitSlam.java` + `cv10_kit_slam.cpp` | `nativeOpen/nativeImu/nativeStereo/nativePose` → `libarvr_slam.so` |
+| 手部 SDK 桥 | `Cv10KitHands.java` | `nativePoses/nativeImu/nativeStereo` → `libVR6Dof.so` + HiAI |
+| 校准解析 | `Cv10KitCalibration.java` / `Cv10KitSlamParameters` / `Cv10KitHandParameters` | 解 2112B SLAM 参数、7224B 手部配置 |
+| 报告解析 | `Cv10KitReport.java` | 纯 Java 解析 HID 头/手/立体帧、手部位姿 `handPose()` |
+| **追踪总控** | `Cv10KitTrackingService.java` | 前台服务：读 HID+Y8 → 喂 SLAM/SDK → 四级回退 → 暴露静态 JNI 方法 |
+| 探测/入口 | `Cv10HomeActivity.kt` | 申请 USB/相机权限，`sixDofCapable()` 触发自启动 |
+
+**时序要点**（worker 主循环，`Cv10KitTrackingService.java:628-725`）：
+1. `hid.read(50ms)` → `Cv10KitReport.head()` 头 IMU；`updateHand()` 左右手（含每手 IMU 积分）。
+2. 估算 kit 设备时钟 → Android 单调时钟偏移 `offset`，用样本间隔限增长。
+3. `stereo` 双目帧到达后按设备时间对齐；`slam.push(frame)`，必要时 `blobDetector.detect()` + `Cv10KitPnp` 软件 PnP。
+4. 手部 SDK 每帧需要头位姿：优先 SLAM pose，否则用 `Cv10KitHands.headPose(deviceNs, rig.x…)` 兜底，避免 `nativeStereo()` 拒帧。
+5. `readPose()`（头，7 float）与 `readHand()`（左右，10 float + 时间戳）被 native 线程轮询。
+
+---
+
+## 3. Java 算法与回退层（核心）
+
+### 3.1 静态共享区（JNI 契约）
+
+`Cv10KitTrackingService` 用 `volatile` 静态字段在 worker 与 native 线程间传递位姿：
+`latest`（头）、`leftPose/rightPose`（SDK 手部）、`pnpLeftPose/pnpRightPose`（软件 PnP）、
+`leftInput/rightInput`（HID 手数据）、`leftHandImu/rightHandImu`（每手朝向积分器）。
+新鲜度统一 `STALE_NS = 250 ms`。
+
+### 3.2 头部位姿 `readPose([F)J`（:247）
+
+`out=[x,y,z,qx,qy,qz,qw]`，仅当 `trackingRequested()` 且样本 fresh 才返回时间戳，否则返回 0（native 判 stale → 回退 USB-IMU 3DoF）。
+
+### 3.3 能力探测 `sixDofCapable(Context)Z`（:190-228）
+
+判定 kit 就绪 = **手部 SDK 已配置 + 相机权限已授予 + 找到 kit USB（12d1:3a09）且有权限**。
+就绪即 `startForegroundService` 自启双手 worker。任一不满足 → 返回 false → native 走 3DoF。
+日志标签 `CV10_6DOF_PROBE` 打印 slam/hands/camera/usb 每项结果。
+
+### 3.4 每手 IMU 朝向积分 `RigOrientation`（:77-135）
+
+Mahony 风格四元数积分器，两个实例 `leftHandImu/rightHandImu` 独立。
+`updateHand()` 里对**新到达**的手 HID 报告：
+```java
+if (handImuOrientationEnabled()) {
+    if (right) { rightHandImu.integrate(current); rightImuNs = arrival; }
+    else       { leftHandImu.integrate(current);  leftImuNs  = arrival; }
+}
+```
+即使跳过原厂 SDK（`cv10.no_stock_sdk=1`）也执行，保证 `readHand()` 有实时、每手独立的旋转源。
+
+### 3.5 四级位姿回退 `readHand(Z[F[J)J`（:361-424）——识别关键
+
+```
+输入: right, out[10], poseTimestamp[1]
+前置: requested && inputFresh，否则 return 0（未 tracked）
+
+Level 1  SDK 真值     leftPose/rightPose fresh → source="SDK"      （真 6DoF）
+Level 2  软件 PnP     pnpLeft/RightPose fresh → source="PNP"        （真实平移，LED 几何解算）
+Level 3  每手 IMU     该手 RigOrientation 四元数 + 头锚位置 → "HAND_IMU"（左右独立，无相机/NPU/BLE）
+Level 4  头锚合成     固定头锚 grip → "SYNTHETIC"                  （仅保证图标亮、按键可用）
+
+输出: out[0..3]=四元数(qx,qy,qz,qw)  out[4]=tracked(0/1)
+      out[5]=select  out[6]=menu     out[7..9]=位置(x,y,z)
+      poseTimestamp[0]=位姿时间ns
+```
+> 层级 3/4 是降级位姿（旋转真实/固定，平移头锚式），非完整光学 6DoF；真 6DoF 平移需 Level 1 或 2。
+
+### 3.6 软件 PnP / 光斑检测（不依赖 NPU）
+
+| 类 | 算法 |
+|---|---|
+| `Cv10KitP3p.java` | 闭式 P3P：化为四次方程 → Durand–Kerner 求根 → 三点定向 `orient3()` |
+| `Cv10KitPnp.java` | RANSAC（采样三元组 + P3P）→ `associate()` 比特关联 → Levenberg–Marquardt 重投影优化（80 迭代，8px 阈值）→ inliers/RMS |
+| `Cv10KitBlobDetector.java` | **仅诊断用，不参与位姿**：TFLite `blob_detector.tflite`，640×480→4×4 maxpool→1×120×160 输入，双尺度 FPN 模型，3×3 NMS；输出光斑供 PnP |
+| `Cv10KitFakeBlobs.java` | 伪造光斑生成器（`cv10.pnp_fake`，仅离线演练，真机默认关闭） |
+
+---
+
+## 4. Native 驱动层（Monado C）
+
+### 4.1 设备创建与默认 6DoF 判定（`cv10_device.c`）
+
+```c
+bool six_dof_capable = cv10_kit_six_dof_capable();          // JNI → Java sixDofCapable()
+bool tracking_requested = cv10_kit_mode("trackingRequested");
+d->use_kit = six_dof_capable || tracking_requested;          // 默认要求 6DoF
+// kit worker 启动成功才置：
+xdev->supported.position_tracking = true;
+u_tracking_origin_init(..., XRT_TRACKING_TYPE_EXTERNAL_SLAM, "Huawei CV10 locator");
+```
+日志：`CV10 tracking path: 6DoF locator kit / 3DoF USB-IMU fallback (sixDofCapable=…, trackingRequested=…)`。
+
+### 4.2 Prober 手柄枚举（`android_prober.c:78-102`）——回退点
+
+```c
+if (head.position_tracking) {                 // 头是 6DoF
+    left  = cv10_kit_controller_create(origin, false);
+    right = cv10_kit_controller_create(origin, true);
+    if (left || right) return count;           // 建出任一只 → 用 6DoF 左右手柄
+    // fall through: 6DoF 手柄都建不出 → 回退 3DoF
+}
+cf20  = cv10_controller_create(head, false);   // 3DoF CF20
+phone = cv10_controller_create(head, true);    // 3DoF 手机
+buttons = cv10_phone_buttons_create(head);     // 手机附加按键设备
+```
+
+### 4.3 JNI 轮询与 tracked 判定（`cv10_controller.c`）
+
+`kit_controller_reports()`（:463-495）：每 4ms 调 Java `readHand(right, out[10], poseTime[1])`，
+返回时间戳 fresh（`CV10_REPORT_TIMEOUT_NS = 250ms`）则 `update_report()`，否则清空。
+
+`update_report_with_poses()` 核心判定（:411-449）：
+```c
+bool valid = !buttons_only && values[4] != 0 && report_is_fresh(pose_ns);  // ← tracked 总闸
+if (valid && pose_ns > d->pose_ns) {
+    relation.pose.orientation = {values[0..3]};  // 四元数
+    relation.relation_flags = ORIENTATION_VALID|ORIENTATION_TRACKED|POSITION_VALID;
+    if (d->kit) {
+        relation.pose.position = {values[7],values[8],values[9]};
+        relation.relation_flags |= POSITION_TRACKED_BIT;   // ← 6DoF 手柄置位
+    }
+    // phone: 手臂模型；cf20: 姿态缓存/滤波
+    m_relation_history_push(d->history, &relation, pose_ns);
+}
+d->orientation_valid = valid;
+```
+`controller_update_inputs()` 据 `orientation_valid` 置 grip/aim `active`；
+`controller_pose()` 对 `SIMPLE_GRIP_POSE`/`SIMPLE_AIM_POSE` 返回历史位姿。
+
+头桥接 `cv10_kit_worker()`（:139-）：`readPose([F)J` 每轮读数，喂 `cv10_device` 头位置历史。
+
+### 4.4 设备角色命名
+
+`cv10_kit_controller_create()` → `controller_create(origin,NULL,right,false,false)`，设备 `name=XRT_DEVICE_SIMPLE_CONTROLLER`；
+CF20 = `HUAWEI CF20`（`XRT_DEVICE_HUAWEI_CONTROLLER`）；手机 = `XRT_DEVICE_CV10_PHONE`。
+名字直接决定 §5.2 的 binding 判定分支。
+
+---
+
+## 5. OpenXR 层（Monado state tracker）
+
+### 5.1 运行时系统
+
+- 包名：`org.freedesktop.monado.openxr_runtime.out_of_process`（launcher preview）。
+- 通过 Khronos OpenXR Runtime Broker 被 Loader 发现；ALVR 客户端必须在 `<queries>` 显式声明 Broker 包名（否则 Android 11+ `ERROR_RUNTIME_UNAVAILABLE`，见 `fixes/alvr-manifest/`）。
+- 客户端创建会话时 prober 枚举设备，公布头 + 手柄；已运行会话需退出重建才能看到新设备。
+
+### 5.2 interaction profile binding（`oxr_resolver_for_profiles.c:184-232`）——ALVR 识别点
+
+```c
+const bool cv10_phone = dev->name == XRT_DEVICE_CV10_PHONE;
+const bool cv10 = cv10_phone
+               || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER
+               || dev->name == XRT_DEVICE_SIMPLE_CONTROLLER;   // ← 修复：纳入 kit 手柄
+// 走 native Simple profile 解析 → grip/aim 得到
+//   /user/hand/{left,right}/input/{grip,aim}/pose
+// 并兼容 /interaction_profiles/oculus/touch_controller（ALVR v21 推荐 profile）
+```
+> 修复前 `cv10` 不含 `SIMPLE_CONTROLLER`，kit 手柄的 grip/aim 全落 "No rebinding or fallback"，
+> ALVR 拿不到已解析 space → 手柄不 locate。对应 commit `64441d3`。
+
+---
+
+## 6. 手柄识别串联链（AI 排障核心）
+
+> 手柄在 SteamVR/ALVR 是否点亮 = 四道关卡串联，**任一断开就灰**。
+
+```
+G1 Prober      头 6DoF → 创建左右 SIMPLE_CONTROLLER（§4.2）
+   ↓ 失败 → 回退 CF20+手机 3DoF
+G2 Java        readHand() 四级回退至少一级命中 → out[4]=tracked=1（§3.5）
+   ↓ 全失败 → tracked=0
+G3 Native      values[4]!=0 && fresh → POSITION_TRACKED_BIT + grip/aim active（§4.3）
+   ↓ 不成立 → orientation_valid=false
+G4 OpenXR      SIMPLE_CONTROLLER 纳入 oculus/touch binding → ALVR 拿到 grip/aim（§5.2）
+   ↓ 未纳入 → No rebinding
+= SteamVR 手柄图标亮 + 按键/摇杆可用
+```
+
+### 6.1 三处历史断点（对应 `docs/cv10-6dof-hand-fix.md`）
+
+- **断点 A**：binding 不含 `SIMPLE_CONTROLLER` → G4 断（已修 `64441d3`）。
+- **断点 B**：原厂 SDK 在骁龙 855 上 state=255（绑定海思 Davinci NPU/HiAI，高通跑不了）→ `handPose()=null` → G2 `tracked=0`（已用四级回退修）。
+- **断点 C**：左右共用同一固定头锚朝向 → 左右不独立（已用每手 IMU 积分修 `e12335c`）。
+
+### 6.2 默认 6DoF / 回退手机+3DoF（代码证据）
+
+- 默认要求 6DoF：`use_kit = sixDofCapable || trackingRequested`（§4.1），能力探测自启 worker。
+- 头回退：kit worker 启动失败 → `position_tracking=false` → USB-IMU 3DoF。
+- 手柄回退：6DoF 手柄建不出 → `android_prober.c` fall through 到 CF20 + 手机（§4.2）。
+- **门槛**：相机权限未授予时 `sixDofCapable()` 直接 false，即使插着 kit 也回退 3DoF。排障先看 `CV10_6DOF_PROBE`。
+
+### 6.3 端到端伪造数据验证（`tools/pnp-selftest/ControllerRecognitionSelfTest.java`）
+
+逐字节构造合法 128B kit HID report → 喂**真实** `Cv10KitReport` 解析器 → 逐层核对 G1–G4，**21/21 断言通过**。
+结论：识别判定链成立；真机图标最终显示仍需真头显确认。
+
+---
+
+## 7. 系统属性开关表
+
+| 属性 | 默认 | 作用 |
+|---|---|---|
+| `cv10.no_stock_sdk` | `1` | 非 NPU 主机跳过原厂 SDK，避免 state=255 卡死 |
+| `cv10.pnp_solver` | `1` | 软件 PnP 回退（Level 2）开关 |
+| `cv10.hand_imu_orientation` | `1` | 每手 IMU 朝向回退（Level 3）开关 |
+| `cv10.synthetic_grip` | `1` | 头锚合成 grip（Level 4）开关；全关则手柄未 tracked |
+| `cv10.pnp_fake` | `0` | 置 1 注入伪造光斑，离线演练上报链（真机关闭） |
+
+---
+
+## 8. logcat 标签速查
+
+| 标签 | 内容 | 判定 |
+|---|---|---|
+| `CV10_6DOF_PROBE` | slam/hands/camera/usb 能力探测 | 6DoF 还是回退 3DoF |
+| `CV10 tracking path` | native（U_LOG_E） | `6DoF locator kit` vs `3DoF USB-IMU fallback` |
+| `CV10_HAND_POSE` | requested/inputFresh、每手 source(SDK/PNP/HAND_IMU/SYNTHETIC)、pos/quat、L/R state | G2 是否 tracked、用哪级回退 |
+| `CV10_BLOB_DETECT` | 每帧光斑数、`[NO LED IN VIEW]` | PnP 是否有可用光斑 |
+| `CV10_KIT_JNI` / `CV10_KIT_TRACKING` | JNI 库加载/位姿 | native 桥接健康度 |
+
+常用命令：`adb logcat -d -s CV10_6DOF_PROBE CV10_HAND_POSE CV10_BLOB_DETECT MonadoCV10`
+
+---
+
+## 9. 构建与发布链（CI）
+
+```
+push main → GitHub Actions "Build Monado CV10"（.github/workflows/build.yml）
+  ├─ build-android (ubuntu-22.04)：JDK17 + Android SDK + Gradle
+  │    vendor/sha256sum -c 校验 → assemble 各 ABI APK
+  ├─ build-gamepad (windows)：手柄配置工具 zip
+  └─ release：合并产物 → SHA256SUMS → 时间戳 tag 发布 7 附件
+```
+- 附件：Khronos Broker APK、arm64-v8a / armeabi-v7a / full-arm64-v8a APK、source.tar.gz、Gamepad-Windows-x64.zip、SHA256SUMS。
+- 本地无 Android SDK，APK 编译完全依赖 GitHub Actions；push 即触发。
+- vendor 资产（原厂 .so/.om/.tflite/.glb）用 `vendor/SHA256SUMS.vendor` 校验，未经用户导入不随包分发（用户从原厂 APK 导入或本地内置已校验样本）。
+
+---
+
+## 10. 当前能力边界与未决项
+
+1. **识别 ≠ 精度**：本栈解决"手柄能否被识别/图标亮/按键可用"。Level 3/4 回退位姿是降级 3DoF 式，非完整光学 6DoF；真 6DoF 平移需 Level 1（原厂 SDK，需 HiAI/NPU）或 Level 2（有效光斑+PnP）。
+2. **真机待验收**：Fold7 上外接 Y8、HiAI 模型加载、三设备有效位姿、SteamVR 图标最终显示需真头显确认。模拟器无法验证（无 `/dev/kvm`、无 kit USB）。
+3. **逆向归档**：`vendor/cv10-kit-sdk/reverse-engineered/libctrl3dof.so` 仅参考，未集成、未提交。
+4. **凭据安全**：历史对话明文出现的 GitHub token 应尽快吊销换发。
+
+---
+
+## 附录 A：关键 commit 索引
+
+| commit | 内容 |
+|---|---|
+| `e12335c` | 每手 IMU 朝向独立（断点 C 修复） |
+| `d539643` | 伪造数据端到端识别自测（21/21） |
+| `f9f4e68` | 集中式 6DoF 修复说明文档 |
+| `64441d3` | binding 纳入 SIMPLE_CONTROLLER（断点 A 修复） |
+| `c369ddc` | 合成 grip（断点 B 兜底） |
+| `2d95d0f`/`4a5a65b` | 纯 Java PnP/RANSAC |
+| `b826b13` | 双尺度 FPN 检测器 |
+| `48bc68e` | TFLite blob |
+| `f4ff8e8`/`a443024` | 冻结时钟刷新、标定失败容忍 |
+
+## 附录 B：源码文件地图
+
+```
+src/xrt/drivers/android/
+  android_prober.c        # 设备枚举 + 6DoF/3DoF 手柄回退
+  cv10_device.c           # 头显创建 + use_kit 判定 + readPose 轮询 + 头 worker
+  cv10_controller.c       # 手柄 JNI轮询 + tracked 判定 + grip/aim pose + 手臂模型
+  cv10_pose_models.c/.h   # CF20 手臂/固定/单次6DoF 位置模型
+  cv10_gamepad.c          # 游戏手柄
+src/xrt/state_trackers/oxr/actions/
+  oxr_resolver_for_profiles.c   # interaction profile binding（ALVR 识别点）
+src/xrt/targets/openxr_android/src/main/
+  java/.../Cv10Kit*.java        # Java 追踪/算法/回退全链路
+  cpp/cv10_kit_*.cpp            # JNI native 实现（SLAM/Hands/V4L2）
+  cpp/cv10_spatial_launcher.cpp # 启动器/渲染
+tools/pnp-selftest/             # 伪造数据 + IMU 自测
+controller/                     # 硬件协议逆向文档 + 离线探针
+```
