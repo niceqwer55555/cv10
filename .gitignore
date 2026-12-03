@@ -121,3 +121,7 @@ result/
 /华为VR/
 /resources/
 /docs/reference/RT9471-DS9471D-04.pdf
+
+# Local agent workspace: logs, screenshots, pulled APKs/SOs, build scratch.
+# Multi-GB and machine-specific — never commit.
+/.workbuddy/
