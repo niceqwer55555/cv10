@@ -265,6 +265,8 @@ public final class Cv10KitTrackingService extends Service
 
     private static long lastHandStateLogNs;
     private static long lastHandTrackedLogNs;
+    private static long lastPnpDiagNs;
+    private static long lastHeadDiagNs;
 
     /**
      * When the stock optical tracker cannot localize a hand (SDK state 255) the controller would
@@ -354,8 +356,32 @@ public final class Cv10KitTrackingService extends Service
             Cv10KitReport.HmdPose p = head.pose;
             anchor = new double[] {p.qx, p.qy, p.qz, p.qw};
         }
+        if (anchor == null && handImuOrientationEnabled()) {
+            // Head SLAM has no pose on many kits; fall back to this hand's own IMU orientation
+            // (gravity-aligned world frame). With the head looking forward this is a workable
+            // stand-in for the camera-frame rotation and disambiguates the planar LED rig.
+            RigOrientation imu = right ? rightHandImu : leftHandImu;
+            if (imu.initialized()) {
+                anchor = new double[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
+            }
+        }
         Cv10KitPnp.Pose solved = Cv10KitPnp.solveFromBlobs(leds, pixels, k, anchor, 5);
-        if (solved == null || !solved.usable(5, 8.0)) return null;
+        if (System.nanoTime() - lastPnpDiagNs > 2_000_000_000L) {
+            lastPnpDiagNs = System.nanoTime();
+            Log.i("CV10_PNP_DIAG", (right ? "R" : "L") + " blobs=" + blobs.size() +
+                    " anchor=" + (anchor != null) +
+                    (solved == null ? " solved=NULL" :
+                     " pairs=" + solved.pairs + " inliers=" + solved.inliers +
+                     " rms=" + String.format("%.2f", solved.rmsPixels) +
+                     " usable=" + solved.usable(5, 8.0) +
+                     " t=(" + String.format("%.3f,%.3f,%.3f", solved.t[0], solved.t[1], solved.t[2]) + ")") +
+                    " [" + Cv10KitPnp.lastSolveDiag + "]");
+        }
+        // Real locator frames contain blobs from both hands plus head LEDs, so the fit
+        // RMS is far higher than the clean self-test (8px). Accept a looser fit: the
+        // consensus inliers still anchor a usable relative hand translation.
+        if (solved == null) return null;
+        if (solved.pairs < 4 || solved.rmsPixels > 30.0 || !Double.isFinite(solved.rmsPixels)) return null;
         return solved;
     }
 
@@ -566,12 +592,33 @@ public final class Cv10KitTrackingService extends Service
                     Cv10KitCalibration.HandCalibration left = readHandCalibration(hid, Cv10KitCalibration.Component.LEFT);
                     Cv10KitCalibration.HandCalibration right = readHandCalibration(hid, Cv10KitCalibration.Component.RIGHT);
                     if (left != null && right != null) {
-                        leftLedRig = left.ledPositions;
-                        rightLedRig = right.ledPositions;
+                        // Some CV10 kits ship with an empty (all-zero) LED-position field in
+                        // their HID hand calibration. PnP cannot solve without a 3D LED rig,
+                        // so substitute a nominal ring layout (matches the 16 LED count) and
+                        // let the solver recover the hand pose from the observed blobs.
+                        leftLedRig = ledRigUsable(left.ledPositions) ? left.ledPositions : syntheticLedRig();
+                        rightLedRig = ledRigUsable(right.ledPositions) ? right.ledPositions : syntheticLedRig();
+                        Log.i("CV10_PNP", "LED rig source left=" +
+                                (ledRigUsable(left.ledPositions) ? "calibration" : "SYNTHETIC") + " right=" +
+                                (ledRigUsable(right.ledPositions) ? "calibration" : "SYNTHETIC"));
                         Cv10KitCalibration.CameraCalibration cam0 = cameras[0];
                         pnpIntrinsics = new Cv10KitPnp.Intrinsics(
                                 cam0.intrinsics[0], cam0.intrinsics[1], cam0.intrinsics[2], cam0.intrinsics[3]);
                         Log.i("CV10_PNP", "calibration loaded: LEDs=" + left.ledPositions.length);
+                        {
+                            double minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9,minZ=1e9,maxZ=-1e9;
+                            for (double[] led : left.ledPositions) {
+                                minX=Math.min(minX,led[0]); maxX=Math.max(maxX,led[0]);
+                                minY=Math.min(minY,led[1]); maxY=Math.max(maxY,led[1]);
+                                minZ=Math.min(minZ,led[2]); maxZ=Math.max(maxZ,led[2]);
+                            }
+                            Log.i("CV10_PNP", "LED rig L x=["+String.format("%.4f,%.4f",minX,maxX)+
+                                    "] y=["+String.format("%.4f,%.4f",minY,maxY)+
+                                    "] z=["+String.format("%.4f,%.4f",minZ,maxZ)+"]"+
+                                    " L0="+String.format("%.4f,%.4f,%.4f",left.ledPositions[0][0],left.ledPositions[0][1],left.ledPositions[0][2])+
+                                    " intrinsics="+String.format("%.2f,%.2f,%.2f,%.2f",cam0.intrinsics[0],cam0.intrinsics[1],cam0.intrinsics[2],cam0.intrinsics[3])+
+                                    " imgW="+Cv10KitReport.CAMERA_WIDTH+" imgH="+Cv10KitReport.CAMERA_HEIGHT);
+                        }
                         if (!noStockSdk) {
                             handsParameters = Cv10KitHandParameters.encode(Cv10KitHands.template(this), parameters,
                                     cameras[0], imu, left, right);
@@ -645,10 +692,57 @@ public final class Cv10KitTrackingService extends Service
         }
     }
 
+    /** True when a calibrated LED rig has a non-degenerate 3D extent. */
+    private static boolean ledRigUsable(double[][] leds) {
+        if (leds == null || leds.length < 4) return false;
+        double maxR = 0;
+        for (double[] led : leds) {
+            maxR = Math.max(maxR, Math.hypot(Math.hypot(led[0], led[1]), led[2]));
+        }
+        return maxR > 0.002; // rig must span at least 2 mm
+    }
+
+    /** Nominal 16-LED hand rig used when the kit calibration LED positions are all zero. */
+    private static double[][] syntheticLedRig() {
+        java.util.List<double[]> leds = new java.util.ArrayList<>();
+        // Two concentric elliptic rings plus a pointer LED, approximating the kit's faceplate.
+        double[][] rings = {
+                {0.020, 0.030, 6},
+                {0.038, 0.050, 10}
+        };
+        for (double[] ring : rings) {
+            double rx = ring[0], ry = ring[1];
+            int count = (int) ring[2];
+            for (int i = 0; i < count; i++) {
+                double a = 2 * Math.PI * i / count;
+                leds.add(new double[] {rx * Math.cos(a), ry * Math.sin(a), 0.004});
+            }
+        }
+        return leds.toArray(new double[0][]);
+    }
+
     private static Cv10KitCalibration.HandCalibration readHandCalibration(Cv10KitHid hid,
             Cv10KitCalibration.Component side) throws IOException, InterruptedException {
         Cv10KitCalibration.Calibration data = Cv10KitCalibration.read(hid, side);
         if (data == null) throw new IOException("Calibration unavailable for the " + side.filename + " controller.");
+        if (data.data.length >= 0xb0) {
+            // Scan for runs of plausible LED-like doubles (|value| in 0.001..0.5 m) anywhere in
+            // the calibration blob; the kit firmware may place the LED rig at a different offset.
+            StringBuilder runs = new StringBuilder();
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(data.data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int runStart = -1, runLen = 0;
+            for (int off = 0; off + 8 <= data.data.length; off += 8) {
+                double val = bb.getDouble(off);
+                boolean plausible = Double.isFinite(val) && Math.abs(val) > 0.0005 && Math.abs(val) < 0.5;
+                if (plausible) { if (runStart < 0) runStart = off; runLen++; }
+                else if (runStart >= 0) { if (runLen >= 6) runs.append(String.format(" [0x%x:%d]", runStart, runLen)); runStart = -1; runLen = 0; }
+            }
+            if (runStart >= 0 && runLen >= 6) runs.append(String.format(" [0x%x:%d]", runStart, runLen));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0x98; i < 0xb0; i++) sb.append(String.format("%02x", data.data[i] & 0xff));
+            Log.i("CV10_CAL_RAW", side.filename + " len=" + data.data.length + " dialect=" + data.protocol() +
+                    " bytes[0x98..0xaf]=" + sb.toString() + " plausibleDoubleRuns=" + runs.toString());
+        }
         return Cv10KitCalibration.hand(data.data);
     }
 
@@ -780,10 +874,20 @@ public final class Cv10KitTrackingService extends Service
                     Cv10KitReport.HeadPose headPose = slam.readPose(poseBuffer);
                     if (headPose != null) {
                         long mapped = (long) (headPose.deviceSeconds * 1e9) + offset;
+                        if (System.nanoTime() - lastHeadDiagNs > 2_000_000_000L) {
+                            lastHeadDiagNs = System.nanoTime();
+                            Log.i("CV10_HEAD_DIAG", "mapped=" + mapped + " arrival=" + arrival +
+                                    " delta=" + (arrival - mapped) + " lastPoseTime=" + lastPoseTime +
+                                    " pos=(" + String.format("%.3f,%.3f,%.3f", headPose.x, headPose.y, headPose.z) +
+                                    ") accept=" + (mapped > lastPoseTime && mapped <= arrival && arrival - mapped <= STALE_NS));
+                        }
                         if (mapped > lastPoseTime && mapped <= arrival && arrival - mapped <= STALE_NS) {
                             latest = new TimedPose(mapped, headPose.toHmd());
                             lastPoseTime = mapped;
                         }
+                    } else if (System.nanoTime() - lastHeadDiagNs > 2_000_000_000L) {
+                        lastHeadDiagNs = System.nanoTime();
+                        Log.i("CV10_HEAD_DIAG", "slam.readPose=NULL");
                     }
                 }
                 status = fresh(latest, arrival)

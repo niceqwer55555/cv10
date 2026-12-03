@@ -23,6 +23,9 @@ import java.util.Random;
  * {@code p_cam = q * p_hand * q^-1 + t}.
  */
 final class Cv10KitPnp {
+    /** Last solveFromBlobs diagnostic string (read by the tracking service for logging). */
+    static volatile String lastSolveDiag = "";
+
     /** Pinhole intrinsics fx, fy, cx, cy (pixels), in that order. */
     static final class Intrinsics {
         final double fx, fy, cx, cy;
@@ -489,9 +492,15 @@ final class Cv10KitPnp {
         if (pixels.length / 2 < minPairs) return null;
         Pose seed = seedFromBlobs(leds, pixels, k, rotationAnchor);
         Pose current = seed;
+        StringBuilder diag = new StringBuilder();
+        diag.append("seedZ=").append(String.format("%.3f", seed.t[2]))
+            .append(" seedCons=").append(consensus(seed, leds, pixels, k, 9.0))
+            .append(" anchor=").append(rotationAnchor != null);
         // Closed-form P3P + RANSAC gives a consensus pose that is immune to the ring-centroid
         // ambiguity of the geometric seed. Use it when it explains at least as many blobs.
         Pose p3p = ransacP3P(leds, pixels, k, seed, rotationAnchor);
+        int p3pCons = p3p == null ? -1 : consensus(p3p, leds, pixels, k, 9.0);
+        diag.append(" p3p=").append(p3p != null).append(" p3pCons=").append(p3pCons);
         if (p3p != null && consensus(p3p, leds, pixels, k, 9.0) >= consensus(seed, leds, pixels, k, 9.0)) {
             // The LED rig is nearly planar, so P3P's rotation about the ring normal is weakly
             // observable and can be off by tens of degrees while still fitting the pixels. Its
@@ -510,10 +519,11 @@ final class Cv10KitPnp {
         double[] gateSchedule = {40.0, 25.0, 18.0, 14.0, 10.0, 8.0};
         for (int round = 0; round < gateSchedule.length; round++) {
             List<Pair> pairs = associate(leds, pixels, current, k, gateSchedule[round]);
+            diag.append(" g").append((int)gateSchedule[round]).append(':').append(pairs.size());
             if (pairs.size() < minPairs) break;
             Pose solved = solve(current, pairs, k, rotationAnchor, rotationAnchor == null ? 0 : 40.0);
-            if (solved == null) break;
-            int inl = consensus(solved, leds, pixels, k, 8.0);
+            if (solved == null) { diag.append("!solve"); break; }
+            int inl = consensus(solved, leds, pixels, k, 20.0);
             if (inl > bestInliers || (inl == bestInliers && solved.rmsPixels < bestRms)) {
                 bestInliers = inl;
                 bestRms = solved.rmsPixels;
@@ -522,7 +532,13 @@ final class Cv10KitPnp {
             current = solved;
             if (!Double.isFinite(solved.rmsPixels)) break;
         }
-        Pose result = bestInliers >= minPairs ? best : (best != null && bestInliers >= 3 ? best : null);
+        diag.append(" bestInl=").append(bestInliers).append(" bestRms=")
+            .append(Double.isFinite(bestRms) ? String.format("%.1f", bestRms) : "inf");
+        lastSolveDiag = diag.toString();
+        // Keep a weak consensus result too: with a synthetic rig and noisy real blobs the
+        // fit can be imperfect yet still track relative hand motion far better than a
+        // fixed synthetic grip. The caller validates the final RMS.
+        Pose result = bestInliers >= minPairs ? best : (best != null && bestInliers >= 2 ? best : null);
         // With a trustworthy hand-IMU orientation, adopt it directly for the returned pose. The
         // near-planar LED ring cannot disambiguate rotation about its normal from 2D alone, so the
         // visual solve's rotation can drift tens of degrees while translation stays accurate. The
