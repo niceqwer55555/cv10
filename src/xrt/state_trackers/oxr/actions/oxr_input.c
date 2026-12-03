@@ -1519,6 +1519,20 @@ oxr_action_sync_data_with_context(struct oxr_logger *log,
 	 * Side-effects allowed below, but not validation.
 	 */
 
+	// Refresh every device's input active flags before building the input cache.
+	// For out-of-process runtimes the IPC client device's update_inputs() is the
+	// only way to pull active/timestamp changes from the service process. Without
+	// this the controller inputs stay at their creation-time inactive value,
+	// action is_active() returns false and ALVR never locates the grip spaces
+	// (grey controllers in SteamVR). Only the head presence input was refreshed
+	// previously (oxr_session.c).
+	for (size_t i = 0; i < sess->sys->xsysd->static_xdev_count; ++i) {
+		struct xrt_device *xdev = sess->sys->xsysd->static_xdevs[i];
+		if (xdev != NULL && xdev->update_inputs != NULL) {
+			xrt_device_update_inputs(xdev);
+		}
+	}
+
 	struct oxr_roles roles = XRT_STRUCT_INIT;
 	XrResult result = oxr_roles_init_on_stack(log, &roles, sess->sys);
 	if (result != XR_SUCCESS) {

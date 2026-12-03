@@ -781,6 +781,16 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		return XRT_ERROR_INPUT_UNSUPPORTED;
 	}
 	os_thread_helper_lock(&d->worker);
+	if (d->kit) {
+		static int64_t pose_debug_ns;
+		int64_t pose_now = os_monotonic_get_ns();
+		if (pose_now - pose_debug_ns > 2 * U_TIME_1S_IN_NS) {
+			pose_debug_ns = pose_now;
+			U_LOG_E("CV10_POSE %s: name=%d called fresh=%d orient=%d pose_fresh=%d",
+			        d->right ? "R" : "L", (int)name, report_is_fresh(d->report_ns) ? 1 : 0,
+			        d->orientation_valid ? 1 : 0, report_is_fresh(d->pose_ns) ? 1 : 0);
+		}
+	}
 	if (report_is_fresh(d->report_ns) && d->orientation_valid && report_is_fresh(d->pose_ns)) {
 		struct cv10_hand_pose pose = {.grip = *out, .aim_orientation = {0, 0, 0, 1}};
 		get_hand_pose_locked(d, at_ns, &pose);
