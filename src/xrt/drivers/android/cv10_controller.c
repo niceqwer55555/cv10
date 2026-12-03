@@ -461,11 +461,18 @@ update_report_with_poses(struct cv10_controller *d,
 			int64_t live_now = os_monotonic_get_ns();
 			if (live_now - live_debug_ns > 2 * U_TIME_1S_IN_NS) {
 				live_debug_ns = live_now;
-				U_LOG_I("CV10_LIVE %s: fresh=%d orient_valid=%d pose_fresh=%d tracked=%d",
+				U_LOG_D("CV10_LIVE %s: fresh=%d orient_valid=%d pose_fresh=%d tracked=%d",
 				        d->right ? "R" : "L", report_is_fresh(d->report_ns) ? 1 : 0,
 				        valid ? 1 : 0, report_is_fresh(d->pose_ns) ? 1 : 0, pose_tracked ? 1 : 0);
 			}
 		}
+		bool report_fresh = report_is_fresh(d->report_ns);
+		d->base.inputs[CV10_SELECT].active = report_fresh;
+		d->base.inputs[CV10_SELECT].timestamp = d->select_ns;
+		d->base.inputs[CV10_SELECT].value.boolean = report_fresh && d->select;
+		d->base.inputs[CV10_MENU].active = report_fresh;
+		d->base.inputs[CV10_MENU].timestamp = d->menu_ns;
+		d->base.inputs[CV10_MENU].value.boolean = report_fresh && d->menu;
 		d->base.inputs[CV10_GRIP].active = pose_tracked;
 		d->base.inputs[CV10_GRIP].timestamp = d->pose_ns;
 		d->base.inputs[CV10_AIM].active = pose_tracked;
@@ -506,9 +513,9 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 			int64_t clk_now = os_monotonic_get_ns();
 			if (clk_now - clk_debug_ns > 2 * U_TIME_1S_IN_NS) {
 				clk_debug_ns = clk_now;
-				U_LOG_I("CV10_CLOCK %s: java=%lld native=%lld delta=%lld",
+				U_LOG_D("CV10_CLOCK %s: java=%lld native=%lld delta=%lld fresh=%d",
 				        d->right ? "R" : "L", (long long)java_timestamp, (long long)clk_now,
-				        (long long)(clk_now - java_timestamp));
+				        (long long)(clk_now - java_timestamp), report_is_fresh(java_timestamp) ? 1 : 0);
 			}
 		}
 		// Java System.nanoTime() and native clock_gettime(CLOCK_MONOTONIC) can use
@@ -671,17 +678,6 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_MENU].timestamp = d->menu_ns;
 	xdev->inputs[CV10_MENU].value.boolean = fresh && d->menu;
 	bool tracked = fresh && d->orientation_valid && report_is_fresh(d->pose_ns);
-	if (d->kit) {
-		static int64_t debug_last_ns;
-		int64_t dbg_now = os_monotonic_get_ns();
-		if (dbg_now - debug_last_ns > 2 * U_TIME_1S_IN_NS) {
-			debug_last_ns = dbg_now;
-			U_LOG_I("CV10_TRACK_DEBUG %s: report_ns=%lld fresh=%d orient_valid=%d pose_ns=%lld pose_fresh=%d tracked=%d",
-			        d->right ? "R" : "L", (long long)d->report_ns, fresh ? 1 : 0,
-			        d->orientation_valid ? 1 : 0, (long long)d->pose_ns,
-			        report_is_fresh(d->pose_ns) ? 1 : 0, tracked ? 1 : 0);
-		}
-	}
 	xdev->inputs[CV10_GRIP].active = tracked;
 	xdev->inputs[CV10_GRIP].timestamp = d->pose_ns;
 	xdev->inputs[CV10_AIM].active = tracked;
