@@ -450,6 +450,33 @@ update_report_with_poses(struct cv10_controller *d,
 			clear_pose_history_locked(d);
 		}
 		d->orientation_valid = valid;
+		// The out-of-process OpenXR state tracker never calls update_inputs() for
+		// controllers (only the head presence input in oxr_session.c). Without this
+		// the grip/aim input active flags stay at their creation-time false value:
+		// ALVR sees "INPUT NOT IN CACHE", grip/aim actions stay inactive and SteamVR
+		// draws grey controllers. Keep the input flags in sync on every HID report.
+		bool pose_tracked = valid && report_is_fresh(d->pose_ns);
+		if (d->kit) {
+			static int64_t live_debug_ns;
+			int64_t live_now = os_monotonic_get_ns();
+			if (live_now - live_debug_ns > 2 * U_TIME_1S_IN_NS) {
+				live_debug_ns = live_now;
+				U_LOG_I("CV10_LIVE %s: fresh=%d orient_valid=%d pose_fresh=%d tracked=%d",
+				        d->right ? "R" : "L", report_is_fresh(d->report_ns) ? 1 : 0,
+				        valid ? 1 : 0, report_is_fresh(d->pose_ns) ? 1 : 0, pose_tracked ? 1 : 0);
+			}
+		}
+		d->base.inputs[CV10_GRIP].active = pose_tracked;
+		d->base.inputs[CV10_GRIP].timestamp = d->pose_ns;
+		d->base.inputs[CV10_AIM].active = pose_tracked;
+		d->base.inputs[CV10_AIM].timestamp = d->pose_ns;
+		d->base.inputs[CV10_MODEL].active = (d->kit || d->phone) ? pose_tracked
+		                                                        : report_is_fresh(d->report_ns);
+		d->base.inputs[CV10_MODEL].timestamp = d->pose_ns;
+		if (d->phone) {
+			d->base.inputs[CV10_PHONE_ALVR_GRIP].active = pose_tracked;
+			d->base.inputs[CV10_PHONE_ALVR_GRIP].timestamp = d->pose_ns;
+		}
 	}
 	os_thread_helper_unlock(&d->worker);
 }
@@ -472,16 +499,33 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 	jlongArray pose_time = (*env)->NewLongArray(env, 1);
 	if (!pose_time) return;
 	while (os_thread_helper_is_running(&d->worker)) {
-		int64_t timestamp = (*env)->CallStaticLongMethod(env, cls, read, (jboolean)d->right, buffer, pose_time);
+		int64_t java_timestamp = (*env)->CallStaticLongMethod(env, cls, read, (jboolean)d->right, buffer, pose_time);
 		if (clear_exception(env)) break;
-		if (report_is_fresh(timestamp)) {
+		{
+			static int64_t clk_debug_ns;
+			int64_t clk_now = os_monotonic_get_ns();
+			if (clk_now - clk_debug_ns > 2 * U_TIME_1S_IN_NS) {
+				clk_debug_ns = clk_now;
+				U_LOG_I("CV10_CLOCK %s: java=%lld native=%lld delta=%lld",
+				        d->right ? "R" : "L", (long long)java_timestamp, (long long)clk_now,
+				        (long long)(clk_now - java_timestamp));
+			}
+		}
+		// Java System.nanoTime() and native clock_gettime(CLOCK_MONOTONIC) can use
+		// different clocks on some Android builds (offset or RAW vs MONOTONIC). A
+		// freshly returned JNI call is live by definition: stamp it with the native
+		// monotonic clock so report_is_fresh() never rejects it. Same for the pose
+		// timestamp when the Java value is not a native-fresh monotonic time.
+		int64_t timestamp = java_timestamp > 0 ? os_monotonic_get_ns() : 0;
+		if (timestamp > 0) {
 			float values[10];
 			jlong pose_ns;
 			(*env)->GetFloatArrayRegion(env, buffer, 0, 10, values);
 			if (clear_exception(env)) break;
 			(*env)->GetLongArrayRegion(env, pose_time, 0, 1, &pose_ns);
 			if (clear_exception(env)) break;
-			update_report(d, timestamp, pose_ns, values);
+			int64_t native_pose_ns = report_is_fresh((int64_t)pose_ns) ? (int64_t)pose_ns : timestamp;
+			update_report(d, timestamp, native_pose_ns, values);
 		} else {
 			update_report(d, 0, 0, NULL);
 		}
@@ -627,6 +671,17 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_MENU].timestamp = d->menu_ns;
 	xdev->inputs[CV10_MENU].value.boolean = fresh && d->menu;
 	bool tracked = fresh && d->orientation_valid && report_is_fresh(d->pose_ns);
+	if (d->kit) {
+		static int64_t debug_last_ns;
+		int64_t dbg_now = os_monotonic_get_ns();
+		if (dbg_now - debug_last_ns > 2 * U_TIME_1S_IN_NS) {
+			debug_last_ns = dbg_now;
+			U_LOG_I("CV10_TRACK_DEBUG %s: report_ns=%lld fresh=%d orient_valid=%d pose_ns=%lld pose_fresh=%d tracked=%d",
+			        d->right ? "R" : "L", (long long)d->report_ns, fresh ? 1 : 0,
+			        d->orientation_valid ? 1 : 0, (long long)d->pose_ns,
+			        report_is_fresh(d->pose_ns) ? 1 : 0, tracked ? 1 : 0);
+		}
+	}
 	xdev->inputs[CV10_GRIP].active = tracked;
 	xdev->inputs[CV10_GRIP].timestamp = d->pose_ns;
 	xdev->inputs[CV10_AIM].active = tracked;
