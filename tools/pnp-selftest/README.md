@@ -84,6 +84,20 @@ java -cp /tmp/stereo org.freedesktop.monado.openxr_runtime.StereoPnpSelfTest
 20/20 断言覆盖：头部 SLAM 开关、每手 IMU 朝向独立、PnP 真实平移 + 每手 IMU 朝向 = 真 6DoF、
 PnP 单独降级、全关 tracked=0。结果见 `True6DoFSelfTest.result.txt`。
 
+**VioFusionSelfTest**（双目四锚点新增，纯 JVM，无 Android 依赖）验证两个新模块：
+```bash
+SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
+javac -d /tmp/vio "$SRC/Cv10KitHandClassifier.java" "$SRC/Cv10KitVioFusion.java" \
+  tools/pnp-selftest/VioFusionSelfTest.java
+java -cp /tmp/vio org.freedesktop.monado.openxr_runtime.VioFusionSelfTest
+```
+- `Cv10KitHandClassifier`（AI 视觉左右分类）：用左右 LED rig 的重投影残差比 + 屏幕位置先验
+  算 P(right)，可注入真实 TFLite 模型；验证 rig 判定、位置兜底、少光斑 UNKNOWN、阈值/注入模型、
+  split 分流。
+- `Cv10KitVioFusion`（6 状态 ESKF）：验证静止/移动光学位姿收敛、纯 IMU 航位推算
+  （x=½at²、v=at）、低质量光学更新只轻推、NaN 输入拒绝且状态不被污染、跳钟忽略、reset。
+- **24/24 通过**，结果见下方与 full-stack 文档。
+
 **HandImuSelfTest** 验证左右手朝向独立：给左右各 1 秒不同角速度（左手绕 Y、右手绕 X），
 检查两手四元数明显不同、全程单位范数、reset 恢复单位四元数——**4/4 通过**。
 
@@ -134,5 +148,8 @@ PnP 单独降级、全关 tracked=0。结果见 `True6DoFSelfTest.result.txt`。
 - `Cv10KitP3p.java` — 纯 Java 闭式 P3P 求解器（四次方程 + Durand–Kerner + 三点定向）
 - `Cv10KitPnp.java` — 纯 Java PnP 求解器（RANSAC-P3P 初值 + LM/Huber + IMU P2pWrot）
 - `Cv10KitFakeBlobs.java` — 伪造数据生成器（投影/噪声/遮挡/打乱）
-- `Cv10KitTrackingService.java` — 四级位姿回退接入（含每手 IMU 朝向 `RigOrientation`）
+- `Cv10KitTrackingService.java` — 四级位姿回退接入（含每手 IMU 朝向 `RigOrientation`、世界系线加速度、VIO 融合接入、视觉分类交叉校验）
+- `Cv10KitHandClassifier.java`（源码在 `src/.../openxr_runtime/`）— AI 光斑视觉左右分类：rig 残差比 + 位置先验，可注入 TFLite 模型，与 HID 分段交叉校验
+- `Cv10KitVioFusion.java`（源码在 `src/.../openxr_runtime/`）— 轻量 VIO：IMU 世界系加速度预测 + 光学位姿按质量校正的 6 状态 ESKF
+- `VioFusionSelfTest.java` — 视觉分类 + VIO 融合 JVM 自测（24 断言）
 - `PnpSelfTest.java` / `P3pSelfTest.java` / `HandImuSelfTest.java` — JVM 可运行自测

@@ -1,0 +1,30 @@
+
+[Cv10KitHandClassifier — visual left/right]
+  [PASS] right rig fits better => RIGHT
+  [PASS] right classification is confident (>0.7)
+  [PASS] left rig fits better => LEFT
+  [PASS] left classification is confident (>0.7)
+  [PASS] rig tie + right image half => RIGHT
+  [PASS] rig tie + left image half => LEFT
+  [PASS] too-few-blobs => UNKNOWN
+  [PASS] threshold change still returns LEFT/RIGHT/UNKNOWN (non-null)
+  [PASS] injected model drives decision
+  [PASS] split.left size == 1
+  [PASS] split.right size == 1
+
+[Cv10KitVioFusion — IMU predict / optical correct]
+  [PASS] uninitialized before seed
+  [PASS] initialized after seed
+  [PASS] static target x stays 0 (got=0.0000 want=0.0000 tol=0.001)
+  [PASS] static target y stays 0 (got=0.0000 want=0.0000 tol=0.001)
+  [PASS] static target z stays 0 (got=0.0000 want=0.0000 tol=0.001)
+  [PASS] converges to moving optical target x (got=0.3000 want=0.3000 tol=0.02)
+  [PASS] IMU dead-reckoning position x after 0.2s (got=0.0200 want=0.0200 tol=0.005)
+  [PASS] IMU dead-reckoning velocity x after 0.2s (got=0.2000 want=0.2000 tol=0.005)
+  [PASS] low-quality update damped (x < 0.5)
+  [PASS] NaN measurement rejected
+  [PASS] NaN accel does not poison state
+  [PASS] clock jump ignored (got=0.5000 want=0.5000 tol=1.0E-9)
+  [PASS] reset clears initialized
+
+== TOTAL: 24 passed, 0 failed ==

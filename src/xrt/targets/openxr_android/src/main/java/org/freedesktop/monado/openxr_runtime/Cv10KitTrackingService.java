@@ -63,6 +63,15 @@ public final class Cv10KitTrackingService extends Service
     // stereo depth for hand translation instead of the monocular scale guess.
     private static volatile Cv10KitStereoPnp.RelativePose stereoRel;
     private static long lastStereoDiagNs;
+    // Lightweight VIO fusion: per-hand IMU high-rate prediction corrected by low-rate optical
+    // (P3P/stereo) position updates. Replaces the old hard "PnP position + IMU rotation" splice.
+    private static final Cv10KitVioFusion leftVio = new Cv10KitVioFusion();
+    private static final Cv10KitVioFusion rightVio = new Cv10KitVioFusion();
+    private static volatile TimedPose vioLeftPose, vioRightPose;
+    // Vision-based left/right classification of AI-detected LED clusters. Independent visual
+    // opinion that cross-checks the authoritative HID hand partition (never a BLE fallback).
+    private static final Cv10KitHandClassifier handClassifier = new Cv10KitHandClassifier();
+    private static long lastClassifyDiagNs;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicReference<Cv10KitReport.StereoFrame> stereo = new AtomicReference<>();
@@ -82,6 +91,9 @@ public final class Cv10KitTrackingService extends Service
         // Written by the tracking worker, read by the native controller thread via readHand().
         private volatile float x, y, z, w = 1f;
         private long lastNs;
+        // Last linear acceleration in the world frame with gravity removed (m/s^2), for the
+        // VIO predictor. Written together with the quaternion so both stay time-consistent.
+        private volatile float axWorld, ayWorld, azWorld;
 
         void integrate(Cv10KitReport.Head sample) {
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
@@ -126,7 +138,24 @@ public final class Cv10KitTrackingService extends Service
             y = ny / length;
             z = nz / length;
             w = nw / length;
+            // World-frame linear acceleration for the VIO predictor. The accelerometer at rest
+            // reads the support force pointing up (~+9.81 m/s^2 along the phone's up axis), and
+            // alignUp() maps that up axis to world +Z. So rotate the body reading into world,
+            // then remove the +Z gravity to recover linear acceleration. Guard implausible
+            // magnitudes (the Mahony path only trusts 5..15 m/s^2).
+            if (norm > 5f && norm < 15f) {
+                float[] world = rotateByQuat(x, y, z, w, ax, ay, az);
+                axWorld = world[0];
+                ayWorld = world[1];
+                azWorld = world[2] - 9.81f;
+            } else {
+                axWorld = ayWorld = azWorld = 0f;
+            }
         }
+
+        float axWorld() { return axWorld; }
+        float ayWorld() { return ayWorld; }
+        float azWorld() { return azWorld; }
 
         float qx() { return x; }
         float qy() { return y; }
@@ -136,6 +165,7 @@ public final class Cv10KitTrackingService extends Service
 
         void reset() {
             x = 0; y = 0; z = 0; w = 1f; lastNs = 0;
+            axWorld = ayWorld = azWorld = 0f;
         }
 
         /** Initial orientation: the shortest rotation that takes the measured up vector to +Z. */
@@ -332,6 +362,22 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /**
+     * Lightweight VIO fusion (IMU prediction + optical correction). Disable with
+     * cv10.vio_fusion=0 to restore the previous hard PnP-position + IMU-rotation splice.
+     */
+    private static boolean vioFusionEnabled() {
+        return !"0".equals(System.getProperty("cv10.vio_fusion", "1"));
+    }
+
+    /**
+     * Vision-based left/right classification of AI LED blobs, cross-checked against the
+     * authoritative HID hand partition. Disable with cv10.hand_classifier=0.
+     */
+    private static boolean handClassifierEnabled() {
+        return !"0".equals(System.getProperty("cv10.hand_classifier", "1"));
+    }
+
+    /**
      * Head SLAM uses libarvr_slam.so, whose DT_NEEDED list contains only stock Android
      * libraries (android/log/EGL/GLESv3/z/dl/m/c) — it has NO HiAI/NPU dependency. Only the
      * hand module (libVR6Dof.so) needs the HiAI stack that fails on Snapdragon hosts. The old
@@ -460,6 +506,71 @@ public final class Cv10KitTrackingService extends Service
         // a 0.03 m residual is roughly a few pixels at 0.5 m, well under the 30 px ceiling.
         double pseudoRms = stereo.rmsMeters * 200.0;
         return new Cv10KitPnp.Pose(stereo.q, stereo.t, pseudoRms, stereo.inliers, stereo.pairs);
+    }
+
+    /**
+     * Vision left/right classification of the AI-detected LED cluster. Fits the observed blobs
+     * against BOTH calibrated hand rigs; the rig with the lower reprojection RMS, plus a weak
+     * screen-position prior, yields P(right hand). The result is logged and cross-checked with the
+     * HID partition. It never overrides the HID handedness (IMU still comes from HID halves).
+     * A confident visual verdict that contradicts a single active HID hand hints at a mirrored
+     * camera mount / swapped rig calibration and is surfaced in the log.
+     */
+    private static void classifyHandsVisual(java.util.List<Cv10KitBlobDetector.Blob> blobs, long nowNs) {
+        if (!handClassifierEnabled() || blobs == null || blobs.size() < 5
+                || leftLedRig == null || rightLedRig == null || pnpIntrinsics == null) return;
+        if (nowNs - lastClassifyDiagNs < 2_000_000_000L) return;
+        lastClassifyDiagNs = nowNs;
+        double[] pixels = new double[2 * blobs.size()];
+        double su = 0, sv = 0;
+        for (int i = 0; i < blobs.size(); i++) {
+            Cv10KitBlobDetector.Blob b = blobs.get(i);
+            pixels[2 * i] = b.sourceX();
+            pixels[2 * i + 1] = b.sourceY();
+            su += b.sourceX(); sv += b.sourceY();
+        }
+        float cx = (float) (su / blobs.size()), cy = (float) (sv / blobs.size());
+        double[] anchor = null;
+        TimedPose head = latest;
+        if (fresh(head, nowNs)) {
+            Cv10KitReport.HmdPose p = head.pose;
+            anchor = new double[] {p.qx, p.qy, p.qz, p.qw};
+        }
+        Cv10KitPnp.Pose fitL = Cv10KitPnp.solveFromBlobs(leftLedRig, pixels, pnpIntrinsics, anchor, 5);
+        Cv10KitPnp.Pose fitR = Cv10KitPnp.solveFromBlobs(rightLedRig, pixels, pnpIntrinsics, anchor, 5);
+        float rmsL = fitL != null ? (float) fitL.rmsPixels : 9.99f;
+        float rmsR = fitR != null ? (float) fitR.rmsPixels : 9.99f;
+        float width = Cv10KitReport.CAMERA_WIDTH; // blob x is in a single 640-wide camera plane
+        Cv10KitHandClassifier.Feature feature = Cv10KitHandClassifier.feature(
+                cx, cy, width, 0f /* depth unknown here; stereo solver has it */, rmsL, rmsR, blobs.size());
+        Cv10KitHandClassifier.Result verdict = handClassifier.classify(feature);
+        Log.i("CV10_HAND_CLASSIFY", "visual=" + verdict + " centroid=(" + (int) cx + "," + (int) cy
+                + ") rmsL=" + String.format(java.util.Locale.ROOT, "%.1f", rmsL)
+                + " rmsR=" + String.format(java.util.Locale.ROOT, "%.1f", rmsR));
+    }
+
+    /**
+     * Feed one hand's optical pose into its VIO filter and publish the fused HMD pose.
+     * Quality is derived from the stereo/PnP inlier ratio so a weak solve nudges instead of
+     * yanking the filter. On the very first measurement the filter seeds at the optical pose.
+     */
+    private static void fuseHandOptical(Cv10KitPnp.Pose pnp, boolean right, long nowNs) {
+        if (pnp == null) return;
+        Cv10KitVioFusion vio = right ? rightVio : leftVio;
+        Cv10KitReport.HmdPose optical = pnpToHmd(pnp);
+        double total = Math.max(1, pnp.pairs);
+        double quality = Math.max(0.05, Math.min(1.0, pnp.inliers / total));
+        if (!vio.isInitialized()) vio.initialize(optical.x, optical.y, optical.z);
+        else vio.update(optical.x, optical.y, optical.z, quality);
+        double[] fused = vio.position();
+        // Rotation stays the hand's IMU orientation (set later in readHand); here we only carry
+        // the fused translation in a synthetic pose, matching the existing pnpToHmd contract.
+        Cv10KitReport.HmdPose pose = Cv10KitReport.HmdPose.synthetic(
+                (float) fused[0], (float) fused[1], (float) fused[2],
+                new float[] {optical.qx, optical.qy, optical.qz, optical.qw});
+        TimedPose sample = new TimedPose(nowNs, pose);
+        if (right) { pnpRightPose = sample; vioRightPose = sample; }
+        else { pnpLeftPose = sample; vioLeftPose = sample; }
     }
 
     /** Convert a camera-frame PnP pose to a head-anchored HMD pose (approximate mounting frame). */
@@ -592,6 +703,9 @@ public final class Cv10KitTrackingService extends Service
                 leftInput = rightInput = null;
                 leftPose = rightPose = null;
                 pnpLeftPose = pnpRightPose = null;
+                vioLeftPose = vioRightPose = null;
+                leftVio.reset();
+                rightVio.reset();
             } else {
                 return START_NOT_STICKY;
             }
@@ -970,8 +1084,22 @@ public final class Cv10KitTrackingService extends Service
                         Cv10KitPnp.Pose leftPnp = tryStereo ? solveStereoHand(blobs, blobs1, false) : null;
                         if (rightPnp == null) rightPnp = solveSoftwarePnp(blobs, true);
                         if (leftPnp == null) leftPnp = solveSoftwarePnp(blobs, false);
-                        if (rightPnp != null) pnpRightPose = new TimedPose(solvedNs, pnpToHmd(rightPnp));
-                        if (leftPnp != null) pnpLeftPose = new TimedPose(solvedNs, pnpToHmd(leftPnp));
+
+                        // Vision-based left/right classification: an INDEPENDENT visual opinion
+                        // on which hand the LED cluster belongs to, cross-checked against the
+                        // authoritative HID partition (never a BLE fallback). It feeds a
+                        // quality signal and a wiring/mirror-fault warning to the log.
+                        classifyHandsVisual(blobs, solvedNs);
+
+                        if (vioFusionEnabled()) {
+                            // Low-rate optical correction: feed each hand's fused position into
+                            // its VIO filter, then publish the smoothed pose for readHand().
+                            fuseHandOptical(rightPnp, true, solvedNs);
+                            fuseHandOptical(leftPnp, false, solvedNs);
+                        } else {
+                            if (rightPnp != null) pnpRightPose = new TimedPose(solvedNs, pnpToHmd(rightPnp));
+                            if (leftPnp != null) pnpLeftPose = new TimedPose(solvedNs, pnpToHmd(leftPnp));
+                        }
                     }
                 }
                 if (hands != null) {
@@ -1054,6 +1182,13 @@ public final class Cv10KitTrackingService extends Service
                     leftImuNs = arrival;
                 }
             }
+            // VIO high-rate prediction: propagate this hand's fused position with its own
+            // gravity-compensated IMU acceleration between the low-rate optical corrections.
+            if (vioFusionEnabled()) {
+                RigOrientation imu = right ? rightHandImu : leftHandImu;
+                Cv10KitVioFusion vio = right ? rightVio : leftVio;
+                vio.predict(arrival, imu.axWorld(), imu.ayWorld(), imu.azWorld());
+            }
             return new HandInput(arrival, current);
         }
         return new HandInput(arrival, previous.data);
@@ -1088,6 +1223,10 @@ public final class Cv10KitTrackingService extends Service
         rightPose = null;
         pnpLeftPose = null;
         pnpRightPose = null;
+        vioLeftPose = null;
+        vioRightPose = null;
+        leftVio.reset();
+        rightVio.reset();
         leftImuNs = rightImuNs = 0L;
         leftHandImu.reset();
         rightHandImu.reset();

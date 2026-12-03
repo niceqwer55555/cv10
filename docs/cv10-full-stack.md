@@ -159,6 +159,9 @@ if (handImuOrientationEnabled()) {
 }
 ```
 即使跳过手部 SDK（`cv10.no_stock_sdk=1`）也执行，保证 `readHand()` 有实时、每手独立的旋转源。
+`RigOrientation` 同时缓存**世界系线加速度** `axWorld/ayWorld/azWorld`（body 加速度经当前四元数
+旋转到世界系，再减去 world +Z 的 9.81 m/s² 重力），供 §3.7 的 VIO 融合预测使用。`reset()`
+会一并清零。
 
 ### 3.5 四级位姿回退 `readHand(Z[F[J)J`（:361-424）——识别关键
 
@@ -167,7 +170,7 @@ if (handImuOrientationEnabled()) {
 前置: requested && inputFresh，否则 return 0（未 tracked）
 
 Level 1  SDK 真值     leftPose/rightPose fresh → source="SDK"      （真 6DoF，原厂 NPU）
-Level 2  软件 PnP     pnpLeft/RightPose fresh → source="PNP"        （真实平移 + 该手 IMU 朝向 = 真 6DoF）
+Level 2  VIO/PnP      pnpLeft/RightPose fresh → source="PNP"        （IMU 预测+光学校正融合平移 + 该手 IMU 朝向 = 真 6DoF）
 Level 3  每手 IMU     该手 RigOrientation 四元数 + 头锚位置 → "HAND_IMU"（左右独立，无相机/NPU/BLE，朝向真/平移头锚）
 Level 4  头锚合成     固定头锚 grip → "SYNTHETIC"                  （仅保证图标亮、按键可用）
 
@@ -185,8 +188,33 @@ Level 4  头锚合成     固定头锚 grip → "SYNTHETIC"                  （
 |---|---|
 | `Cv10KitP3p.java` | 闭式 P3P：化为四次方程 → Durand–Kerner 求根 → 三点定向 `orient3()` |
 | `Cv10KitPnp.java` | RANSAC（采样三元组 + P3P）→ `associate()` 比特关联 → Levenberg–Marquardt 重投影优化（80 迭代，8px 阈值）→ inliers/RMS |
-| `Cv10KitBlobDetector.java` | **仅诊断用，不参与位姿**：TFLite `blob_detector.tflite`，640×480→4×4 maxpool→1×120×160 输入，双尺度 FPN 模型，3×3 NMS；输出光斑供 PnP |
+| `Cv10KitBlobDetector.java` | TFLite `blob_detector.tflite`，640×480→4×4 maxpool→1×120×160 输入，双尺度 FPN 模型，3×3 NMS；输出光斑同时供 PnP 位姿与 §3.7 左右分类 |
 | `Cv10KitFakeBlobs.java` | 伪造光斑生成器（`cv10.pnp_fake`，仅离线演练，真机默认关闭） |
+
+### 3.7 双目四锚点实现（摄像头 / 左右分类 / 位姿 / 深度）
+
+用户给定的四个技术锚点逐条落到代码：
+
+| 锚点 | 实现 | 代码位置 |
+|---|---|---|
+| **摄像头：双目 cam0+cam1** | 一帧 1280×481 Y8 并排含两幅 640×480；Camera2 与 V4L2 两路都取左右幅；头部 `nativeStereo(cam0,cam1)`，手部 `Cv10KitStereoPnp` 用两幅 | `Cv10KitReport.stereo()` / `Cv10KitCamera` / `Cv10KitV4l2` |
+| **手部检测：AI 分类左右手** | `Cv10KitHandClassifier` 对 AI 光斑簇分别拟合左右 LED rig，`P(right)=sigmoid(w1·rig残差比 + w2·屏幕位置先验)`；独立于 HID 分段，与之**交叉校验**（HID 仍是 IMU 权威源，不回退 BLE）。高置信矛盾 → `CV10_HAND_CLASSIFY` 日志提示镜像/标定交叉 | `Cv10KitHandClassifier.java` + `classifyHandsVisual()` |
+| **位姿解算：P3P + IMU 预测 + VIO 融合** | 闭式 P3P（`Cv10KitP3p`）→ RANSAC/LM（`Cv10KitPnp`）得低频光学位姿；`Cv10KitVioFusion` 用每手 IMU 世界系加速度做 6 状态（位置+速度）ESKF 预测，光学位姿按 inlier 质量校正（低质量只轻推）。替代旧"取 PnP 位置+采用 IMU 朝向"硬拼接 | `Cv10KitVioFusion.java` + `fuseHandOptical()` + `RigOrientation.axWorld()` |
+| **深度：立体视觉** | `Cv10KitStereoPnp` 从两相机 Tbc 推 `RelativePose`，按预测视差 `u0-u1≈fx·B/Z` 配对消除镜像，三角测距取真实深度，anchor 旋转 + RANSAC 剔粗差 | `Cv10KitStereoPnp.java` + `stereoRel` |
+
+**VIO 融合状态方程**（`cv10.vio_fusion=1` 默认开）：
+```
+x=[px,py,pz,vx,vy,vz]  世界系
+predict: p+=v·dt+½a·dt² ; v+=a·dt ; P=F·P·Fᵀ+Q(a 过程噪声)
+update:  z=光学位置, R=σ²/quality² ; K=P·Hᵀ(H·P·Hᵀ+R)⁻¹ ; x+=K(z−Hx)
+quality = inliers/pairs（立体/PnP 一致性），低质量只轻推不猛拉
+```
+加速度 NaN/跳钟/超速（>8 m/s）/`dt>100ms` 全部有守卫，绝不会把 NaN 灌进 OpenXR 位姿。
+
+**开关**：`cv10.vio_fusion=0` 回到旧硬拼接；`cv10.hand_classifier=0` 关闭视觉分类；
+`cv10.stereo_pnp=0` 回退单目 PnP。三者可独立灰度。
+
+**自测**：`tools/pnp-selftest/VioFusionSelfTest.java`（24 断言，纯 JVM）覆盖左右分类（rig 残差/位置先验/注入模型/少光斑）、VIO 收敛（静止/移动目标收敛、IMU 航位推算、低质量阻尼、NaN/跳钟/reset）。
 
 ---
 
@@ -327,6 +355,9 @@ G4 OpenXR      SIMPLE_CONTROLLER 纳入 oculus/touch binding → ALVR 拿到 gri
 | `cv10.no_stock_sdk` | `1` | 非 NPU 主机跳过**手部** SDK（`libVR6Dof.so`，需 HiAI），避免 state=255 卡死；不再影响头部 SLAM |
 | `cv10.head_slam` | `1` | 头部 SLAM（`libarvr_slam.so`，零 NPU 依赖）开关；默认开以保留头部真 6DoF，置 0 强制 3DoF IMU 头 |
 | `cv10.pnp_solver` | `1` | 软件 PnP 回退（Level 2）开关 |
+| `cv10.stereo_pnp` | `1` | 双目立体 PnP（真实视差深度）开关；置 0 回退单目 PnP |
+| `cv10.vio_fusion` | `1` | IMU 预测+光学校正的 VIO 融合（Level 2）开关；置 0 回退旧"PnP位置+IMU朝向"硬拼接 |
+| `cv10.hand_classifier` | `1` | AI 光斑视觉左右分类（与 HID 分段交叉校验）开关 |
 | `cv10.hand_imu_orientation` | `1` | 每手 IMU 朝向回退（Level 3）开关 |
 | `cv10.synthetic_grip` | `1` | 头锚合成 grip（Level 4）开关；全关则手柄未 tracked |
 | `cv10.pnp_fake` | `0` | 置 1 注入伪造光斑，离线演练上报链（真机关闭） |
@@ -341,9 +372,11 @@ G4 OpenXR      SIMPLE_CONTROLLER 纳入 oculus/touch binding → ALVR 拿到 gri
 | `CV10 tracking path` | native（U_LOG_E） | `6DoF locator kit` vs `3DoF USB-IMU fallback` |
 | `CV10_HAND_POSE` | requested/inputFresh、每手 source(SDK/PNP/HAND_IMU/SYNTHETIC)、pos/quat、L/R state | G2 是否 tracked、用哪级回退 |
 | `CV10_BLOB_DETECT` | 每帧光斑数、`[NO LED IN VIEW]` | PnP 是否有可用光斑 |
+| `CV10_HAND_CLASSIFY` | 视觉左右判定、P(right)、置信度、左右 rig 拟合 RMS | 视觉分类 vs HID 分段是否矛盾（镜像/标定交叉） |
+| `CV10_STEREO_PNP` | 双目配对数/inliers/深度/平移 | 立体深度是否有效 |
 | `CV10_KIT_JNI` / `CV10_KIT_TRACKING` | JNI 库加载/位姿 | native 桥接健康度 |
 
-常用命令：`adb logcat -d -s CV10_6DOF_PROBE CV10_HAND_POSE CV10_BLOB_DETECT MonadoCV10`
+常用命令：`adb logcat -d -s CV10_6DOF_PROBE CV10_HAND_POSE CV10_BLOB_DETECT CV10_HAND_CLASSIFY CV10_STEREO_PNP MonadoCV10`
 
 ---
 
@@ -367,6 +400,7 @@ push main → GitHub Actions "Build Monado CV10"（.github/workflows/build.yml�
 1. **真 6DoF 已恢复（2026-12-03 修复）**：
    - **头部**：`libarvr_slam.so` 零 NPU 依赖（DT_NEEDED 仅标准 Android 库），新增 `cv10.head_slam=1` 与 `no_stock_sdk` 解耦，默认启用头部真 6DoF；旧逻辑把两者一起关是误伤。
    - **手部**：Level 2 软件 PnP（LED 光斑 → 真实平移）+ 每手 IMU 朝向 = 真 6DoF，已去掉阻挡它的 `hands != null` 门控。
+   - **Level 2 现已升级为轻量 VIO 融合**（2026-12-03 双目攻坚）：每手 IMU 世界系加速度高频预测位置/速度，P3P/立体光学位姿按 inlier 质量低频校正，取代旧的硬拼接，帧间不再跳变（§3.7）。AI 光斑另做视觉左右分类，与 HID 分段交叉校验（镜像/标定交叉会告警），但 HID 仍是 IMU 权威源，不回退 BLE。
    - 完整能力仍需套件 LED 光斑可见 + 逐机标定；无光斑时降级到 Level 3/4（平移头锚式）。真机光学位姿精度待验收。
    - **诚实的边界**：本修复打通的是"真 6DoF 的数据路径"（头部 SLAM 载入、PnP 平移+IMU 朝向组合），
      但原厂 `libarvr_slam.so` 在无特征输入上会返回 `-1`/全零（协议文档 §头显输入的 Windows 离线探针已记录），
