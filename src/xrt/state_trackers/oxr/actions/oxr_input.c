@@ -963,6 +963,19 @@ oxr_action_cache_update(struct oxr_logger *log,
 		}
 
 		bool is_focused = sess->state == XR_SESSION_STATE_FOCUSED;
+		{
+			static int64_t sync_debug_ns;
+			int64_t sync_now = os_monotonic_get_ns();
+			if (sync_now - sync_debug_ns > 2 * U_TIME_1S_IN_NS) {
+				sync_debug_ns = sync_now;
+				oxr_warn(log, "CV10_SYNC act=%u state=%d focused=%d is_active=%d input_count=%zu input0_active=%d",
+				         act_attached->act_ref->act_key, (int)sess->state, is_focused ? 1 : 0,
+				         is_active ? 1 : 0, cache->input_count,
+				         cache->input_count > 0 && cache->inputs[0].input != NULL
+				             ? cache->inputs[0].input->active ? 1 : 0
+				             : -1);
+			}
+		}
 
 		// If the input is not active signal or the session state is not in focused that.
 		if (!is_focused || !is_active) {

@@ -186,5 +186,18 @@ oxr_action_get_pose(struct oxr_logger *log,
 	OXR_FOR_EACH_VALID_SUBACTION_PATH(COMPUTE_ACTIVE)
 #undef COMPUTE_ACTIVE
 
+	{
+		static int64_t getpose_debug_ns;
+		int64_t gp_now = os_monotonic_get_ns();
+		if (gp_now - getpose_debug_ns > 2 * U_TIME_1S_IN_NS) {
+			getpose_debug_ns = gp_now;
+			oxr_warn(log, "CV10_GETPOSE act=%u any=%d left=%d right=%d anypose=(%d,%d) active=%d", act_key,
+			         subaction_paths.any ? 1 : 0, act_attached->left.current.active ? 1 : 0,
+			         act_attached->right.current.active ? 1 : 0,
+			         act_attached->any_pose_subaction_path.left ? 1 : 0,
+			         act_attached->any_pose_subaction_path.right ? 1 : 0, data->isActive ? 1 : 0);
+		}
+	}
+
 	return oxr_session_success_result(sess);
 }

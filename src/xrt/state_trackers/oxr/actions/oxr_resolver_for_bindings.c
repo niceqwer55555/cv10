@@ -257,7 +257,14 @@ append_resolved_input(struct oxr_logger *log,
 
 	enum xrt_input_name target_name = source_input;
 	enum xrt_input_name target_dpad_activate = source_dpad_activate;
-	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER) {
+	// The 6DoF kit hands are XRT_DEVICE_SIMPLE_CONTROLLER and only expose the
+	// Simple grip/aim poses, but ALVR suggests the oculus/touch profile whose
+	// binding points are TOUCH_*_POSE. Without mapping those to the native
+	// Simple poses, oxr_io_cache_find_input() misses, all pose bindings are
+	// rejected with INPUT NOT IN CACHE, action is_active() stays false and
+	// SteamVR draws grey controllers. 3DoF CV10 phone/CF20 already had this map.
+	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER ||
+	    dev->name == XRT_DEVICE_SIMPLE_CONTROLLER) {
 		if (source_input == XRT_INPUT_TOUCH_AIM_POSE) target_name = XRT_INPUT_SIMPLE_AIM_POSE;
 		if (source_input == XRT_INPUT_TOUCH_GRIP_POSE) target_name = XRT_INPUT_SIMPLE_GRIP_POSE;
 	}
