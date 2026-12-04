@@ -616,7 +616,11 @@ public final class Cv10KitTrackingService extends Service
         // 6DoF pose (real position + real per-hand rotation), not just a translated head pose.
         // If the per-hand IMU is unavailable we still accept the PnP position (head orientation).
         if (!tracked && softwarePnpEnabled()) {
-            TimedPose pnpSample = right ? pnpRightPose : pnpLeftPose;
+            // Prefer the VIO-fused pose: it carries high-rate IMU dead-reckoned translation
+            // updated on every HID sample, and is corrected by optical fixes whenever they
+            // exist. Without it the position freezes between/missing PnP solves.
+            TimedPose pnpSample = vioFusionEnabled() ? (right ? vioRightPose : vioLeftPose) : null;
+            if (!fresh(pnpSample, now)) pnpSample = right ? pnpRightPose : pnpLeftPose;
             if (fresh(pnpSample, now)) {
                 long imuNs = right ? rightImuNs : leftImuNs;
                 RigOrientation imu = right ? rightHandImu : leftHandImu;
@@ -1242,7 +1246,28 @@ public final class Cv10KitTrackingService extends Service
             if (vioFusionEnabled()) {
                 RigOrientation imu = right ? rightHandImu : leftHandImu;
                 Cv10KitVioFusion vio = right ? rightVio : leftVio;
+                if (!vio.isInitialized()) {
+                    // No optical fix yet (e.g. LEDs never in view): seed from the head-anchored
+                    // grip so IMU dead-reckoning can still produce live relative motion. Any
+                    // later PnP/stereo fix corrects this seed via the Kalman update.
+                    Cv10KitReport.HmdPose grip = syntheticGripPose(right);
+                    vio.initialize(grip.x, grip.y, grip.z);
+                }
                 vio.predict(arrival, imu.axWorld(), imu.ayWorld(), imu.azWorld());
+                // Publish the predicted position. Without this, the filter integrates IMU
+                // internally but readHand() never sees it — with no optical fix the hand
+                // stays at the last PnP value (or SYNTHETIC), i.e. translation appears frozen
+                // even though dead-reckoning has a live trajectory. Rotation comes from this
+                // hand's IMU, so this is a genuine IMU-driven 6DoF pose between optical fixes.
+                if (vio.isInitialized()) {
+                    double[] fused = vio.position();
+                    Cv10KitReport.HmdPose pose = Cv10KitReport.HmdPose.synthetic(
+                            (float) fused[0], (float) fused[1], (float) fused[2],
+                            new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()});
+                    TimedPose sample = new TimedPose(arrival, pose);
+                    if (right) vioRightPose = sample;
+                    else vioLeftPose = sample;
+                }
             }
             return new HandInput(arrival, current);
         }
