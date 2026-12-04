@@ -151,9 +151,16 @@ final class Cv10KitStereoPnp {
             lastStereoDiag = "baseline-implausible " + String.format("%.3f", baseline);
             return null;
         }
-        // Physical disparity window for a hand at 0.15~1.0 m (camera1 sits at +X).
-        double dispMin = k0.fx * baseline / 1.0;
-        double dispMax = k0.fx * baseline / 0.15;
+        // Physical disparity window for a hand at 0.15~1.0 m. disp = u0-u1 = fx*t_x/z,
+        // so its SIGN follows the X component of camera1's position in camera0. The kit's
+        // Tbc gives camera1 at NEGATIVE X here (rel.t[0] ~ -0.28), i.e. disp < 0. The old
+        // code hard-coded a positive window, paired random mirror-noise blobs and every
+        // pair failed triangulation (matched=19, tri=0). Follow the measured sign.
+        double dispMagMin = k0.fx * baseline / 1.0;
+        double dispMagMax = k0.fx * baseline / 0.15;
+        double sign = rel.t[0] < 0 ? -1.0 : 1.0;
+        double dispMin = sign > 0 ? dispMagMin : -dispMagMax;
+        double dispMax = sign > 0 ? dispMagMax : -dispMagMin;
         double rowGate = Math.max(4.0, maxRowPixels);
 
         // 1) Collect every (i,j) satisfying epipolar-row + physical-disparity gates.
@@ -181,7 +188,7 @@ final class Cv10KitStereoPnp {
         double[] sorted = new double[cands.size()];
         for (int a = 0; a < sorted.length; a++) sorted[a] = cands.get(a).disp;
         java.util.Arrays.sort(sorted);
-        double win = Math.max(4.0, 0.06 * sorted[sorted.length / 2]);
+        double win = Math.max(4.0, 0.06 * Math.abs(sorted[sorted.length / 2]));
         int bestLo = 0, bestCount = 0;
         for (int lo = 0; lo < sorted.length; lo++) {
             int hi = lo;

@@ -196,6 +196,35 @@ public final class StereoPnpSelfTest {
             check("mirror case translation still correct (< 3 cm)", dt7 < 0.03);
         }
 
+        // Real-device case: the kit's Tbc puts camera1 at NEGATIVE X relative to camera0
+        // (rel.t[0] ~ -0.28 m), so the physical disparity u0-u1 is NEGATIVE. The old code
+        // hard-coded a positive disparity window and paired mirror noise (matched 19, tri 0).
+        System.out.println("\nT8 negative-X baseline (real kit geometry)");
+        double[] tbc0n = tbcForCamera(qIdent, new double[] {0, 0, 0});
+        double[] tbc1n = tbcForCamera(qIdent, new double[] {-baseline, 0, 0});
+        Cv10KitStereoPnp.RelativePose relNeg = Cv10KitStereoPnp.relativeFromTbc(tbc0n, tbc1n);
+        check("rel X is negative", relNeg.t[0] < 0);
+        List<Pix> n0neg = new ArrayList<>(), n1neg = new ArrayList<>();
+        for (double[] led : leds) {
+            double[] uv = projectBoth(qTrue, tTrue, led, relNeg.q, relNeg.t, K);
+            if (uv == null) continue;
+            n0neg.add(new Pix((float) uv[0], (float) uv[1]));
+            n1neg.add(new Pix((float) uv[2], (float) uv[3]));
+        }
+        Cv10KitStereoPnp.StereoPose solved8 = Cv10KitStereoPnp.solve(
+                n0neg, n1neg, leds, K, relNeg, prior, 35.0, 16.0);
+        check("negative-X stereo solves", solved8 != null);
+        if (solved8 != null) {
+            double dt8 = Math.sqrt(
+                    (solved8.t[0]-tTrue[0])*(solved8.t[0]-tTrue[0]) +
+                    (solved8.t[1]-tTrue[1])*(solved8.t[1]-tTrue[1]) +
+                    (solved8.t[2]-tTrue[2])*(solved8.t[2]-tTrue[2]));
+            System.out.println(String.format("     diag: %s translation err=%.4f m",
+                    Cv10KitStereoPnp.lastStereoDiag, dt8));
+            check("negative-X translation correct (< 3 cm)", dt8 < 0.03);
+            check("negative-X enough pairs", solved8.pairs >= 6);
+        }
+
         System.out.println("\n=== RESULT: passed=" + passed + " failed=" + failed + " ===");
         if (failed > 0) System.exit(1);
     }
