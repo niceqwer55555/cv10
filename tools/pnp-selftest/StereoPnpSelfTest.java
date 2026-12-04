@@ -225,6 +225,53 @@ public final class StereoPnpSelfTest {
             check("negative-X enough pairs", solved8.pairs >= 6);
         }
 
+        // Real kit geometry: measured Tbc has ~45 deg relative rotation between the two
+        // locator cameras. True same-LED pairs then have disp ~280-330 px and ROW differences
+        // of 40-80 px — both far outside the old rectified-stereo gates (disp<=188, row<=16),
+        // so every true correspondence was filtered and only noise pairs survived (tri=0).
+        System.out.println("\nT9 real kit Tbc: rotated stereo, large disparity + row offset");
+        double[] tbc0r = {0.6256337520948505, 0.7558221673539403, -0.11591035753626278,
+                0.1545317073998968, 0.003673037978001406, -0.07976945890017141, 0.0013120672717813059};
+        double[] tbc1r = {0.7481784014289604, 0.6320225096060221, 0.15448601475665585,
+                -0.13004114053297675, 0.001965668728386445, 0.04021426995972406, 0.0033267900452016476};
+        Cv10KitStereoPnp.RelativePose relReal = Cv10KitStereoPnp.relativeFromTbc(tbc0r, tbc1r);
+        check("real baseline ~0.12m", Math.abs(Math.sqrt(
+                relReal.t[0]*relReal.t[0]+relReal.t[1]*relReal.t[1]+relReal.t[2]*relReal.t[2]) - 0.12) < 0.01);
+        // With a 45 deg rotated camera1 a hand at x=0.02 projects its LEDs to u1<0 (outside
+        // camera1's 640px image). Use a position offset to the RIGHT so both views see the rig.
+        double[] tTrueReal = {0.22, 0.05, 0.55};
+        List<Pix> r0 = new ArrayList<>(), r1 = new ArrayList<>();
+        for (double[] led : leds) {
+            double[] uv = projectBoth(qTrue, tTrueReal, led, relReal.q, relReal.t, K);
+            if (uv == null || uv[2] < 0 || uv[2] > 640 || uv[3] < 0 || uv[3] > 480) continue;
+            r0.add(new Pix((float) uv[0], (float) uv[1]));
+            r1.add(new Pix((float) uv[2], (float) uv[3]));
+        }
+        // With a 45 deg camera split only part of the ring is visible in both views — that's
+        // the real constraint; the solver only needs >=4 correspondences.
+        check("enough LEDs visible in both real cameras", r0.size() >= 4);
+        Cv10KitStereoPnp.StereoPose solved9 = Cv10KitStereoPnp.solve(
+                r0, r1, leds, K, relReal, prior, 35.0, 16.0);
+        System.out.println("     projected disp range: " + (r0.isEmpty() ? "n/a" : String.format("%.0f..%.0f",
+                r0.get(0).u - r1.get(0).u, r0.get(r0.size()-1).u - r1.get(r1.size()-1).u)));
+        if (!r0.isEmpty()) for (int z = 0; z < Math.min(3, r0.size()); z++)
+            System.out.printf("     p%d: u0=%.0f v0=%.0f u1=%.0f v1=%.0f disp=%.0f row=%.0f%n",
+                    z, r0.get(z).u, r0.get(z).v, r1.get(z).u, r1.get(z).v,
+                    r0.get(z).u-r1.get(z).u, Math.abs(r0.get(z).v-r1.get(z).v));
+        System.out.println("     diag after solve: " + Cv10KitStereoPnp.lastStereoDiag);
+        check("real-geometry stereo solves", solved9 != null);
+        if (solved9 != null) {
+            double dt9 = Math.sqrt(
+                    (solved9.t[0]-tTrueReal[0])*(solved9.t[0]-tTrueReal[0]) +
+                    (solved9.t[1]-tTrueReal[1])*(solved9.t[1]-tTrueReal[1]) +
+                    (solved9.t[2]-tTrueReal[2])*(solved9.t[2]-tTrueReal[2]));
+            System.out.println(String.format("     diag: %s translation err=%.4f m",
+                    Cv10KitStereoPnp.lastStereoDiag, dt9));
+            check("real-geometry translation correct (< 4 cm)", dt9 < 0.04);
+            check("real-geometry enough pairs (>=4)", solved9.pairs >= 4);
+            check("real-geometry triangulated inliers", solved9.inliers >= 4);
+        }
+
         System.out.println("\n=== RESULT: passed=" + passed + " failed=" + failed + " ===");
         if (failed > 0) System.exit(1);
     }

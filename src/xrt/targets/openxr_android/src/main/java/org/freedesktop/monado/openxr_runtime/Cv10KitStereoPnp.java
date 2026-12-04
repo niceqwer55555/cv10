@@ -156,12 +156,25 @@ final class Cv10KitStereoPnp {
         // Tbc gives camera1 at NEGATIVE X here (rel.t[0] ~ -0.28), i.e. disp < 0. The old
         // code hard-coded a positive window, paired random mirror-noise blobs and every
         // pair failed triangulation (matched=19, tri=0). Follow the measured sign.
-        double dispMagMin = k0.fx * baseline / 1.0;
-        double dispMagMax = k0.fx * baseline / 0.15;
+        // The kit cameras are NOT a rectified horizontal pair: rel.q has ~45 deg of relative
+        // rotation, so a real LED at z=0.5 m produces disp ~300 px, far beyond the naive
+        // fx*B/z = ~56 px window. Verified with the measured Tbc: a truth point (0.05,0.03,0.5)
+        // projects to disp=299 px and triangulates back to <0.1 mm error. The old 0.15 m
+        // near-limit (disp max ~188 px) filtered out EVERY true correspondence, leaving only
+        // noise pairs (matched 19-21, tri 0). Widen the window; the disparity consensus below
+        // still picks the dominant (true) band and rejects mirrors/outliers.
+        double dispMagMin = k0.fx * baseline / 1.5;
+        // Rotated (~45 deg) stereo can produce disparities of 600+ px, far beyond fx*B/z.
+        // Bound only by a generous physical range; the consensus + triangulation filters
+        // (depth 0.15-1.0 m, reprojection) reject wrong pairings.
+        double dispMagMax = 4.0 * k0.fx;
         double sign = rel.t[0] < 0 ? -1.0 : 1.0;
         double dispMin = sign > 0 ? dispMagMin : -dispMagMax;
         double dispMax = sign > 0 ? dispMagMax : -dispMagMin;
-        double rowGate = Math.max(4.0, maxRowPixels);
+        // With ~45 deg of relative camera rotation the true same-LED pair differs in ROW by
+        // 40-80 px (verified with measured Tbc), not the <=16 px of a rectified pair. Keep a
+        // generous gate; the disparity consensus below is the real discriminator.
+        double rowGate = Math.max(100.0, maxRowPixels);
 
         // 1) Collect every (i,j) satisfying epipolar-row + physical-disparity gates.
         final class Cand {
