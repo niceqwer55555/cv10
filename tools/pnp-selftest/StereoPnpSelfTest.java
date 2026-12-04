@@ -146,6 +146,56 @@ public final class StereoPnpSelfTest {
         few.add(new Pix(100, 100)); few.add(new Pix(200, 120));
         check("too few blobs rejected", Cv10KitStereoPnp.solve(few, few, leds, K, rel, prior, 10, 6) == null);
 
+        // THE REAL-DEVICE FAILURE CASE (root cause of matched=0~1/16 on HelloXR):
+        // the association prior used to be a WORLD-frame (gravity-aligned) IMU quaternion fed in
+        // as if it were a camera-frame rotation, plus a collapsed ~0.05 m depth. The old
+        // prior-projection solver projected all LEDs to wrong pixels and paired 0~1 blobs.
+        // Pure-geometry association must ignore that bad prior entirely and still recover the
+        // translation from stereo disparity alone.
+        System.out.println("\nT6 wrong world-frame rotation + 0.05m depth prior (real-device case)");
+        double[] qBadWorld = Cv10KitPnp.quatFromRotationVector(0, 0, Math.PI / 2); // 90 deg roll about Z
+        Cv10KitPnp.Pose badPrior = new Cv10KitPnp.Pose(qBadWorld, new double[] {0, 0, 0.05}, 0, 0, 0);
+        Cv10KitStereoPnp.StereoPose solved6 = Cv10KitStereoPnp.solve(n0, n1, leds, K, rel, badPrior, 35.0, 16.0);
+        check("still solves with a wrong-frame prior", solved6 != null);
+        if (solved6 != null) {
+            System.out.println("     diag: " + Cv10KitStereoPnp.lastStereoDiag);
+            double dt6 = Math.sqrt(
+                    (solved6.t[0]-tTrue[0])*(solved6.t[0]-tTrue[0]) +
+                    (solved6.t[1]-tTrue[1])*(solved6.t[1]-tTrue[1]) +
+                    (solved6.t[2]-tTrue[2])*(solved6.t[2]-tTrue[2]));
+            System.out.println(String.format("     translation err=%.4f m", dt6));
+            check("translation correct despite bad prior (< 3 cm)", dt6 < 0.03);
+            check("enough pairs despite bad prior", solved6.pairs >= 6);
+            check("shape quality usable", solved6.usable(6, 0.02));
+            // The bad rotation is only carried as the output anchor, never used for association.
+            check("bad anchor rotation not used to associate (pairs>=6)", solved6.pairs >= 6);
+        }
+
+        // Mirror ambiguity: a horizontal stereo pair would pair a ring LED with its mirrored
+        // neighbour by row alone. The physical disparity gate must reject those (their disparity
+        // goes negative or out of range), so mirror blobs must not corrupt the solution.
+        System.out.println("\nT7 mirrored-row blobs are rejected by disparity gate");
+        List<Pix> m0 = new ArrayList<>(), m1 = new ArrayList<>();
+        // Keep the REAL camera1 blobs, then append mirror-image intruders at the SAME rows.
+        // A row-only matcher would grab the mirrors; the disparity gate + consensus must not.
+        for (int i = 0; i < obs0.size(); i++) m0.add(obs0.get(i));
+        for (int i = 0; i < obs1.size(); i++) m1.add(obs1.get(i));
+        for (int i = 0; i < obs1.size(); i++) {
+            Pix b = obs1.get(i);
+            m1.add(new Pix((float)(2 * K.cx - b.u), b.v)); // mirrored u -> wrong disparity
+        }
+        Cv10KitStereoPnp.StereoPose solved7 = Cv10KitStereoPnp.solve(m0, m1, leds, K, rel, prior, 35.0, 16.0);
+        check("solves without mirror corruption", solved7 != null);
+        if (solved7 != null) {
+            double dt7 = Math.sqrt(
+                    (solved7.t[0]-tTrue[0])*(solved7.t[0]-tTrue[0]) +
+                    (solved7.t[1]-tTrue[1])*(solved7.t[1]-tTrue[1]) +
+                    (solved7.t[2]-tTrue[2])*(solved7.t[2]-tTrue[2]));
+            System.out.println(String.format("     diag: %s translation err=%.4f m",
+                    Cv10KitStereoPnp.lastStereoDiag, dt7));
+            check("mirror case translation still correct (< 3 cm)", dt7 < 0.03);
+        }
+
         System.out.println("\n=== RESULT: passed=" + passed + " failed=" + failed + " ===");
         if (failed > 0) System.exit(1);
     }

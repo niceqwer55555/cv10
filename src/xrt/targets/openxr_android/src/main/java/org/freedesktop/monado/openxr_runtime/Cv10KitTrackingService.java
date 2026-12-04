@@ -461,9 +461,12 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /**
-     * Stereo hand solve: real disparity depth from camera0+camera1, rotation from this hand's IMU
-     * anchor. The monocular solve supplies the association prior. Returns a pose in camera-frame
-     * form so it can flow through the existing pnpToHmd() path. Null if stereo is unavailable.
+     * Stereo hand solve: REAL disparity depth from camera0+camera1, rotation from this hand's IMU
+     * (applied later in readHand). Association is PURE stereo geometry now — no pose prior is
+     * projected onto the LEDs. This fixes the HelloXR failure where a world-frame (gravity-aligned)
+     * IMU quaternion was fed in as a camera-frame prior, projected all LEDs to wrong pixels and
+     * paired 0~1/16 blobs. Returns a camera-frame pose for the existing pnpToHmd() path (only its
+     * translation is consumed there). Null if stereo is unavailable.
      */
     private static Cv10KitPnp.Pose solveStereoHand(java.util.List<Cv10KitBlobDetector.Blob> blobs0,
                                                    java.util.List<Cv10KitBlobDetector.Blob> blobs1,
@@ -473,35 +476,19 @@ public final class Cv10KitTrackingService extends Service
         if (rel == null || leds == null || pnpIntrinsics == null) return null;
         if (blobs0 == null || blobs1 == null || blobs0.size() < 5 || blobs1.size() < 5) return null;
 
-        // Association prior: prefer the monocular PnP pose (RANSAC P3P, order independent),
-        // but ONLY if its depth is physically plausible. A noisy monocular solve can collapse
-        // to t.z ~ 0.05 m; projecting the LED rig with that prior misses every camera0 blob,
-        // stereo pairs 0-1 LEDs and falls back to the same bad monocular pose. Reject those.
-        Cv10KitPnp.Pose prior = solveSoftwarePnp(blobs0, right);
-        if (prior != null && (!Double.isFinite(prior.t[2]) || prior.t[2] < 0.15 || prior.t[2] > 0.9)) {
-            prior = null;
-        }
-        if (prior == null) {
-            // Monocular failed or implausible: build a rough prior from this hand's IMU
-            // rotation and a nominal 0.4 m depth centered on the blob centroid. Stereo
-            // triangulation then recovers the real depth from disparity.
-            long imuNs = right ? rightImuNs : leftImuNs;
-            RigOrientation imu = right ? rightHandImu : leftHandImu;
-            double[] q = (imuNs > 0 && imu.initialized())
-                    ? new double[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()}
-                    : new double[] {0, 0, 0, 1};
-            Cv10KitPnp.normalize(q);
-            double su = 0, sv = 0;
-            for (Cv10KitBlobDetector.Blob b : blobs0) { su += b.sourceX(); sv += b.sourceY(); }
-            su /= blobs0.size(); sv /= blobs0.size();
-            double z = 0.4;
-            double tx = (su - pnpIntrinsics.cx) * z / pnpIntrinsics.fx;
-            double ty = (sv - pnpIntrinsics.cy) * z / pnpIntrinsics.fy;
-            prior = new Cv10KitPnp.Pose(q, new double[] {tx, ty, z}, 0, 0, 0);
+        // Rotation anchor is carried only as an output placeholder: the downstream readHand()
+        // overrides PNP rotation with this hand's own IMU, and pnpToHmd() consumes translation
+        // only. It is NEVER used to project LEDs or compute translation (pure stereo geometry).
+        // Prefer the head pose (closest to camera frame); fall back to this hand's IMU orientation.
+        double[] anchor = new double[] {0, 0, 0, 1};
+        TimedPose head = latest;
+        if (fresh(head, System.nanoTime())) {
+            Cv10KitReport.HmdPose p = head.pose;
+            anchor = new double[] {p.qx, p.qy, p.qz, p.qw};
         }
 
-        Cv10KitStereoPnp.StereoPose stereo = Cv10KitStereoPnp.solve(
-                adaptBlobs(blobs0), adaptBlobs(blobs1), leds, pnpIntrinsics, rel, prior, 35.0, 16.0);
+        Cv10KitStereoPnp.StereoPose stereo = Cv10KitStereoPnp.solveGeometric(
+                adaptBlobs(blobs0), adaptBlobs(blobs1), leds, pnpIntrinsics, rel, anchor, 16.0);
         if (stereo == null || !stereo.usable(5, 0.03)) {
             long failDiagNs = System.nanoTime();
             if (failDiagNs - lastStereoDiagNs > 2_000_000_000L) {

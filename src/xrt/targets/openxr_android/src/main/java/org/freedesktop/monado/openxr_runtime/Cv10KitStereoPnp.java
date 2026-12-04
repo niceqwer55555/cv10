@@ -97,20 +97,47 @@ final class Cv10KitStereoPnp {
     }
 
     /**
-     * Solve a stereo hand pose using a monocular prior (from {@link Cv10KitPnp}) to establish the
-     * LED<->blob association. This is the primary path: the monocular P3P gives a rough pose that
-     * maps each known 3D LED to a predicted pixel; the nearest camera0 blob becomes its match;
-     * the corresponding camera1 blob is found by epipolar row search; the two rays are triangulated
-     * into a real 3D point in camera0; and the hand-rig -> camera0 transform is solved in closed
-     * form by Umeyama/Kabsch. The result has real stereo depth and no planar-rotation ambiguity.
+     * Solve a stereo hand pose by PURE STEREO GEOMETRY — no rotation/pose prior is needed to
+     * establish the LED<->blob association. This mirrors the OEM {@code P3PSolver::CalcPose}
+     * "geometry first" philosophy and fixes the real-device failure where a world-frame IMU
+     * quaternion, fed in as an association prior, projected all 16 LEDs to wrong pixels
+     * (matched 0~1/16) even after widening the gates.
      *
-     * @param prior pose in camera0 from monocular solve, used only to establish LED<->blob matches
+     * <p>Signature kept for compatibility; {@code prior.q} is used ONLY as the output rotation
+     * anchor (readHand ultimately uses the per-hand IMU orientation for the visual pose anyway),
+     * never to project LEDs. {@code maxAssocPixels} is retained but unused; {@code maxRowPixels}
+     * gates the epipolar row search.
      */
     static StereoPose solve(List<? extends Observation> obs0, List<? extends Observation> obs1,
                             double[][] leds, Cv10KitPnp.Intrinsics k0, RelativePose rel,
                             Cv10KitPnp.Pose prior, double maxAssocPixels, double maxRowPixels) {
+        double[] anchorQ = (prior != null) ? prior.q : new double[] {0, 0, 0, 1};
+        return solveGeometric(obs0, obs1, leds, k0, rel, anchorQ, maxRowPixels);
+    }
+
+    /**
+     * Core pure-geometry stereo solve.
+     *
+     * <ol>
+     *   <li>A true correspondence has nearly equal rows (epipolar line of a horizontally
+     *       mounted pair) and disparity {@code d = u0 - u1 = fx*B/Z} that is POSITIVE (camera1
+     *       sits at +X) and bounded by the physical depth range. Mirrored / cyclic wrong pairs
+     *       give negative or out-of-range disparity and are rejected — no rotation prior needed.</li>
+     *   <li>A sliding-window consensus over all candidate disparities locks onto the dominant
+     *       depth plane (the hand's LED ring); each camera0 blob keeps the camera1 partner
+     *       closest to that consensus disparity, one-to-one.</li>
+     *   <li>Matched pairs are triangulated into real 3D points in camera0.</li>
+     * </ol>
+     * Translation is the triangulated centroid minus {@code qAnchor * centroid(LED rig)}. Because
+     * a symmetric LED ring's centroid sits near the rig origin, that term is small and the
+     * translation does NOT depend on a correctly-framed rotation — this breaks the world-vs-camera
+     * quaternion deadlock that stalled the previous prior-projection approach.
+     */
+    static StereoPose solveGeometric(List<? extends Observation> obs0, List<? extends Observation> obs1,
+                                     double[][] leds, Cv10KitPnp.Intrinsics k0, RelativePose rel,
+                                     double[] anchorQ, double maxRowPixels) {
         StringBuilder diag = new StringBuilder();
-        if (obs0 == null || obs1 == null || leds == null || k0 == null || rel == null || prior == null) {
+        if (obs0 == null || obs1 == null || leds == null || k0 == null || rel == null) {
             lastStereoDiag = "null-input";
             return null;
         }
@@ -119,146 +146,145 @@ final class Cv10KitStereoPnp {
             lastStereoDiag = "too-few-blobs " + n0 + "/" + n1;
             return null;
         }
+        double baseline = Math.sqrt(rel.t[0] * rel.t[0] + rel.t[1] * rel.t[1] + rel.t[2] * rel.t[2]);
+        if (!(baseline > 0.01) || baseline > 0.4) {
+            lastStereoDiag = "baseline-implausible " + String.format("%.3f", baseline);
+            return null;
+        }
+        // Physical disparity window for a hand at 0.15~1.0 m (camera1 sits at +X).
+        double dispMin = k0.fx * baseline / 1.0;
+        double dispMax = k0.fx * baseline / 0.15;
+        double rowGate = Math.max(4.0, maxRowPixels);
 
-        // 1) LED<->camera0-blob association via the monocular prior: project each LED, take the
-        //    nearest unused blob within maxAssocPixels. This is order-independent.
-        boolean[] used0 = new boolean[n0], used1 = new boolean[n1];
-        double[][] A = new double[leds.length][];
-        double[][] B = new double[leds.length][];
-        double[] depths = new double[leds.length];
-        int matched = 0, triOk = 0;
-        for (int li = 0; li < leds.length; li++) {
-            double[] uv = Cv10KitPnp.project(prior, leds[li][0], leds[li][1], leds[li][2], k0);
-            if (uv == null) continue;
-            int b0 = -1;
-            double bestD = maxAssocPixels;
-            for (int i = 0; i < n0; i++) {
-                if (used0[i]) continue;
-                double d = Math.hypot(obs0.get(i).sourceX() - uv[0], obs0.get(i).sourceY() - uv[1]);
-                if (d < bestD) { bestD = d; b0 = i; }
-            }
-            if (b0 < 0) continue;
-            // Find the matching camera1 blob. Row proximity alone is NOT enough: a horizontal
-            // stereo pair has nearly identical rows for all LEDs in a flat ring, so a pure
-            // |v0-v1| search pairs mirrored LEDs (disparity goes negative). Instead predict the
-            // disparity from the monocular prior depth: for a baseline B along camera0 X,
-            // disparity u0-u1 ~= fx*B/Z. Pick the camera1 blob whose u is closest to that
-            // prediction, gated by row proximity. This resolves the mirror ambiguity.
-            double zPrior = prior.t[2];
-            if (!Double.isFinite(zPrior) || zPrior <= 0) zPrior = 0.5;
-            double baseline = Math.sqrt(rel.t[0] * rel.t[0] + rel.t[1] * rel.t[1] + rel.t[2] * rel.t[2]);
-            double expectedDisp = k0.fx * baseline / zPrior;
-            double targetU1 = obs0.get(b0).sourceX() - expectedDisp;
-            int b1 = -1;
-            double bestCost = Double.POSITIVE_INFINITY;
+        // 1) Collect every (i,j) satisfying epipolar-row + physical-disparity gates.
+        final class Cand {
+            final int i, j; final double disp, row;
+            Cand(int ci, int cj, double d, double r) { i = ci; j = cj; disp = d; row = r; }
+        }
+        List<Cand> cands = new ArrayList<>();
+        for (int i = 0; i < n0; i++) {
+            double u0 = obs0.get(i).sourceX(), v0 = obs0.get(i).sourceY();
             for (int j = 0; j < n1; j++) {
-                if (used1[j]) continue;
-                double row = Math.abs(obs0.get(b0).sourceY() - obs1.get(j).sourceY());
-                if (row > maxRowPixels) continue;
-                // Prefer u matching the predicted disparity; tolerate ~40% depth uncertainty.
-                double du = Math.abs(obs1.get(j).sourceX() - targetU1);
-                double cost = du + row * 2.0;
-                if (cost < bestCost) { bestCost = cost; b1 = j; }
+                double disp = u0 - obs1.get(j).sourceX();
+                if (disp < dispMin || disp > dispMax) continue;
+                double row = Math.abs(v0 - obs1.get(j).sourceY());
+                if (row > rowGate) continue;
+                cands.add(new Cand(i, j, disp, row));
             }
-            if (b1 < 0) continue;
-            used0[b0] = true;
-            used1[b1] = true;
-            matched++;
+        }
+        if (cands.size() < 4) {
+            lastStereoDiag = "no-stereo-candidates " + cands.size();
+            return null;
+        }
 
-            // 2) Triangulate this matched pair into camera0.
-            Observation a = obs0.get(b0), b = obs1.get(b1);
-            double[] ray0 = pixelRay(a.sourceX(), a.sourceY(), k0);
-            double[] ray1c1 = pixelRay(b.sourceX(), b.sourceY(), k0);
+        // 2) Disparity consensus: sliding window over sorted disparities, keep the densest band.
+        double[] sorted = new double[cands.size()];
+        for (int a = 0; a < sorted.length; a++) sorted[a] = cands.get(a).disp;
+        java.util.Arrays.sort(sorted);
+        double win = Math.max(4.0, 0.06 * sorted[sorted.length / 2]);
+        int bestLo = 0, bestCount = 0;
+        for (int lo = 0; lo < sorted.length; lo++) {
+            int hi = lo;
+            while (hi < sorted.length && sorted[hi] - sorted[lo] <= win) hi++;
+            if (hi - lo > bestCount) { bestCount = hi - lo; bestLo = lo; }
+        }
+        double dStar = 0.5 * (sorted[bestLo] + sorted[Math.min(sorted.length - 1, bestLo + bestCount - 1)]);
+        diag.append("cons=").append(bestCount).append(" disp*=")
+             .append(String.format("%.1f", dStar)).append(' ');
+
+        // 3) One-to-one greedy pairing, closest to the consensus disparity first.
+        final double ds = dStar;
+        cands.sort((a, b) -> Double.compare(
+                Math.abs(a.disp - ds) + 1.5 * a.row,
+                Math.abs(b.disp - ds) + 1.5 * b.row));
+        boolean[] used0 = new boolean[n0], used1 = new boolean[n1];
+        int[] pairI = new int[n0], pairJ = new int[n0];
+        double[] pairDisp = new double[n0];
+        int matched = 0;
+        for (Cand c : cands) {
+            if (used0[c.i] || used1[c.j]) continue;
+            used0[c.i] = true; used1[c.j] = true;
+            pairI[matched] = c.i; pairJ[matched] = c.j; pairDisp[matched] = c.disp;
+            matched++;
+        }
+        diag.append("matched=").append(matched).append(' ');
+        if (matched < 4) {
+            lastStereoDiag = diag.append("too-few-matched").toString();
+            return null;
+        }
+
+        // 4) Triangulate each matched pair into camera0; drop bad depth + disparity outliers.
+        double[] bx = new double[matched], by = new double[matched], bz = new double[matched];
+        int triOk = 0;
+        for (int a = 0; a < matched; a++) {
+            if (Math.abs(pairDisp[a] - dStar) > 2.0 * win) continue;
+            Observation o0 = obs0.get(pairI[a]), o1 = obs1.get(pairJ[a]);
+            double[] ray0 = pixelRay(o0.sourceX(), o0.sourceY(), k0);
+            double[] ray1c1 = pixelRay(o1.sourceX(), o1.sourceY(), k0);
             double[] ray1c0 = Cv10KitPnp.rotate(rel.q, ray1c1[0], ray1c1[1], ray1c1[2]);
             double[] pt = triangulate(ray0, new double[] {0, 0, 0}, ray1c0, rel.t);
-            if (pt == null) continue;
-            A[triOk] = leds[li];
-            B[triOk] = pt;
-            depths[triOk] = pt[2];
+            if (pt == null || pt[2] < 0.15 || pt[2] > 1.0) continue;
+            bx[triOk] = pt[0]; by[triOk] = pt[1]; bz[triOk] = pt[2];
             triOk++;
         }
-        diag.append("matched=").append(matched).append(" tri=").append(triOk).append(' ');
+        diag.append("tri=").append(triOk).append(' ');
         if (triOk < 4) {
             lastStereoDiag = diag.append("too-few-triangulated").toString();
             return null;
         }
-        double medianDepth = median(java.util.Arrays.copyOf(depths, triOk));
-        diag.append("depth=").append(String.format("%.3f", medianDepth)).append(' ');
 
-        // 3) Rotation MUST come from the anchor (per-hand IMU / monocular P3P): the LED rig is a
-        //    circle of evenly-spaced LEDs, i.e. cyclically symmetric. A pure 3D-3D Kabsch fit
-        //    cannot uniquely resolve rotation about the ring normal — a 45-degree cyclic shift
-        //    fits almost as well, so Kabsch returns an arbitrary multiple of the symmetry angle.
-        //    This is exactly why the OEM P3P path uses "P2pWrot" (PnP with known rotation).
-        //    Stereo's unique contribution is REAL DEPTH: we take the triangulated centroid and
-        //    solve translation as t = centroidB - q_anchor * centroidA. Rotation stays anchored,
-        //    translation gets true disparity-based depth instead of the monocular scale guess.
-        double[][] Aa = java.util.Arrays.copyOf(A, triOk);
-        double[][] Bb = java.util.Arrays.copyOf(B, triOk);
-        double[] anchorQ = java.util.Arrays.copyOf(prior.q, 4);
-        Cv10KitPnp.normalize(anchorQ);
+        // 5) Translation from the triangulated centroid. A symmetric LED ring's centroid is near
+        //    the rig origin, so qAnchor*centroid(LED) is tiny and the translation does NOT depend
+        //    on a correctly-framed rotation — sidestepping the world-vs-camera quaternion issue.
+        double cb0 = 0, cb1 = 0, cb2 = 0;
+        for (int a = 0; a < triOk; a++) { cb0 += bx[a]; cb1 += by[a]; cb2 += bz[a]; }
+        cb0 /= triOk; cb1 /= triOk; cb2 /= triOk;
+        double[] ledC = centroid(leds);
+        double[] qa = java.util.Arrays.copyOf(
+                (anchorQ != null && anchorQ.length == 4) ? anchorQ : new double[] {0, 0, 0, 1}, 4);
+        Cv10KitPnp.normalize(qa);
+        double[] rc = Cv10KitPnp.rotate(qa, ledC[0], ledC[1], ledC[2]);
+        double[] tvec = { cb0 - rc[0], cb1 - rc[1], cb2 - rc[2] };
 
-        // 3a) Robust translation with outlier rejection. A cyclic LED ring can be mis-associated
-        //     under pixel noise (neighbouring LEDs swap blobs), which corrupts a few 3D points.
-        //     Start from the all-point centroid translation, then drop points whose 3D residual
-        //     exceeds a threshold and recompute from inliers only.
-        double[] tvec = centroidTranslation(anchorQ, Aa, Bb);
-        boolean[] inlierMask = new boolean[triOk];
-        int inliers = 0;
-        for (int pass = 0; pass < 2; pass++) {
-            inliers = 0;
-            double thr = 0.02; // 2 cm 3D residual tolerance
-            for (int i = 0; i < triOk; i++) {
-                double[] rp = Cv10KitPnp.rotate(anchorQ, Aa[i][0], Aa[i][1], Aa[i][2]);
-                double dx = rp[0] + tvec[0] - Bb[i][0];
-                double dy = rp[1] + tvec[1] - Bb[i][1];
-                double dz = rp[2] + tvec[2] - Bb[i][2];
-                if (dx * dx + dy * dy + dz * dz <= thr * thr) { inlierMask[i] = true; inliers++; }
-                else inlierMask[i] = false;
-            }
-            if (inliers >= 4) {
-                double[][] Ai = new double[inliers][], Bi = new double[inliers][];
-                int k = 0;
-                for (int i = 0; i < triOk; i++) if (inlierMask[i]) { Ai[k] = Aa[i]; Bi[k] = Bb[i]; k++; }
-                tvec = centroidTranslation(anchorQ, Ai, Bi);
-            }
+        // 6) Rotation-invariant quality: a rigid transform preserves each point's distance to its
+        //    centroid. Compare the triangulated cloud's radius distribution with the LED rig's.
+        //    This is immune to the world-vs-camera rotation mismatch that broke prior projection,
+        //    and unlike a raw disparity residual it is not polluted by the ring's natural depth
+        //    span when the hand is yawed/pitched. Lower is better (metres of shape mismatch).
+        double depth = median(java.util.Arrays.copyOf(bz, triOk));
+        double rigMean = 0.0;
+        for (int i = 0; i < leds.length; i++) {
+            double dx = leds[i][0] - ledC[0], dy = leds[i][1] - ledC[1], dz = leds[i][2] - ledC[2];
+            rigMean += Math.sqrt(dx * dx + dy * dy + dz * dz);
         }
-        if (inliers < 4) {
-            lastStereoDiag = diag.append("too-few-inliers ").append(inliers).toString();
-            return null;
+        rigMean /= leds.length;
+        double rigStd = 0.0;
+        for (int i = 0; i < leds.length; i++) {
+            double dx = leds[i][0] - ledC[0], dy = leds[i][1] - ledC[1], dz = leds[i][2] - ledC[2];
+            double dd = Math.sqrt(dx * dx + dy * dy + dz * dz) - rigMean;
+            rigStd += dd * dd;
         }
-        double sum = 0; int cnt = 0;
-        for (int i = 0; i < triOk; i++) {
-            if (!inlierMask[i]) continue;
-            double[] rp = Cv10KitPnp.rotate(anchorQ, Aa[i][0], Aa[i][1], Aa[i][2]);
-            double dx = rp[0] + tvec[0] - Bb[i][0];
-            double dy = rp[1] + tvec[1] - Bb[i][1];
-            double dz = rp[2] + tvec[2] - Bb[i][2];
-            sum += dx * dx + dy * dy + dz * dz;
-            cnt++;
+        rigStd = Math.sqrt(rigStd / leds.length);
+        double cloudMean = 0.0;
+        for (int a = 0; a < triOk; a++) {
+            double dx = bx[a] - cb0, dy = by[a] - cb1, dz = bz[a] - cb2;
+            cloudMean += Math.sqrt(dx * dx + dy * dy + dz * dz);
         }
-        double rms = Math.sqrt(sum / Math.max(1, cnt));
-        StereoPose result = new StereoPose(anchorQ, tvec, matched, inliers, rms, medianDepth);
-        diag.append("rms=").append(String.format("%.4f", rms)).append(" inliers=").append(inliers)
-                .append('/').append(triOk);
+        cloudMean /= triOk;
+        double cloudStd = 0.0;
+        for (int a = 0; a < triOk; a++) {
+            double dx = bx[a] - cb0, dy = by[a] - cb1, dz = bz[a] - cb2;
+            double dd = Math.sqrt(dx * dx + dy * dy + dz * dz) - cloudMean;
+            cloudStd += dd * dd;
+        }
+        cloudStd = Math.sqrt(cloudStd / triOk);
+        double rms = Math.abs(cloudMean - rigMean) + Math.abs(cloudStd - rigStd);
+        StereoPose result = new StereoPose(qa, tvec, matched, triOk, rms, depth);
+        diag.append("depth=").append(String.format("%.3f", depth))
+             .append(" rms=").append(String.format("%.4f", rms))
+             .append(" inliers=").append(triOk).append('/').append(matched);
         lastStereoDiag = diag.toString();
         return result;
-    }
-
-    /**
-     * Backward-compatible overload without a prior: seed a rough pose from the monocular geometric
-     * heuristic, then run the prior-driven solve. Kept for callers that do not have a PnP pose yet.
-     */
-    static StereoPose solve(List<? extends Observation> obs0, List<? extends Observation> obs1,
-                            double[][] leds, Cv10KitPnp.Intrinsics k0, RelativePose rel,
-                            double maxAssocPixels, double maxRowPixels, boolean unused) {
-        double[] pixels = new double[obs0.size() * 2];
-        for (int i = 0; i < obs0.size(); i++) {
-            pixels[2 * i] = obs0.get(i).sourceX();
-            pixels[2 * i + 1] = obs0.get(i).sourceY();
-        }
-        Cv10KitPnp.Pose prior = Cv10KitPnp.seedFromBlobs(leds, pixels, k0, null);
-        return solve(obs0, obs1, leds, k0, rel, prior, maxAssocPixels, maxRowPixels);
     }
 
     /** Pixel -> unit ray in camera frame (OpenCV, +Z forward). */

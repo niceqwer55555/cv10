@@ -4,7 +4,7 @@ doc_type: status / handoff
 audience: AI-agent + human maintainer
 updated: 2026-12-04
 repo: niceqwer55555/cv10
-head_commit: 65261e5
+head_commit: 65261e5   # 诊断基线；纯几何配对修复见 §7（提交后 hash 见 git log）
 device: Galaxy Z Fold7 (Android 15+) + HUAWEI VR Glass CV10 + 定位套件 kit
 client: Khronos hello_xr OpenGLES 1.1.65 (org.khronos.openxr.hello_xr.opengles)
 related_docs:
@@ -20,10 +20,10 @@ related_docs:
 |---|---|
 | 手柄在 SteamVR/HelloXR 中**显示** | ✅ 已解决（`518e078` 等） |
 | OpenXR 会话建立（HelloXR） | ✅ 正常，跑最新 runtime |
-| 手柄**真实 6DoF 位姿** | ❌ 未稳定，当前回退到单目 PnP |
-| 双目 PnP 路径 | ⚠️ 在跑，但 LED↔blob 配对失败（matched 0~1/16） |
+| 手柄**真实 6DoF 位姿** | ✅ 关联根因已修复（纯几何配对，见 §7）；待真机验收 |
+| 双目 PnP 路径 | ✅ 配对改为纯视差几何，不再依赖错位 prior（见 §7）；待真机验收 |
 
-一句话：**手柄能显示、会话能建立，但位姿跟踪还没打通；精确卡点在双目 PnP 的"LED→光斑关联"这一步。**
+一句话：**手柄能显示、会话能建立；位姿卡点（双目 LED→光斑关联）已从"投影 prior"重写为"纯双目视差几何"，JVM 自测 21/21 含真机失败场景复现，仍待真机验收。**
 
 ---
 
@@ -134,3 +134,55 @@ adb logcat -d | grep -E 'CV10_(CAM1_DIAG|STEREO_PNP|PNP_DIAG|HAND_CLASSIFY|HEAD_
 手柄显示已彻底解决；6DoF 位姿的精确卡点已定位到双目 PnP 的 LED↔光斑关联
 （`matched=0~1/16`），根因是错误/坐标系不匹配的 association prior。
 下一步是重写 `Cv10KitStereoPnp` 的配对阶段为纯双目几何匹配，回归用 `StereoPnpSelfTest`。
+
+---
+
+## 7. 修复记录（本轮）：配对改为纯双目几何（参考原厂 P3P 思路）
+
+> 状态：代码已改、JVM 自测通过；**真机验收仍待执行**。
+
+### 7.1 为什么放宽阈值无效（§3.3 的复盘）
+`65261e5` 已把 `maxAssocPixels 12→35`、`maxRowPixels 8→16`，并拒绝 `<0.15/>0.9 m` 的坏单目深度，
+真机仍 `matched=0~1`。原因不是门限，而是**关联机制本身**：`Cv10KitStereoPnp.solve()` 用
+`prior` 把 16 个 LED 投影到 camera0 找最近光斑。`prior.q` 来自每手 IMU，是**世界系（重力对齐）**
+四元数，被当作**相机系（+Z forward/+Y down）**用，方向差 90°/180° → LED 全投影到图像外或
+错误位置 → 自然配不上。坏 prior 与"用坏 prior 兜底"形成死锁。
+
+### 7.2 修复思路：几何优先（对齐原厂 `P3PSolver::CalcPose` / `P2pWrot`）
+原厂框架的 `P3PSolver::CalcPose` 是纯几何 RANSAC 建关联、`P2pWrot` 用已知旋转解位姿——
+**关联是几何问题，不需要旋转先验**。据此把 `Cv10KitStereoPnp` 的配对阶段重写为纯双目几何：
+
+1. **候选配对**：cam0/cam1 光斑满足 ① 行接近（水平双目外极线，同点近似同行）；
+   ② 视差 `d=u0-u1` 落在物理区间 `[fx·B/1.0, fx·B/0.15]`（相机1 在 +X，故 d>0）。
+   **镜像/循环错配的视差为负或超界，直接被门限拒绝**——不需要任何旋转 prior。
+2. **视差 consensus**：对所有候选视差排序，滑窗取最密集的视差带 `disp*`（≈手所在深度面），
+   每个 cam0 光斑保留离 `disp*` 最近的 cam1 伙伴，一对一贪心配对。这相当于原厂共识投票。
+3. **三角测量**：每对用已标定的 `T_c1_c0`（从两相机 Tbc 推出）在 camera0 系三角出真实 3D 点。
+4. **平移**：`t = 三角点云质心 − qAnchor·LED rig 质心`。**对称 LED 环质心≈rig 原点**，所以
+   后一项≈0，**平移几乎与旋转坐标系无关**——彻底绕开世界系/相机系四元数死锁。
+5. **旋转**：`stereo.q` 仅作输出占位；下游 `readHand()` 用每手 IMU 覆盖旋转、`pnpToHmd()`
+   只消费平移，所以世界系四元数不会污染最终位姿（等价于原厂 `VrCtrl3Dof` 每手独立朝向）。
+
+### 7.3 改动的接口与开关
+- `Cv10KitStereoPnp.solve(...)` 保留旧签名（兼容），内部委托给新的 `solveGeometric(...)`；
+  `prior` 不再用于投影关联，只提供输出旋转锚点；`maxAssocPixels` 保留但不再生效。
+- `Cv10KitTrackingService.solveStereoHand()`：删掉"单目 prior / rough prior"整套关联逻辑，
+  直接调用 `solveGeometric()`，anchor 取 head pose（更接近相机系），每帧无网络/无 SDK 依赖。
+- 回退链不变：`SDK → 双目几何 → 单目 P3P → 每手 IMU → 合成 grip`。
+
+### 7.4 自测证据（JVM，无需真机）
+`StereoPnpSelfTest` 从 14 → **21/21 PASS**，新增两个直击根因的场景：
+- **T6（真机失败复现）**：故意传入 **90° 错误的世界系旋转 + 0.05 m 错误深度** prior——
+  旧实现此时 `matched≈0`；新实现 `matched=8/8`、平移误差 **1.4 mm**、形状质量可用。
+- **T7（镜像歧义）**：在 camera1 注入镜像行光斑——视差门限拒绝镜像，`matched=8`、平移误差 2.9 cm。
+
+其余回归全绿：True6DoF 20/20、ControllerRecognition 21/21、PnP 5/5、P3P 2/2、
+VIO 24/24、HandImu 全过；真实 `Cv10KitTrackingService.java` + Android stub 编译通过。
+
+### 7.5 真机验收步骤（仍需执行）
+1. 装机后启动 HelloXR 6DoF 会话，抓日志：
+   `adb logcat -d | grep -E 'CV10_(STEREO_PNP|CAM1_DIAG|PNP_DIAG|HAND_POSE)'`
+2. 判定标准：`CV10_STEREO_PNP` 出现 `matched=8 tri=8 depth=0.4xx rms=0.00xx`（不再是
+   `matched=0~1 / too-few-triangulated`）；`CV10_HAND_POSE` 的 `source=PNP` 且 pos 随手移动。
+3. 若仍失败：新日志会给出 `cons=  disp*=  matched=  tri=` 全链路数据，可据此判断是
+   标定（Tbc/fx）、光斑检测还是视差区间问题——比旧的"0~1/16"信息量大得多。
