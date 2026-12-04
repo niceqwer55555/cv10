@@ -34,6 +34,10 @@ public final class Cv10KitTrackingService extends Service
     static final String EXTRA_HANDS = "cv10.locator.EXTRA_HANDS";
     private static final int NOTIFICATION = 610;
     private static final long STALE_NS = 250_000_000L;
+    // Huawei VrPoseState::predictPose / PredictDisplayPose: extrapolate the tracked pose to the
+    // photon (display) time. 10 ms matches the sample-app default and removes the visible lag
+    // without over-shooting into jitter.
+    private static final long PREDICT_NS = 10_000_000L;
     private static final long INPUT_TIMEOUT_NS = 5_000_000_000L;
 
     private static volatile Thread trackingWorker;
@@ -131,6 +135,9 @@ public final class Cv10KitTrackingService extends Service
         // the bias at rest is the upstream fix for that drift.
         private float gxBias, gyBias, gzBias;
         private float lastAx, lastAy, lastAz;
+        private int steadyFrames;
+        // Bias-corrected body angular velocity in world frame, for display-time prediction.
+        private volatile float wxWorld, wyWorld, wzWorld;
 
         void integrate(Cv10KitReport.Head sample) {
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
@@ -161,13 +168,20 @@ public final class Cv10KitTrackingService extends Service
                     (ay-lastAy)*(ay-lastAy) + (az-lastAz)*(az-lastAz));
             lastAx = ax; lastAy = ay; lastAz = az;
             float gyroMag = (float) Math.sqrt(gx*gx + gy*gy + gz*gz);
-            if (accelIsGravity && accDelta < 1.5f && gyroMag < 0.25f) {
-                float a = 0.02f;
+            // Huawei Gyro_Cali: sf_steady_detection + sf_update_gyro_offset. Only learn the
+            // zero bias after a run of stationary frames, otherwise a slow hand motion is
+            // mistaken for a constant bias and permanently tilts the orientation.
+            boolean steady = Math.abs(norm - 9.80665f) < 0.4f && accDelta < 1.5f && gyroMag < 0.1f;
+            steadyFrames = steady ? Math.min(steadyFrames + 1, 1000) : 0;
+            if (steadyFrames >= 40) {
+                float a = 0.01f;
                 gxBias += a * (gx - gxBias);
                 gyBias += a * (gy - gyBias);
                 gzBias += a * (gz - gzBias);
             }
             float wx = gx - gxBias, wy = gy - gyBias, wz = gz - gzBias;
+            float[] wWorld = rotateByQuat(x, y, z, w, wx, wy, wz);
+            wxWorld = wWorld[0]; wyWorld = wWorld[1]; wzWorld = wWorld[2];
             // Mahony roll/pitch correction must ONLY trust the accelerometer when it reads
             // essentially pure gravity. During hand motion the linear acceleration (up to
             // several m/s^2) is large; feeding it into the attitude correction tilts q toward
@@ -229,6 +243,9 @@ public final class Cv10KitTrackingService extends Service
         float axWorld() { return axWorld; }
         float ayWorld() { return ayWorld; }
         float azWorld() { return azWorld; }
+        float wxWorld() { return wxWorld; }
+        float wyWorld() { return wyWorld; }
+        float wzWorld() { return wzWorld; }
 
         float qx() { return x; }
         float qy() { return y; }
@@ -241,6 +258,8 @@ public final class Cv10KitTrackingService extends Service
             axWorld = ayWorld = azWorld = 0f;
             gxBias = gyBias = gzBias = 0f;
             lastAx = lastAy = lastAz = 0f;
+            steadyFrames = 0;
+            wxWorld = wyWorld = wzWorld = 0f;
         }
 
         /** Initial orientation: the shortest rotation that takes the measured up vector to +Z. */
@@ -389,6 +408,17 @@ public final class Cv10KitTrackingService extends Service
      */
     private static boolean syntheticGripEnabled() {
         return !"0".equals(System.getProperty("cv10.synthetic_grip", "1"));
+    }
+
+    /** Hamilton product of two (x,y,z,w) quaternions. */
+    private static float[] quatMul(float ax, float ay, float az, float aw,
+                                   float bx, float by, float bz, float bw) {
+        return new float[] {
+                aw * bx + ax * bw + ay * bz - az * by,
+                aw * by - ax * bz + ay * bw + az * bx,
+                aw * bz + ax * by - ay * bx + az * bw,
+                aw * bw - ax * bx - ay * by - az * bz
+        };
     }
 
     /** Rotate a vector by a quaternion (xyzw) and return the world-space components. */
@@ -926,6 +956,31 @@ public final class Cv10KitTrackingService extends Service
                 source = source + "+ARM" + String.format(java.util.Locale.ROOT,
                         "(%.2f,%.2f,%.2f)", dx, dy, dz);
             }
+        }
+        if (tracked) {
+            // Huawei VrPoseState::predictPose: extrapolate from the sample time to the photon
+            // time using the gyro-derived angular velocity and the VIO velocity. This removes
+            // the remaining pipeline lag without amplifying optical noise.
+            double dt = PREDICT_NS * 1e-9;
+            Cv10KitReport.HmdPose pose = sample.pose;
+            double[] velocity = (right ? rightVio : leftVio).velocity();
+            RigOrientation poseImu = right ? rightHandImu : leftHandImu;
+            float px = pose.x + (float) (velocity[0] * dt);
+            float py = pose.y + (float) (velocity[1] * dt);
+            float pz = pose.z + (float) (velocity[2] * dt);
+            float wx = poseImu.wxWorld(), wy = poseImu.wyWorld(), wz = poseImu.wzWorld();
+            float omega = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
+            float qx = pose.qx, qy = pose.qy, qz = pose.qz, qw = pose.qw;
+            if (omega > 1e-4f) {
+                float angle = omega * (float) dt;
+                float s = (float) Math.sin(angle * 0.5f) / omega;
+                float[] dq = quatMul(wx * s, wy * s, wz * s, (float) Math.cos(angle * 0.5f),
+                        qx, qy, qz, qw);
+                float len = (float) Math.sqrt(dq[0]*dq[0] + dq[1]*dq[1] + dq[2]*dq[2] + dq[3]*dq[3]);
+                qx = dq[0] / len; qy = dq[1] / len; qz = dq[2] / len; qw = dq[3] / len;
+            }
+            sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
+                    px, py, pz, new float[] {qx, qy, qz, qw}));
         }
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
             lastHandTrackedLogNs = now;
