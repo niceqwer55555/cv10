@@ -68,6 +68,11 @@ public final class Cv10KitTrackingService extends Service
     private static final Cv10KitVioFusion leftVio = new Cv10KitVioFusion();
     private static final Cv10KitVioFusion rightVio = new Cv10KitVioFusion();
     private static volatile TimedPose vioLeftPose, vioRightPose;
+    // Orientation-only arm geometry (port of the native CF20 arm model): derives a stable wrist
+    // position from head + hand rotation, with no optical input and no IMU double integration.
+    // cv10.use_arm_model=0 restores the raw VIO/PnP translation.
+    private static final Cv10KitArmModel leftArm = new Cv10KitArmModel();
+    private static final Cv10KitArmModel rightArm = new Cv10KitArmModel();
     // First optical position per hand = zero point. Optical motion is measured relative to it
     // and added to the world-space grip baseline so the two hands stay properly separated.
     private static volatile float[] opticalZeroLeft, opticalZeroRight;
@@ -80,6 +85,7 @@ public final class Cv10KitTrackingService extends Service
     private static long lastAccelRawDiagNs;
     private static long lastUpdateHandDiagL, lastUpdateHandDiagR;
     private static long lastWorldAccelDiagNs;
+    private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
     // opinion that cross-checks the authoritative HID hand partition (never a BLE fallback).
@@ -107,6 +113,13 @@ public final class Cv10KitTrackingService extends Service
         // Last linear acceleration in the world frame with gravity removed (m/s^2), for the
         // VIO predictor. Written together with the quaternion so both stay time-consistent.
         private volatile float axWorld, ayWorld, azWorld;
+        // Gyroscope zero bias, learned only while stationary (Huawei VrPoseState / Gyro_Cali
+        // approach: sf_steady_detection + sf_update_gyro_offset). A constant gyro bias, when
+        // integrated, tilts q over time; the tilted q then leaves a residual "gravity" in the
+        // world-frame accel which the VIO integrates into position drift. Learning/cancelling
+        // the bias at rest is the upstream fix for that drift.
+        private float gxBias, gyBias, gzBias;
+        private float lastAx, lastAy, lastAz;
 
         void integrate(Cv10KitReport.Head sample) {
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
@@ -129,14 +142,27 @@ public final class Cv10KitTrackingService extends Service
             lastNs = deviceNs;
             if (dtNs <= 0 || dtNs > 50_000_000L) return;
             float dt = dtNs * 1e-9f;
-            float wx = gx, wy = gy, wz = gz;
+            // Steady-state detection: near-1g accel with little frame-to-frame change AND a
+            // small gyro magnitude means the rig is at rest. Learn the gyro zero bias slowly
+            // only in that state (Huawei Gyro_Cali: sf_steady_detection + update_gyro_offset).
+            boolean accelIsGravity = norm > 8.3f && norm < 11.3f;
+            float accDelta = (float) Math.sqrt((ax-lastAx)*(ax-lastAx) +
+                    (ay-lastAy)*(ay-lastAy) + (az-lastAz)*(az-lastAz));
+            lastAx = ax; lastAy = ay; lastAz = az;
+            float gyroMag = (float) Math.sqrt(gx*gx + gy*gy + gz*gz);
+            if (accelIsGravity && accDelta < 1.5f && gyroMag < 0.25f) {
+                float a = 0.02f;
+                gxBias += a * (gx - gxBias);
+                gyBias += a * (gy - gyBias);
+                gzBias += a * (gz - gzBias);
+            }
+            float wx = gx - gxBias, wy = gy - gyBias, wz = gz - gzBias;
             // Mahony roll/pitch correction must ONLY trust the accelerometer when it reads
             // essentially pure gravity. During hand motion the linear acceleration (up to
             // several m/s^2) is large; feeding it into the attitude correction tilts q toward
             // the acceleration vector, and because the SAME corrected q is used below to
             // remove gravity, the linear acceleration cancels out and world accel stays ~0.
             // Gate on |norm - g|: outside a narrow band around 1 g, integrate gyro only.
-            boolean accelIsGravity = norm > 8.3f && norm < 11.3f;
             if (accelIsGravity) {
                 float ux = ax / norm, uy = ay / norm, uz = az / norm;
                 float vx = 2 * (x * z - w * y), vy = 2 * (y * z + w * x), vz = 1 - 2 * (x * x + y * y);
@@ -202,6 +228,8 @@ public final class Cv10KitTrackingService extends Service
         void reset() {
             x = 0; y = 0; z = 0; w = 1f; lastNs = 0;
             axWorld = ayWorld = azWorld = 0f;
+            gxBias = gyBias = gzBias = 0f;
+            lastAx = lastAy = lastAz = 0f;
         }
 
         /** Initial orientation: the shortest rotation that takes the measured up vector to +Z. */
@@ -406,6 +434,11 @@ public final class Cv10KitTrackingService extends Service
      */
     private static boolean vioFusionEnabled() {
         return !"0".equals(System.getProperty("cv10.vio_fusion", "1"));
+    }
+
+    /** Orientation-only arm geometry for kit controller position (default on; set 0 to disable). */
+    private static boolean armModelEnabled() {
+        return !"0".equals(System.getProperty("cv10.use_arm_model", "1"));
     }
 
     /**
@@ -765,6 +798,42 @@ public final class Cv10KitTrackingService extends Service
             sample = new TimedPose(now, grip);
             tracked = true;
             source = "SYNTHETIC";
+        }
+        // Orientation-only arm geometry: replace the noisy VIO/PnP position with a wrist
+        // position derived purely from head + hand rotation (the native CF20 arm model). This
+        // is stable (no IMU double integration, no optical noise) AND responds to real hand
+        // motion — raising/lowering/pointing the controller moves the wrist in VR.
+        if (tracked && armModelEnabled() && handImuOrientationEnabled()) {
+            long imuNs = right ? rightImuNs : leftImuNs;
+            RigOrientation imu = right ? rightHandImu : leftHandImu;
+            TimedPose head = latest;
+            long armDiagNs = System.nanoTime();
+            if (armDiagNs - lastArmDiagNs > 2_000_000_000L) {
+                lastArmDiagNs = armDiagNs;
+                Log.i("CV10_ARM_DIAG", (right ? "R" : "L") + " enabled=" + armModelEnabled() +
+                        " imuNs=" + imuNs + " imuAge=" + (imuNs > 0 ? (now - imuNs)/1_000_000 : -1) +
+                        " initialized=" + imu.initialized() + " head="
+                        + (head != null ? (now - head.timeNs)/1_000_000 + "ms" : "null"));
+            }
+            if (imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
+                Cv10KitArmModel arm = right ? rightArm : leftArm;
+                // With no fresh head SLAM pose (HID-only kit), latest stays null. Use a nominal
+                // standing head at the tracking origin: the arm geometry only needs a reference
+                // point to hang the wrist off, and the user is at the origin anyway.
+                float[] hp = head != null
+                        ? new float[] {head.pose.x, head.pose.y, head.pose.z}
+                        : new float[] {0f, 1.5f, 0f};
+                float[] hq = head != null
+                        ? new float[] {head.pose.qx, head.pose.qy, head.pose.qz, head.pose.qw}
+                        : new float[] {0f, 0f, 0f, 1f};
+                float[] hqRot = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
+                float[] wrist = arm.apply(now, hp, hq, right, hqRot);
+                Cv10KitReport.HmdPose p = sample.pose;
+                sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
+                        wrist[0], wrist[1], wrist[2],
+                        new float[] {p.qx, p.qy, p.qz, p.qw}));
+                source = source + "+ARM";
+            }
         }
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
             lastHandTrackedLogNs = now;
@@ -1462,6 +1531,8 @@ public final class Cv10KitTrackingService extends Service
         vioRightPose = null;
         leftVio.reset();
         rightVio.reset();
+        leftArm.reset();
+        rightArm.reset();
         leftImuNs = rightImuNs = 0L;
         leftHandClockBroken = rightHandClockBroken = false;
         leftHandImu.reset();
