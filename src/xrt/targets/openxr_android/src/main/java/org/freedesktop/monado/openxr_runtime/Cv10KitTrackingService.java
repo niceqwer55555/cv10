@@ -38,6 +38,10 @@ public final class Cv10KitTrackingService extends Service
     // photon (display) time. 15 ms sits between the sample-app 10 ms default and the 32 ms
     // camera-to-IMU skew measured in vrglass.xml, enough to cut the remaining visible lag.
     private static final long PREDICT_NS = 15_000_000L;
+    // Measured CV10_TIME_DIAG capture-to-solve is ~86 ms. Optical fixes are now timestamped at
+    // the camera frame, so the translation must be extrapolated by that whole age to reach the
+    // display time. Rotation stays at 15 ms: gyro prediction over 86 ms would over-shoot.
+    private static final long PREDICT_POS_NS = 80_000_000L;
     private static final long INPUT_TIMEOUT_NS = 5_000_000_000L;
 
     private static volatile Thread trackingWorker;
@@ -104,6 +108,7 @@ public final class Cv10KitTrackingService extends Service
     private static long lastUpdateHandDiagL, lastUpdateHandDiagR;
     private static long lastWorldAccelDiagNs;
     private static long lastMagDiagNs;
+    private static long lastTimeDiagNs;
     private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
@@ -988,12 +993,13 @@ public final class Cv10KitTrackingService extends Service
             // time using the gyro-derived angular velocity and the VIO velocity. This removes
             // the remaining pipeline lag without amplifying optical noise.
             double dt = PREDICT_NS * 1e-9;
+            double dtPos = PREDICT_POS_NS * 1e-9;
             Cv10KitReport.HmdPose pose = sample.pose;
             double[] velocity = (right ? rightVio : leftVio).velocity();
             RigOrientation poseImu = right ? rightHandImu : leftHandImu;
-            float px = pose.x + (float) (velocity[0] * dt);
-            float py = pose.y + (float) (velocity[1] * dt);
-            float pz = pose.z + (float) (velocity[2] * dt);
+            float px = pose.x + (float) (velocity[0] * dtPos);
+            float py = pose.y + (float) (velocity[1] * dtPos);
+            float pz = pose.z + (float) (velocity[2] * dtPos);
             float wx = poseImu.wxWorld(), wy = poseImu.wyWorld(), wz = poseImu.wzWorld();
             float omega = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
             float qx = pose.qx, qy = pose.qy, qz = pose.qz, qw = pose.qw;
@@ -1437,7 +1443,18 @@ public final class Cv10KitTrackingService extends Service
                     // (the default), silently discarding real optical translation. solveSoftwarePnp
                     // self-checks ledRig/intrinsics/blob count, so guard here on blobs only.
                     if (softwarePnpEnabled() && blobs != null && blobs.size() >= 5) {
-                        long solvedNs = System.nanoTime();
+                        // Timestamp the optical fix at the CAMERA frame time, not at the end of
+                        // blob detection + PnP. Huawei's ImuPreProc::CompensateImu does the same:
+                        // the image was exposed ~tens of ms before solve() returns, and pretending
+                        // it is "now" bakes that lag into every controller pose.
+                        long solvedNs = frame.frame.deviceNs + offset;
+                        long solveWallNs = System.nanoTime();
+                        if (solveWallNs - lastTimeDiagNs > 1_000_000_000L) {
+                            lastTimeDiagNs = solveWallNs;
+                            Log.i("CV10_TIME_DIAG", String.format(java.util.Locale.ROOT,
+                                    "captureToSolveMs=%.1f frame=%d",
+                                    (solveWallNs - solvedNs) / 1e6, frame.frame.frameNumber));
+                        }
                         // Stereo path: detect LEDs in camera1 too and triangulate for real depth.
                         // Falls back to monocular per hand when stereo fails (one view empty,
                         // implausible depth, or too few matched pairs).
