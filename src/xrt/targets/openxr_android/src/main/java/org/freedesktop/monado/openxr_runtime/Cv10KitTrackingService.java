@@ -35,9 +35,9 @@ public final class Cv10KitTrackingService extends Service
     private static final int NOTIFICATION = 610;
     private static final long STALE_NS = 250_000_000L;
     // Huawei VrPoseState::predictPose / PredictDisplayPose: extrapolate the tracked pose to the
-    // photon (display) time. 10 ms matches the sample-app default and removes the visible lag
-    // without over-shooting into jitter.
-    private static final long PREDICT_NS = 10_000_000L;
+    // photon (display) time. 15 ms sits between the sample-app 10 ms default and the 32 ms
+    // camera-to-IMU skew measured in vrglass.xml, enough to cut the remaining visible lag.
+    private static final long PREDICT_NS = 15_000_000L;
     private static final long INPUT_TIMEOUT_NS = 5_000_000_000L;
 
     private static volatile Thread trackingWorker;
@@ -100,6 +100,7 @@ public final class Cv10KitTrackingService extends Service
     private static long lastAccelRawDiagNs;
     private static long lastUpdateHandDiagL, lastUpdateHandDiagR;
     private static long lastWorldAccelDiagNs;
+    private static long lastMagDiagNs;
     private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
@@ -145,6 +146,17 @@ public final class Cv10KitTrackingService extends Service
 
         /** Integrate a controller hand's IMU (same body-frame acc/gyro as the locator head). */
         void integrate(Cv10KitReport.Hand sample) {
+            // Log the raw magnetometer words occasionally: Huawei's PoseWithMagCalibration uses
+            // them for yaw, but the HID field is unsigned with an undocumented scale. We need
+            // real values before deciding whether a yaw correction is safe on this kit.
+            long magDiagNs = System.nanoTime();
+            if (magDiagNs - lastMagDiagNs > 2_000_000_000L) {
+                lastMagDiagNs = magDiagNs;
+                double mx = sample.mx, my = sample.my, mz = sample.mz;
+                Log.i("CV10_MAG_RAW", String.format(java.util.Locale.ROOT,
+                        "raw=(%d,%d,%d) len=%.0f", sample.mx, sample.my, sample.mz,
+                        Math.sqrt(mx * mx + my * my + mz * mz)));
+            }
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
         }
 
@@ -930,7 +942,7 @@ public final class Cv10KitTrackingService extends Service
                     float rx = clampWristDelta(sourcePose.x - anchor[0], 2.0f, 0.4f);
                     float ry = clampWristDelta(sourcePose.y - anchor[1], 2.0f, 0.4f);
                     float rz = clampWristDelta(sourcePose.z - anchor[2], 1.0f, 0.25f);
-                    // 50 ms low-pass: enough to remove per-frame detector noise, short enough
+                    // 25 ms low-pass: enough to remove per-frame detector noise, short enough
                     // that the controller follows the hand instead of trailing it.
                     long smoothAt = right ? smoothedDeltaAtNsRight : smoothedDeltaAtNsLeft;
                     float[] smooth = right ? smoothedDeltaRight : smoothedDeltaLeft;
@@ -941,7 +953,7 @@ public final class Cv10KitTrackingService extends Service
                         float alpha = 1f;
                         if (smoothAt != 0L && now > smoothAt) {
                             double dt = (now - smoothAt) * 1e-9;
-                            alpha = (float) (1.0 - Math.exp(-dt / 0.05));
+                            alpha = (float) (1.0 - Math.exp(-dt / 0.025));
                         }
                         smooth[0] += alpha * (rx - smooth[0]);
                         smooth[1] += alpha * (ry - smooth[1]);
