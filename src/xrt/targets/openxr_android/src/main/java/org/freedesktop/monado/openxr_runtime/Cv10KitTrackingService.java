@@ -441,6 +441,12 @@ public final class Cv10KitTrackingService extends Service
         return !"0".equals(System.getProperty("cv10.use_arm_model", "1"));
     }
 
+    /** Dead-zone + limit for optical/VIO translation added on top of the arm-model wrist. */
+    private static float clampWristDelta(float value) {
+        if (Math.abs(value) < 0.015f) return 0f;
+        return Math.max(-0.6f, Math.min(0.6f, value));
+    }
+
     /**
      * Vision-based left/right classification of AI LED blobs, cross-checked against the
      * authoritative HID hand partition. Disable with cv10.hand_classifier=0.
@@ -831,8 +837,22 @@ public final class Cv10KitTrackingService extends Service
                 float[] hqRot = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
                 float[] wrist = arm.apply(now, hp, hq, right, hqRot);
                 Cv10KitReport.HmdPose p = sample.pose;
+                // The arm model supplies a stable wrist baseline from orientation, but by
+                // itself it cannot express real hand translation (moving the hand forward or
+                // sideways without changing its rotation). Re-apply the optical/VIO relative
+                // displacement that was computed before this override: it is measured against
+                // the latched grip anchor, so it adds motion without moving the wrist off the
+                // natural arm-model position. Clamp it so noisy/reflective PnP cannot throw the
+                // controller across the room.
+                float[] anchor = right ? gripAnchorRight : gripAnchorLeft;
+                float dx = 0f, dy = 0f, dz = 0f;
+                if (anchor != null) {
+                    dx = clampWristDelta(p.x - anchor[0]);
+                    dy = clampWristDelta(p.y - anchor[1]);
+                    dz = clampWristDelta(p.z - anchor[2]);
+                }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        wrist[0], wrist[1], wrist[2],
+                        wrist[0] + dx, wrist[1] + dy, wrist[2] + dz,
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
                 source = source + "+ARM";
             }
