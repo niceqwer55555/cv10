@@ -71,6 +71,10 @@ public final class Cv10KitTrackingService extends Service
     // First optical position per hand = zero point. Optical motion is measured relative to it
     // and added to the world-space grip baseline so the two hands stay properly separated.
     private static volatile float[] opticalZeroLeft, opticalZeroRight;
+    // World-space grip anchor, captured ONCE per session. syntheticGripPose() is head-locked
+    // (it rotates the grip offset by the current head orientation), so calling it every frame
+    // made the controllers follow head yaw instead of staying put in the world. Latch it.
+    private static volatile float[] gripAnchorLeft, gripAnchorRight;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
     // opinion that cross-checks the authoritative HID hand partition (never a BLE fallback).
     private static final Cv10KitHandClassifier handClassifier = new Cv10KitHandClassifier();
@@ -578,16 +582,24 @@ public final class Cv10KitTrackingService extends Service
         // face centre and they overlapped. Instead: record the FIRST optical position as a zero
         // point, and treat subsequent optical motion RELATIVE to that zero as hand translation
         // on top of the grip anchor. This keeps left/right separation AND tracks real motion.
-        Cv10KitReport.HmdPose grip = syntheticGripPose(right);
+        // Latch the world-space grip anchor ONCE. Calling syntheticGripPose() per frame would
+        // re-rotate the grip by the current head yaw (head-locked), so the controllers would
+        // follow the head instead of remaining fixed in world space.
+        float[] grip = right ? gripAnchorRight : gripAnchorLeft;
+        if (grip == null) {
+            Cv10KitReport.HmdPose g = syntheticGripPose(right);
+            grip = new float[] {g.x, g.y, g.z};
+            if (right) gripAnchorRight = grip; else gripAnchorLeft = grip;
+        }
         float[] zero = right ? opticalZeroRight : opticalZeroLeft;
         if (zero == null) {
             if (right) opticalZeroRight = new float[] {optical.x, optical.y, optical.z};
             else opticalZeroLeft = new float[] {optical.x, optical.y, optical.z};
             zero = right ? opticalZeroRight : opticalZeroLeft;
         }
-        float targetX = grip.x + (optical.x - zero[0]);
-        float targetY = grip.y + (optical.y - zero[1]);
-        float targetZ = grip.z + (optical.z - zero[2]);
+        float targetX = grip[0] + (optical.x - zero[0]);
+        float targetY = grip[1] + (optical.y - zero[1]);
+        float targetZ = grip[2] + (optical.z - zero[2]);
         if (!vio.isInitialized()) {
             vio.initialize(targetX, targetY, targetZ);
         } else {
@@ -760,6 +772,7 @@ public final class Cv10KitTrackingService extends Service
                 leftVio.reset();
                 rightVio.reset();
                 opticalZeroLeft = opticalZeroRight = null;
+                gripAnchorLeft = gripAnchorRight = null;
             } else {
                 return START_NOT_STICKY;
             }
@@ -1289,11 +1302,15 @@ public final class Cv10KitTrackingService extends Service
                 RigOrientation imu = right ? rightHandImu : leftHandImu;
                 Cv10KitVioFusion vio = right ? rightVio : leftVio;
                 if (!vio.isInitialized()) {
-                    // No optical fix yet (e.g. LEDs never in view): seed from the head-anchored
-                    // grip so IMU dead-reckoning can still produce live relative motion. Any
-                    // later PnP/stereo fix corrects this seed via the Kalman update.
-                    Cv10KitReport.HmdPose grip = syntheticGripPose(right);
-                    vio.initialize(grip.x, grip.y, grip.z);
+                    // Seed from the LATCHED world anchor (same one fuseHandOptical uses), not a
+                    // per-frame head-anchored grip — otherwise the base would track head yaw.
+                    float[] anchor = right ? gripAnchorRight : gripAnchorLeft;
+                    if (anchor == null) {
+                        Cv10KitReport.HmdPose g = syntheticGripPose(right);
+                        anchor = new float[] {g.x, g.y, g.z};
+                        if (right) gripAnchorRight = anchor; else gripAnchorLeft = anchor;
+                    }
+                    vio.initialize(anchor[0], anchor[1], anchor[2]);
                 }
                 vio.predict(arrival, imu.axWorld(), imu.ayWorld(), imu.azWorld());
                 // Publish the predicted position. Without this, the filter integrates IMU
