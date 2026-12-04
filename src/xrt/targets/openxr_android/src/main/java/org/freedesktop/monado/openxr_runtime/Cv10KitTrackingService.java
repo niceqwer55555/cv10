@@ -298,6 +298,8 @@ public final class Cv10KitTrackingService extends Service
     }
 
     private static long lastHandStateLogNs;
+    private static long lastHandNullDiagNs;
+    private static long lastHandUpdDiagNs;
     private static long lastHandTrackedLogNs;
     private static long lastPnpDiagNs;
     private static long lastCam1DiagNs;
@@ -598,8 +600,12 @@ public final class Cv10KitTrackingService extends Service
         boolean inputFresh = input != null && now - input.arrivalNs <= STALE_NS;
         if (now - lastHandStateLogNs > 2_000_000_000L) {
             lastHandStateLogNs = now;
+            long imuAgeNs = now - (right ? rightImuNs : leftImuNs);
             Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " requested=" + requested +
-                    " input=" + (input != null) + " inputFresh=" + inputFresh);
+                    " input=" + (input != null) + " inputFresh=" + inputFresh +
+                    " imuAgeMs=" + (rightImuNs > 0 ? imuAgeNs / 1_000_000 : -1) +
+                    " imuInit=" + (right ? rightHandImu : leftHandImu).initialized() +
+                    " handImuOn=" + handImuOrientationEnabled());
         }
         if (!requested || !inputFresh) return 0;
         TimedPose sample = right ? rightPose : leftPose;
@@ -1165,20 +1171,60 @@ public final class Cv10KitTrackingService extends Service
     private static HandInput updateHand(Cv10KitHands hands, byte[] report, boolean right, long arrival,
             HandInput previous) throws IOException {
         Cv10KitReport.Hand current = Cv10KitReport.hand(report, right, arrival);
-        if (current == null) return previous;
+        if (current == null) {
+            long nullDiagNs = System.nanoTime();
+            if (nullDiagNs - lastHandNullDiagNs > 2_000_000_000L) {
+                lastHandNullDiagNs = nullDiagNs;
+                Log.i("CV10_HAND_IMU", (right ? "R" : "L") + " hand()=NULL reportLen=" + report.length +
+                        " hdr=" + String.format("%02x", report[0x30] & 0xff));
+            }
+            return previous;
+        }
+        {
+            long updDiagNs = System.nanoTime();
+            if (updDiagNs - lastHandUpdDiagNs > 2_000_000_000L) {
+                lastHandUpdDiagNs = updDiagNs;
+                long dNs = previous == null ? -1 : current.deviceNs - previous.data.deviceNs;
+                Log.i("CV10_HAND_IMU", (right ? "R" : "L") + " hand()=OK clock=" + current.deviceNs +
+                        " dNs=" + dNs + " prevArrivalAgeMs=" + (previous == null ? -1 :
+                        (System.nanoTime() - previous.arrivalNs) / 1_000_000));
+            }
+        }
         // Some kit firmware freezes the controller IMU clock at a non-zero value while the
         // low-power magnetometer/stick keep streaming. In that case deviceNs never advances,
         // and the old de-dup made the hand look stale forever (readHand rejected it, so even
         // the synthetic-grip fallback was skipped and SteamVR drew that controller grey).
         // A freshly arrived HID report is live input regardless of the device timestamp: keep
         // the payload but refresh its arrival time so freshness checks and the fallback work.
-        if (previous != null && current.deviceNs == previous.data.deviceNs) {
-            return new HandInput(arrival, previous.data);
+        // A controller clock may FREEZE (==) or JUMP BACKWARDS (<) — e.g. on reconnect, or
+        // when the firmware reports a 1.34e12 ns stamp and then resets to 5.5e11 ns. The old
+        // `==` check only handled freezes; on a backward jump the de-dup condition below was
+        // never true again (current < previous) while arrival stayed fresh, so integrate()
+        // never ran, per-hand IMU went stale, and readHand fell back to a fixed SYNTHETIC
+        // grip — the controller appeared frozen even though HID reports kept arriving.
+        // Treat any non-advancing clock as a new epoch: keep the payload, refresh its arrival
+        // time, and reset the gyro integrator so the next dt is not computed across the jump.
+        boolean forceIntegrate = false;
+        if (previous != null && current.deviceNs <= previous.data.deviceNs) {
+            if (current.deviceNs < previous.data.deviceNs) {
+                // Clock jumped BACKWARDS (new epoch): reset the integrator so the gyro dt is
+                // not computed across the jump, accept the new baseline, and integrate this
+                // sample using the real elapsed arrival time (re-stamp below).
+                (right ? rightHandImu : leftHandImu).reset();
+                forceIntegrate = true;
+            } else {
+                // Clock frozen at the same value, but the firmware STILL delivers new
+                // gyro/acc samples. Don't discard them — integrate with real elapsed dt.
+                forceIntegrate = true;
+            }
+            // Re-stamp with monotonic arrival time: RigOrientation.integrate uses deviceNs
+            // for dt, so this keeps dt = real elapsed time regardless of firmware clock bugs.
+            current = current.withArrivalTime(arrival);
         }
         // The u32 clock can roll over or reset if a controller reconnects. When the firmware
         // leaves clockTicks stopped, hand() substituted the HID arrival time so the tracker
         // still receives timestamped samples (its visual PnP does not need device IMU time).
-        if (previous == null || current.deviceNs > previous.data.deviceNs || arrival - previous.arrivalNs > STALE_NS) {
+        if (forceIntegrate || previous == null || current.deviceNs > previous.data.deviceNs || arrival - previous.arrivalNs > STALE_NS) {
             if (hands != null) hands.push(current, right);
             // Integrate each hand's own IMU into an independent orientation. This runs even
             // when the stock SDK is skipped, so readHand() has a live, per-hand rotation source.
