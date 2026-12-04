@@ -817,12 +817,14 @@ public final class Cv10KitTrackingService extends Service
             }
             if (imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
                 Cv10KitArmModel arm = right ? rightArm : leftArm;
-                // With no fresh head SLAM pose (HID-only kit), latest stays null. Use a nominal
-                // standing head at the tracking origin: the arm geometry only needs a reference
-                // point to hang the wrist off, and the user is at the origin anyway.
+                // With no fresh head SLAM pose (HID-only kit), latest stays null. The native
+                // kit head path clears POSITION_VALID (cv10_device.c), so the compositor views
+                // the world from the local origin — not from a 1.5 m standing eye height.
+                // Anchoring the arm at +1.5 m pushes both wrists ~1 m above the view and they
+                // render at the extreme top/bottom edges in HelloXR. Use the same origin.
                 float[] hp = head != null
                         ? new float[] {head.pose.x, head.pose.y, head.pose.z}
-                        : new float[] {0f, 1.5f, 0f};
+                        : new float[] {0f, 0f, 0f};
                 float[] hq = head != null
                         ? new float[] {head.pose.qx, head.pose.qy, head.pose.qz, head.pose.qw}
                         : new float[] {0f, 0f, 0f, 1f};
