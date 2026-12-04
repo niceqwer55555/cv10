@@ -68,7 +68,9 @@ public final class Cv10KitTrackingService extends Service
     private static final Cv10KitVioFusion leftVio = new Cv10KitVioFusion();
     private static final Cv10KitVioFusion rightVio = new Cv10KitVioFusion();
     private static volatile TimedPose vioLeftPose, vioRightPose;
-    private static int opticalSeedLeft, opticalSeedRight;
+    // First optical position per hand = zero point. Optical motion is measured relative to it
+    // and added to the world-space grip baseline so the two hands stay properly separated.
+    private static volatile float[] opticalZeroLeft, opticalZeroRight;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
     // opinion that cross-checks the authoritative HID hand partition (never a BLE fallback).
     private static final Cv10KitHandClassifier handClassifier = new Cv10KitHandClassifier();
@@ -570,22 +572,30 @@ public final class Cv10KitTrackingService extends Service
         double inlierRatio = Math.max(0.05, Math.min(1.0, pnp.inliers / total));
         double rmsFactor = 1.0 / (1.0 + Math.max(0, pnp.rmsPixels - 2.0) / 3.0);
         double quality = Math.max(0.02, Math.min(1.0, inlierRatio * rmsFactor));
-        int accepted = right ? opticalSeedRight : opticalSeedLeft;
-        if (!vio.isInitialized() || accepted < 3) {
-            // Seed/re-seed onto the first few optical fixes. The IMU-only seed starts at the
-            // head-anchored grip (~30 cm from the real hand), so a jump guard applied here
-            // would reject every fix and freeze the filter at the grip forever.
-            vio.initialize(optical.x, optical.y, optical.z);
-            accepted++;
-            if (right) opticalSeedRight = accepted; else opticalSeedLeft = accepted;
+        // World-space grip is the ANCHOR for this hand (left/right separated by +/-0.22 m,
+        // grip z=-0.28). The PnP absolute position is measured from a camera on the headset
+        // shell and has no trustworthy world frame — using it directly put both hands near the
+        // face centre and they overlapped. Instead: record the FIRST optical position as a zero
+        // point, and treat subsequent optical motion RELATIVE to that zero as hand translation
+        // on top of the grip anchor. This keeps left/right separation AND tracks real motion.
+        Cv10KitReport.HmdPose grip = syntheticGripPose(right);
+        float[] zero = right ? opticalZeroRight : opticalZeroLeft;
+        if (zero == null) {
+            if (right) opticalZeroRight = new float[] {optical.x, optical.y, optical.z};
+            else opticalZeroLeft = new float[] {optical.x, optical.y, optical.z};
+            zero = right ? opticalZeroRight : opticalZeroLeft;
+        }
+        float targetX = grip.x + (optical.x - zero[0]);
+        float targetY = grip.y + (optical.y - zero[1]);
+        float targetZ = grip.z + (optical.z - zero[2]);
+        if (!vio.isInitialized()) {
+            vio.initialize(targetX, targetY, targetZ);
         } else {
-            // Once converged, reject implausible optical jumps: a hand cannot move >15 cm
-            // between fixes; a bad solve must not teleport the controller.
             double[] cur = vio.position();
-            double jump = Math.sqrt((optical.x-cur[0])*(optical.x-cur[0]) +
-                    (optical.y-cur[1])*(optical.y-cur[1]) +
-                    (optical.z-cur[2])*(optical.z-cur[2]));
-            if (jump < 0.15) vio.update(optical.x, optical.y, optical.z, quality);
+            double jump = Math.sqrt((targetX-cur[0])*(targetX-cur[0]) +
+                    (targetY-cur[1])*(targetY-cur[1]) +
+                    (targetZ-cur[2])*(targetZ-cur[2]));
+            if (jump < 0.15) vio.update(targetX, targetY, targetZ, quality);
         }
         double[] fused = vio.position();
         // Rotation stays the hand's IMU orientation (set later in readHand); here we only carry
@@ -749,7 +759,7 @@ public final class Cv10KitTrackingService extends Service
                 vioLeftPose = vioRightPose = null;
                 leftVio.reset();
                 rightVio.reset();
-                opticalSeedLeft = opticalSeedRight = 0;
+                opticalZeroLeft = opticalZeroRight = null;
             } else {
                 return START_NOT_STICKY;
             }
