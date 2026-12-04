@@ -75,6 +75,12 @@ public final class Cv10KitTrackingService extends Service
     // (it rotates the grip offset by the current head orientation), so calling it every frame
     // made the controllers follow head yaw instead of staying put in the world. Latch it.
     private static volatile float[] gripAnchorLeft, gripAnchorRight;
+    private static long lastPosDiagNs;
+    private static long lastImuAccelDiagNsL, lastImuAccelDiagNsR;
+    private static long lastAccelRawDiagNs;
+    private static long lastUpdateHandDiagL, lastUpdateHandDiagR;
+    private static long lastWorldAccelDiagNs;
+    private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
     // opinion that cross-checks the authoritative HID hand partition (never a BLE fallback).
     private static final Cv10KitHandClassifier handClassifier = new Cv10KitHandClassifier();
@@ -124,9 +130,14 @@ public final class Cv10KitTrackingService extends Service
             if (dtNs <= 0 || dtNs > 50_000_000L) return;
             float dt = dtNs * 1e-9f;
             float wx = gx, wy = gy, wz = gz;
-            if (norm > 5f && norm < 15f) {
-                // Mahony-style proportional correction: rotate the measured up toward the
-                // world +Z axis predicted by the current orientation. Yaw is unaffected.
+            // Mahony roll/pitch correction must ONLY trust the accelerometer when it reads
+            // essentially pure gravity. During hand motion the linear acceleration (up to
+            // several m/s^2) is large; feeding it into the attitude correction tilts q toward
+            // the acceleration vector, and because the SAME corrected q is used below to
+            // remove gravity, the linear acceleration cancels out and world accel stays ~0.
+            // Gate on |norm - g|: outside a narrow band around 1 g, integrate gyro only.
+            boolean accelIsGravity = norm > 8.3f && norm < 11.3f;
+            if (accelIsGravity) {
                 float ux = ax / norm, uy = ay / norm, uz = az / norm;
                 float vx = 2 * (x * z - w * y), vy = 2 * (y * z + w * x), vz = 1 - 2 * (x * x + y * y);
                 float k = 2f * dt;
@@ -150,13 +161,31 @@ public final class Cv10KitTrackingService extends Service
             // alignUp() maps that up axis to world +Z. So rotate the body reading into world,
             // then remove the +Z gravity to recover linear acceleration. Guard implausible
             // magnitudes (the Mahony path only trusts 5..15 m/s^2).
-            if (norm > 5f && norm < 15f) {
+            // When |a| is ~1 g the accelerometer is reading (almost) pure gravity. The
+            // residual after subtracting 9.81 is only attitude-estimate error / noise, but
+            // integrating it drives unbounded position drift (seen as pos slamming to the
+            // +/-30 m clamp). Force it to zero in this regime — real hand translation always
+            // tilts |a| away from 1 g, and those motion samples are kept in full below.
+            if (accelIsGravity) {
+                axWorld = ayWorld = azWorld = 0f;
+            } else if (norm > 2f && norm < 30f) {
                 float[] world = rotateByQuat(x, y, z, w, ax, ay, az);
                 axWorld = world[0];
                 ayWorld = world[1];
                 azWorld = world[2] - 9.81f;
             } else {
                 axWorld = ayWorld = azWorld = 0f;
+            }
+            // Per-frame world accel diagnostic (throttled outside) — prints the gravity-compensated
+            // value actually fed to VIO, so we can confirm motion produces a non-zero signal.
+            {
+                long wDiagNs = System.nanoTime();
+                if (wDiagNs - lastWorldAccelDiagNs > 500_000_000L) {
+                    lastWorldAccelDiagNs = wDiagNs;
+                    Log.i("CV10_ACCEL_RAW", String.format(java.util.Locale.ROOT,
+                            "raw=(%.2f,%.2f,%.2f) norm=%.2f gravOnly=%b world=(%.3f,%.3f,%.3f)",
+                            ax, ay, az, norm, accelIsGravity, axWorld, ayWorld, azWorld));
+                }
             }
         }
 
@@ -600,14 +629,38 @@ public final class Cv10KitTrackingService extends Service
         float targetX = grip[0] + (optical.x - zero[0]);
         float targetY = grip[1] + (optical.y - zero[1]);
         float targetZ = grip[2] + (optical.z - zero[2]);
+        double[] cur = vio.position();
+        // Runaway guard: if the IMU integrator ever diverged (e.g. the controller clock bug
+        // injected a huge dt/accel before it was classified broken), the position can hit the
+        // VIO +/-30 m clamp. Physically the hand is always within ~1.5 m of the grip anchor;
+        // anything beyond that is a filter failure — hard reset onto the optical target.
+        double anchorDist = Math.sqrt((cur[0]-grip[0])*(cur[0]-grip[0]) +
+                (cur[1]-grip[1])*(cur[1]-grip[1]) +
+                (cur[2]-grip[2])*(cur[2]-grip[2]));
+        if (anchorDist > 1.5) {
+            vio.reset();
+            vio.initialize(targetX, targetY, targetZ);
+            cur = vio.position();
+            Log.w("CV10_POS_DIAG", (right ? "R" : "L") +
+                    String.format(java.util.Locale.ROOT, "runaway reset dist=%.2f", anchorDist));
+        }
+        double jump = Math.sqrt((targetX-cur[0])*(targetX-cur[0]) +
+                (targetY-cur[1])*(targetY-cur[1]) +
+                (targetZ-cur[2])*(targetZ-cur[2]));
+        long posDiagNs = System.nanoTime();
+        if (posDiagNs - lastPosDiagNs > 1_000_000_000L) {
+            lastPosDiagNs = posDiagNs;
+            Log.i("CV10_POS_DIAG", (right ? "R" : "L") +
+                    String.format(java.util.Locale.ROOT,
+                    " optical=(%.3f,%.3f,%.3f) zero=(%.3f,%.3f,%.3f) grip=(%.3f,%.3f,%.3f) target=(%.3f,%.3f,%.3f) cur=(%.3f,%.3f,%.3f) jump=%.3f q=%.2f acc=%b",
+                    optical.x, optical.y, optical.z, zero[0], zero[1], zero[2],
+                    grip[0], grip[1], grip[2], targetX, targetY, targetZ,
+                    cur[0], cur[1], cur[2], jump, quality, jump < 0.15));
+        }
         if (!vio.isInitialized()) {
             vio.initialize(targetX, targetY, targetZ);
-        } else {
-            double[] cur = vio.position();
-            double jump = Math.sqrt((targetX-cur[0])*(targetX-cur[0]) +
-                    (targetY-cur[1])*(targetY-cur[1]) +
-                    (targetZ-cur[2])*(targetZ-cur[2]));
-            if (jump < 0.15) vio.update(targetX, targetY, targetZ, quality);
+        } else if (jump < 0.15) {
+            vio.update(targetX, targetY, targetZ, quality);
         }
         double[] fused = vio.position();
         // Rotation stays the hand's IMU orientation (set later in readHand); here we only carry
@@ -1229,6 +1282,12 @@ public final class Cv10KitTrackingService extends Service
 
     private static HandInput updateHand(Cv10KitHands hands, byte[] report, boolean right, long arrival,
             HandInput previous) throws IOException {
+        long entryDiagNs = System.nanoTime();
+        if (entryDiagNs - (right ? lastUpdateHandDiagR : lastUpdateHandDiagL) > 1_000_000_000L) {
+            if (right) lastUpdateHandDiagR = entryDiagNs; else lastUpdateHandDiagL = entryDiagNs;
+            Log.i("CV10_UPDATE_HAND", (right ? "R" : "L") + " called hands=" + (hands != null) +
+                    " imuOn=" + handImuOrientationEnabled() + " reportLen=" + report.length);
+        }
         Cv10KitReport.Hand current = Cv10KitReport.hand(report, right, arrival);
         if (current == null) {
             long nullDiagNs = System.nanoTime();
@@ -1264,20 +1323,25 @@ public final class Cv10KitTrackingService extends Service
         // Treat any non-advancing clock as a new epoch: keep the payload, refresh its arrival
         // time, and reset the gyro integrator so the next dt is not computed across the jump.
         boolean forceIntegrate = false;
-        if (previous != null && current.deviceNs <= previous.data.deviceNs) {
-            if (current.deviceNs < previous.data.deviceNs) {
-                // Clock jumped BACKWARDS (new epoch): reset the integrator so the gyro dt is
-                // not computed across the jump, accept the new baseline, and integrate this
-                // sample using the real elapsed arrival time (re-stamp below).
-                (right ? rightHandImu : leftHandImu).reset();
-                forceIntegrate = true;
-            } else {
-                // Clock frozen at the same value, but the firmware STILL delivers new
-                // gyro/acc samples. Don't discard them — integrate with real elapsed dt.
-                forceIntegrate = true;
-            }
-            // Re-stamp with monotonic arrival time: RigOrientation.integrate uses deviceNs
-            // for dt, so this keeps dt = real elapsed time regardless of firmware clock bugs.
+        // This kit's controller firmware clock is broken: it FREEZES and periodically JUMPS
+        // BACKWARDS by ~1650 s on EVERY frame. Comparing raw deviceNs frame-to-frame then always
+        // looked like a backward jump, so reset() ran every frame, RigOrientation.lastNs was
+        // permanently 0, integrate() returned at its lastNs==0 guard, and world accel stayed 0
+        // forever — no IMU translation at all. Once we detect a broken clock, switch this hand
+        // permanently to the monotonic HID arrival time for both de-dup and integration dt.
+        boolean clockBroken = right ? rightHandClockBroken : leftHandClockBroken;
+        if (!clockBroken && previous != null && current.deviceNs <= previous.data.deviceNs) {
+            clockBroken = true;
+            if (right) rightHandClockBroken = true; else leftHandClockBroken = true;
+            (right ? rightHandImu : leftHandImu).reset();
+        }
+        if (clockBroken) {
+            // Always use the monotonic arrival clock; accept every fresh report.
+            current = current.withArrivalTime(arrival);
+            forceIntegrate = true;
+        } else if (previous != null && current.deviceNs == previous.data.deviceNs) {
+            // Clock frozen but not yet classified broken: re-stamp and integrate.
+            forceIntegrate = true;
             current = current.withArrivalTime(arrival);
         }
         // The u32 clock can roll over or reset if a controller reconnects. When the firmware
@@ -1312,7 +1376,39 @@ public final class Cv10KitTrackingService extends Service
                     }
                     vio.initialize(anchor[0], anchor[1], anchor[2]);
                 }
+                {
+                    long imuDiagNs = System.nanoTime();
+                    long last = right ? lastImuAccelDiagNsR : lastImuAccelDiagNsL;
+                    if (imuDiagNs - last > 1_000_000_000L) {
+                        if (right) lastImuAccelDiagNsR = imuDiagNs;
+                        else lastImuAccelDiagNsL = imuDiagNs;
+                        Log.i("CV10_IMU_ACCEL", (right ? "R" : "L") +
+                                String.format(java.util.Locale.ROOT,
+                                " world=(%.3f,%.3f,%.3f) mag=%.3f",
+                                imu.axWorld(), imu.ayWorld(), imu.azWorld(),
+                                Math.sqrt(imu.axWorld()*imu.axWorld() + imu.ayWorld()*imu.ayWorld() + imu.azWorld()*imu.azWorld())));
+                    }
+                }
                 vio.predict(arrival, imu.axWorld(), imu.ayWorld(), imu.azWorld());
+                // Runaway guard on the IMU-only path too: an early bad dt/accel can slam the
+                // filter into its +/-30 m clamp even before any optical fix arrives. Without
+                // this guard the controller stays pinned at the clamp forever when PnP never
+                // solves for that hand. Reset onto the world anchor when physically impossible.
+                if (vio.isInitialized()) {
+                    double[] fusedCheck = vio.position();
+                    float[] anchor = right ? gripAnchorRight : gripAnchorLeft;
+                    if (anchor != null) {
+                        double ad = Math.sqrt((fusedCheck[0]-anchor[0])*(fusedCheck[0]-anchor[0]) +
+                                (fusedCheck[1]-anchor[1])*(fusedCheck[1]-anchor[1]) +
+                                (fusedCheck[2]-anchor[2])*(fusedCheck[2]-anchor[2]));
+                        if (ad > 1.5) {
+                            vio.reset();
+                            vio.initialize(anchor[0], anchor[1], anchor[2]);
+                            Log.w("CV10_POS_DIAG", (right ? "R" : "L") +
+                                    String.format(java.util.Locale.ROOT, "imu runaway reset dist=%.2f", ad));
+                        }
+                    }
+                }
                 // Publish the predicted position. Without this, the filter integrates IMU
                 // internally but readHand() never sees it — with no optical fix the hand
                 // stays at the last PnP value (or SYNTHETIC), i.e. translation appears frozen
@@ -1367,6 +1463,7 @@ public final class Cv10KitTrackingService extends Service
         leftVio.reset();
         rightVio.reset();
         leftImuNs = rightImuNs = 0L;
+        leftHandClockBroken = rightHandClockBroken = false;
         leftHandImu.reset();
         rightHandImu.reset();
         leftLedRig = null;

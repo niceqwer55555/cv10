@@ -100,11 +100,17 @@ final class Cv10KitVioFusion {
         if (!Double.isFinite(axWorld) || !Double.isFinite(ayWorld) || !Double.isFinite(azWorld)) {
             axWorld = ayWorld = azWorld = 0;
         }
-        // clamp accel to avoid a single spike launching the state
         double aScale = Math.sqrt(axWorld * axWorld + ayWorld * ayWorld + azWorld * azWorld);
-        if (aScale > 30.0) {
-            double k = 30.0 / aScale;
-            axWorld *= k; ayWorld *= k; azWorld *= k;
+        // Spike rejection: this kit's hand accelerometer emits single-frame outliers up to
+        // ~10 m/s^2 when the normal band (|a|~1g) is briefly exited. A real hand translation
+        // peaks well under 4 m/s^2. Integrating a spike pushes the position >1 m in one frame,
+        // which then trips the runaway guard and teleports the controller ("sudden offset").
+        // Drop the whole sample and bleed off velocity instead of clamping it.
+        if (aScale > 4.0) {
+            axWorld = ayWorld = azWorld = 0;
+            double damp = Math.exp(-dt / 0.08);
+            x[3] *= damp; x[4] *= damp; x[5] *= damp;
+            aScale = 0;
         }
         // Zero-velocity update (ZUPT): without optical correction, raw IMU noise integrates
         // into a slowly growing velocity and then into unbounded position drift — the controller
