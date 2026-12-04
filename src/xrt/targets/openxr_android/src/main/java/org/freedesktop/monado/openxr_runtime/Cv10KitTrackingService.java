@@ -114,14 +114,12 @@ public final class Cv10KitTrackingService extends Service
     // HID calibration gives IMU -> physical handle rotation. The raw IMU frame is rotated
     // ~131 deg (left) / 180 deg (right) from the handle, so its forward axis does not point
     // where the trigger does. Apply this quaternion to every hand orientation we publish.
-    // Fallbacks are the IMU->handle extrinsics from the reference project's vrglass.xml /
-    // hand-config.bin (left yaw 131.14 deg, right 180 deg). This kit does not expose the
-    // calibration over HID, so without these the raw IMU frame leaves the trigger pointing
-    // sideways. A successful HID calibration overwrites them.
-    private static volatile float[] leftImuToHandle =
-            new float[] {0f, 0.910469726f, 0f, 0.413575722f};
-    private static volatile float[] rightImuToHandle =
-            new float[] {0.906307919f, 0f, 0.422617978f, 0f};
+    // The kit's raw IMU orientation already pointed the trigger forward in practice. The
+    // vrglass.xml IMU->LED extrinsic (131 deg / 180 deg) is a PnP rig transform, not an aim
+    // correction, and applying it broke the forward direction. Keep identity unless a real
+    // HID calibration is available.
+    private static volatile float[] leftImuToHandle = new float[] {0f, 0f, 0f, 1f};
+    private static volatile float[] rightImuToHandle = new float[] {0f, 0f, 0f, 1f};
     private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual

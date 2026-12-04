@@ -785,18 +785,26 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 			out->pose.orientation = pose.aim_orientation;
 			if (!d->kit) {
 				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
+			} else {
+				// The kit paddle's aim ray needs the same +90 deg local-X rotation the phone
+				// uses to point along its top edge, otherwise the ray is 90 deg off the grip.
+				const struct xrt_vec3 local_x = {1, 0, 0};
+				struct xrt_quat forward_to_top;
+				math_quat_from_angle_vector(1.57079632679f, &local_x, &forward_to_top);
+				struct xrt_quat base = out->pose.orientation;
+				math_quat_rotate(&base, &forward_to_top, &out->pose.orientation);
 			}
 		}
 	} else if (d->kit && d->head != NULL) {
-		// Kit hand offline: use the phone-style 3DoF arm model from the head pose instead of
-		// returning an identity pose (which ALVR/SteamVR shows as a spinning/disconnected icon).
+		// Kit hand offline: keep a stable, world-fixed pose and place the wrist with the
+		// phone-style 3DoF arm model. Do NOT take the head orientation here: the kit head is
+		// a drifting 3DoF IMU, so following it makes the absent controller spin by itself.
 		struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
 		if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head) == XRT_SUCCESS) {
-			out->pose.orientation = head.pose.orientation;
+			const struct xrt_quat identity = {0, 0, 0, 1};
+			out->pose.orientation = identity;
 			cv10_phone_arm_apply(&d->arm, at_ns, &head, d->right, false, out);
-			if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
-				out->pose.orientation = head.pose.orientation;
-			}
+			out->pose.orientation = identity;
 		}
 	}
 	os_thread_helper_unlock(&d->worker);
