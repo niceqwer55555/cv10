@@ -81,6 +81,7 @@ public final class Cv10KitTrackingService extends Service
     // made the controllers follow head yaw instead of staying put in the world. Latch it.
     private static volatile float[] gripAnchorLeft, gripAnchorRight;
     private static long lastPosDiagNs;
+    private static long lastDepthDiagNs;
     private static long lastImuAccelDiagNsL, lastImuAccelDiagNsR;
     private static long lastAccelRawDiagNs;
     private static long lastUpdateHandDiagL, lastUpdateHandDiagR;
@@ -446,10 +447,10 @@ public final class Cv10KitTrackingService extends Service
      * amplify it so real hand motion is visible, while keeping a dead-zone for noise and a
      * hard limit so a bad solve cannot throw the controller across the room.
      */
-    private static float clampWristDelta(float value) {
-        float scaled = value * 3.0f;
+    private static float clampWristDelta(float value, float gain, float limit) {
+        float scaled = value * gain;
         if (Math.abs(scaled) < 0.015f) return 0f;
-        return Math.max(-0.6f, Math.min(0.6f, scaled));
+        return Math.max(-limit, Math.min(limit, scaled));
     }
 
     /**
@@ -728,14 +729,23 @@ public final class Cv10KitTrackingService extends Service
         }
         // PnP depth is systematically too small on this kit (the locator cameras sit on the
         // headset shell with a 12 cm rotated baseline, so the solved |t.z| is ~0.1 m while a
-        // held controller is ~0.3 m in front of the eyes). Feeding that straight through put
-        // the controller against the face in HelloXR. Clamp the camera-frame forward distance
-        // to a physically plausible grip range; keep PnP's lateral/vertical direction and all
-        // motion, only fix the implausibly near depth.
+        // held controller is ~0.3 m in front of the eyes). A hard clamp to 0.22 m fixed the
+        // face-overlap but also erased every forward/backward change — the dominant reason
+        // spatial translation felt dead. Map the raw depth around its measured centre into a
+        // plausible grip range instead, so relative motion survives.
         double tx = pnp.t[0], ty = pnp.t[1], tz = pnp.t[2];
+        final double RAW_CENTRE = 0.10, GRIP_CENTRE = 0.32, DEPTH_GAIN = 2.0;
         final double MIN_GRIP_Z = 0.22, MAX_GRIP_Z = 0.55;
-        if (Math.abs(tz) < MIN_GRIP_Z) tz = tz < 0 ? -MIN_GRIP_Z : MIN_GRIP_Z;
-        else if (Math.abs(tz) > MAX_GRIP_Z) tz = tz < 0 ? -MAX_GRIP_Z : MAX_GRIP_Z;
+        double absZ = Math.abs(tz);
+        double mapped = GRIP_CENTRE + (absZ - RAW_CENTRE) * DEPTH_GAIN;
+        mapped = Math.max(MIN_GRIP_Z, Math.min(MAX_GRIP_Z, mapped));
+        long depthDiagNs = System.nanoTime();
+        if (depthDiagNs - lastDepthDiagNs > 1_000_000_000L) {
+            lastDepthDiagNs = depthDiagNs;
+            Log.i("CV10_DEPTH_DIAG", String.format(java.util.Locale.ROOT,
+                    "raw=%.3f mapped=%.3f tx=%.3f ty=%.3f", absZ, mapped, tx, ty));
+        }
+        tz = tz < 0 ? -mapped : mapped;
         // Camera +Z is forward, HMD -Z is forward; +Y is down in camera, up in HMD.
         float[] world = rotateByQuat(qx, qy, qz, qw,
                 (float) tx, (float) -ty, (float) -tz);
@@ -853,9 +863,9 @@ public final class Cv10KitTrackingService extends Service
                 float[] anchor = right ? gripAnchorRight : gripAnchorLeft;
                 float dx = 0f, dy = 0f, dz = 0f;
                 if (anchor != null) {
-                    dx = clampWristDelta(p.x - anchor[0]);
-                    dy = clampWristDelta(p.y - anchor[1]);
-                    dz = clampWristDelta(p.z - anchor[2]);
+                    dx = clampWristDelta(p.x - anchor[0], 2.0f, 0.4f);
+                    dy = clampWristDelta(p.y - anchor[1], 2.0f, 0.4f);
+                    dz = clampWristDelta(p.z - anchor[2], 1.0f, 0.25f);
                 }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         wrist[0] + dx, wrist[1] + dy, wrist[2] + dz,
