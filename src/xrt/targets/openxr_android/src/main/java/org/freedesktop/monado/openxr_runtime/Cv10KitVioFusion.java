@@ -106,6 +106,17 @@ final class Cv10KitVioFusion {
             double k = 30.0 / aScale;
             axWorld *= k; ayWorld *= k; azWorld *= k;
         }
+        // Zero-velocity update (ZUPT): without optical correction, raw IMU noise integrates
+        // into a slowly growing velocity and then into unbounded position drift — the controller
+        // visibly creeps when held still. When the measured linear accel is below a noise floor
+        // and the state velocity is already small, treat the hand as stationary: zero the accel
+        // and exponentially damp the velocity. Real motion (accel above threshold) is untouched.
+        double vScale = Math.sqrt(x[3]*x[3] + x[4]*x[4] + x[5]*x[5]);
+        if (aScale < 0.35 && vScale < 0.5) {
+            axWorld = ayWorld = azWorld = 0;
+            double damp = Math.exp(-dt / 0.10); // 100 ms velocity decay
+            x[3] *= damp; x[4] *= damp; x[5] *= damp;
+        }
         double dt2 = 0.5 * dt * dt;
         x[0] += x[3] * dt + dt2 * axWorld;
         x[1] += x[4] * dt + dt2 * ayWorld;

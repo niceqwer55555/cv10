@@ -141,6 +141,19 @@ public final class VioFusionSelfTest {
         // T7: reset clears initialization.
         vio.reset();
         check("reset clears initialized", !vio.isInitialized());
+
+        // T8: pure IMU dead-reckoning with NO optical fix, stationary hand with small accel
+        // noise must NOT creep. Without ZUPT the noise integrates into velocity then position,
+        // and the controller visibly drifts away when held still.
+        Cv10KitVioFusion drift = new Cv10KitVioFusion();
+        drift.initialize(0, 0, 0);
+        for (int i = 1; i <= 300; i++) { // 6 s at 20 ms
+            drift.predict(i * 20_000_000L, 0.05f, -0.04f, 0.03f); // sub-threshold noise
+        }
+        double[] dp = drift.position();
+        double driftMag = Math.sqrt(dp[0]*dp[0] + dp[1]*dp[1] + dp[2]*dp[2]);
+        System.out.printf("  [T8] 6s stationary drift = %.4f m%n", driftMag);
+        check("ZUPT keeps stationary drift < 2 cm", driftMag < 0.02);
     }
 
     public static void main(String[] args) {
