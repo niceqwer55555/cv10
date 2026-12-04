@@ -94,6 +94,9 @@ public final class Cv10KitTrackingService extends Service
     // only a 50 ms low-pass, which keeps motion responsive without letting noise jump.
     private static volatile float[] smoothedDeltaLeft, smoothedDeltaRight;
     private static long smoothedDeltaAtNsLeft, smoothedDeltaAtNsRight;
+    // Latest PnP quality per hand. Low-quality solves (often false blobs from screen
+    // reflections) must not drag the wrist translation away from the last good fix.
+    private static volatile float lastOpticalQualityLeft, lastOpticalQualityRight;
     private static long lastPosDiagNs;
     private static long lastDepthDiagNs;
     private static long lastImuAccelDiagNsL, lastImuAccelDiagNsR;
@@ -702,6 +705,7 @@ public final class Cv10KitTrackingService extends Service
         double inlierRatio = Math.max(0.05, Math.min(1.0, pnp.inliers / total));
         double rmsFactor = 1.0 / (1.0 + Math.max(0, pnp.rmsPixels - 2.0) / 3.0);
         double quality = Math.max(0.02, Math.min(1.0, inlierRatio * rmsFactor));
+        if (right) lastOpticalQualityRight = (float) quality; else lastOpticalQualityLeft = (float) quality;
         // World-space grip is the ANCHOR for this hand (left/right separated by +/-0.22 m,
         // grip z=-0.28). The PnP absolute position is measured from a camera on the headset
         // shell and has no trustworthy world frame — using it directly put both hands near the
@@ -938,7 +942,12 @@ public final class Cv10KitTrackingService extends Service
                     // Prefer the raw optical solve over the VIO pose: the Kalman filter is
                     // tuned for stability and lags fast hand movement by hundreds of ms.
                     TimedPose optical = right ? pnpRightPose : pnpLeftPose;
-                    Cv10KitReport.HmdPose sourcePose = fresh(optical, now) ? optical.pose : p;
+                    float opticalQuality = right ? lastOpticalQualityRight : lastOpticalQualityLeft;
+                    // The camera alternates between real LED clusters and ~20 false blobs from
+                    // screen reflections. A low-quality solve must not yank the wrist; hold the
+                    // last good translation until a confident PnP fix arrives.
+                    boolean useOptical = fresh(optical, now) && opticalQuality >= 0.15f;
+                    Cv10KitReport.HmdPose sourcePose = useOptical ? optical.pose : p;
                     float rx = clampWristDelta(sourcePose.x - anchor[0], 2.0f, 0.4f);
                     float ry = clampWristDelta(sourcePose.y - anchor[1], 2.0f, 0.4f);
                     float rz = clampWristDelta(sourcePose.z - anchor[2], 1.0f, 0.25f);
@@ -950,6 +959,11 @@ public final class Cv10KitTrackingService extends Service
                         smooth = new float[] {rx, ry, rz};
                         if (right) smoothedDeltaRight = smooth; else smoothedDeltaLeft = smooth;
                     } else {
+                        // No confident optical fix: keep the previous translation instead of
+                        // following the VIO pose, which is driven by the same noisy blobs.
+                        if (!useOptical) {
+                            rx = smooth[0]; ry = smooth[1]; rz = smooth[2];
+                        }
                         float alpha = 1f;
                         if (smoothAt != 0L && now > smoothAt) {
                             double dt = (now - smoothAt) * 1e-9;
@@ -1058,6 +1072,7 @@ public final class Cv10KitTrackingService extends Service
                 armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
                 smoothedDeltaLeft = smoothedDeltaRight = null;
                 smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
+                lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
             } else {
                 return START_NOT_STICKY;
             }
@@ -1707,6 +1722,7 @@ public final class Cv10KitTrackingService extends Service
         armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
         smoothedDeltaLeft = smoothedDeltaRight = null;
         smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
+        lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
     }
 
     private void startCamera(Thread job) {
