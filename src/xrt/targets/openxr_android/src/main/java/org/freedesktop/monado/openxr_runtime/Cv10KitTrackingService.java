@@ -80,6 +80,11 @@ public final class Cv10KitTrackingService extends Service
     // (it rotates the grip offset by the current head orientation), so calling it every frame
     // made the controllers follow head yaw instead of staying put in the world. Latch it.
     private static volatile float[] gripAnchorLeft, gripAnchorRight;
+    // First arm-model wrist per hand. The arm geometry starts from each hand's live IMU pose,
+    // so left/right wrists would otherwise begin at different heights. Capture that first
+    // posture and place both hands at a symmetric, visible grip afterwards.
+    private static volatile float[] armWristZeroLeft, armWristZeroRight;
+    private static long armWristZeroAtNsLeft, armWristZeroAtNsRight;
     private static long lastPosDiagNs;
     private static long lastDepthDiagNs;
     private static long lastImuAccelDiagNsL, lastImuAccelDiagNsR;
@@ -852,14 +857,34 @@ public final class Cv10KitTrackingService extends Service
                         : new float[] {0f, 0f, 0f, 1f};
                 float[] hqRot = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
                 float[] wrist = arm.apply(now, hp, hq, right, hqRot);
+                // The arm model starts from whatever pose each hand's IMU reported first, so
+                // left and right wrists begin at different heights. Latch that first posture
+                // and use only its CHANGE from here on, mounted at a symmetric grip position.
+                long zeroAt = right ? armWristZeroAtNsRight : armWristZeroAtNsLeft;
+                if (zeroAt == 0L) {
+                    zeroAt = now;
+                    if (right) armWristZeroAtNsRight = zeroAt; else armWristZeroAtNsLeft = zeroAt;
+                }
+                float[] armZero = right ? armWristZeroRight : armWristZeroLeft;
+                // The arm model's torso heading settles over the first couple of seconds;
+                // latching the very first frame would bake that warm-up drift into the home
+                // position. Hold the symmetric home until it has settled, then latch.
+                float ax = 0f, ay = 0f, az = 0f;
+                if (now - zeroAt >= 2_000_000_000L) {
+                    if (armZero == null) {
+                        armZero = wrist.clone();
+                        if (right) armWristZeroRight = armZero; else armWristZeroLeft = armZero;
+                    }
+                    ax = clampWristDelta(wrist[0] - armZero[0], 1.0f, 0.5f);
+                    ay = clampWristDelta(wrist[1] - armZero[1], 1.0f, 0.5f);
+                    az = clampWristDelta(wrist[2] - armZero[2], 1.0f, 0.5f);
+                }
+                float homeX = right ? 0.22f : -0.22f;
+                final float homeY = -0.25f, homeZ = -0.35f;
                 Cv10KitReport.HmdPose p = sample.pose;
-                // The arm model supplies a stable wrist baseline from orientation, but by
-                // itself it cannot express real hand translation (moving the hand forward or
-                // sideways without changing its rotation). Re-apply the optical/VIO relative
-                // displacement that was computed before this override: it is measured against
-                // the latched grip anchor, so it adds motion without moving the wrist off the
-                // natural arm-model position. Clamp it so noisy/reflective PnP cannot throw the
-                // controller across the room.
+                // Re-apply the optical/VIO relative displacement captured before this override.
+                // It is measured against the latched grip anchor, so it adds true translation
+                // (left/right, up/down, forward/back) without disturbing the symmetric mount.
                 float[] anchor = right ? gripAnchorRight : gripAnchorLeft;
                 float dx = 0f, dy = 0f, dz = 0f;
                 if (anchor != null) {
@@ -868,7 +893,7 @@ public final class Cv10KitTrackingService extends Service
                     dz = clampWristDelta(p.z - anchor[2], 1.0f, 0.25f);
                 }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        wrist[0] + dx, wrist[1] + dy, wrist[2] + dz,
+                        homeX + ax + dx, homeY + ay + dy, homeZ + az + dz,
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
                 source = source + "+ARM" + String.format(java.util.Locale.ROOT,
                         "(%.2f,%.2f,%.2f)", dx, dy, dz);
@@ -934,6 +959,8 @@ public final class Cv10KitTrackingService extends Service
                 rightVio.reset();
                 opticalZeroLeft = opticalZeroRight = null;
                 gripAnchorLeft = gripAnchorRight = null;
+                armWristZeroLeft = armWristZeroRight = null;
+                armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
             } else {
                 return START_NOT_STICKY;
             }
@@ -1579,6 +1606,8 @@ public final class Cv10KitTrackingService extends Service
         leftLedRig = null;
         rightLedRig = null;
         pnpIntrinsics = null;
+        armWristZeroLeft = armWristZeroRight = null;
+        armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
     }
 
     private void startCamera(Thread job) {
