@@ -111,6 +111,17 @@ public final class Cv10KitTrackingService extends Service
     private static long lastTimeDiagNs;
     private static long lastGyroDiagNs;
     private static long lastHandSeenNsLeft, lastHandSeenNsRight;
+    // HID calibration gives IMU -> physical handle rotation. The raw IMU frame is rotated
+    // ~131 deg (left) / 180 deg (right) from the handle, so its forward axis does not point
+    // where the trigger does. Apply this quaternion to every hand orientation we publish.
+    // Fallbacks are the IMU->handle extrinsics from the reference project's vrglass.xml /
+    // hand-config.bin (left yaw 131.14 deg, right 180 deg). This kit does not expose the
+    // calibration over HID, so without these the raw IMU frame leaves the trigger pointing
+    // sideways. A successful HID calibration overwrites them.
+    private static volatile float[] leftImuToHandle =
+            new float[] {0f, 0.910469726f, 0f, 0.413575722f};
+    private static volatile float[] rightImuToHandle =
+            new float[] {0.906307919f, 0f, 0.422617978f, 0f};
     private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
@@ -472,6 +483,25 @@ public final class Cv10KitTrackingService extends Service
         return !"0".equals(System.getProperty("cv10.synthetic_grip", "1"));
     }
 
+    /** Hand orientation in the handle (trigger-forward) frame, using HID calibration. */
+    private static float[] handQuat(RigOrientation imu, boolean right) {
+        float[] q = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
+        float[] cal = right ? rightImuToHandle : leftImuToHandle;
+        if (cal == null) return q;
+        float[] r = quatMul(q[0], q[1], q[2], q[3], cal[0], cal[1], cal[2], cal[3]);
+        float len = (float) Math.sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2] + r[3]*r[3]);
+        if (len > 1e-6f) { r[0] /= len; r[1] /= len; r[2] /= len; r[3] /= len; }
+        return r;
+    }
+
+    /** Angular velocity rotated from the IMU frame into the handle frame. */
+    private static float[] handOmega(RigOrientation imu, boolean right) {
+        float[] w = new float[] {imu.wxWorld(), imu.wyWorld(), imu.wzWorld()};
+        float[] cal = right ? rightImuToHandle : leftImuToHandle;
+        if (cal == null) return w;
+        return rotateByQuat(cal[0], cal[1], cal[2], cal[3], w[0], w[1], w[2]);
+    }
+
     /** Hamilton product of two (x,y,z,w) quaternions. */
     private static float[] quatMul(float ax, float ay, float az, float aw,
                                    float bx, float by, float bz, float bw) {
@@ -607,7 +637,8 @@ public final class Cv10KitTrackingService extends Service
             // stand-in for the camera-frame rotation and disambiguates the planar LED rig.
             RigOrientation imu = right ? rightHandImu : leftHandImu;
             if (imu.initialized()) {
-                anchor = new double[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
+                float[] handQ = handQuat(imu, right);
+                anchor = new double[] {handQ[0], handQ[1], handQ[2], handQ[3]};
             }
         }
         Cv10KitPnp.Pose solved = Cv10KitPnp.solveFromBlobs(leds, pixels, k, anchor, 5);
@@ -903,7 +934,7 @@ public final class Cv10KitTrackingService extends Service
                 if (handImuOrientationEnabled() && imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
                     Cv10KitReport.HmdPose p = pnpSample.pose;
                     sample = new TimedPose(pnpSample.timeNs, Cv10KitReport.HmdPose.synthetic(
-                            p.x, p.y, p.z, new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()}));
+                            p.x, p.y, p.z, handQuat(imu, right)));
                 } else {
                     sample = pnpSample;
                 }
@@ -921,8 +952,7 @@ public final class Cv10KitTrackingService extends Service
             if (imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
                 Cv10KitReport.HmdPose grip = syntheticGripPose(right);
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        grip.x, grip.y, grip.z,
-                        new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()}));
+                        grip.x, grip.y, grip.z, handQuat(imu, right)));
                 tracked = true;
                 source = "HAND_IMU";
             }
@@ -966,7 +996,7 @@ public final class Cv10KitTrackingService extends Service
                 float[] hq = head != null
                         ? new float[] {head.pose.qx, head.pose.qy, head.pose.qz, head.pose.qw}
                         : new float[] {0f, 0f, 0f, 1f};
-                float[] hqRot = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
+                float[] hqRot = handQuat(imu, right);
                 float[] wrist = arm.apply(now, hp, hq, right, hqRot);
                 // The arm model starts from whatever pose each hand's IMU reported first, so
                 // left and right wrists begin at different heights. Latch that first posture
@@ -1055,7 +1085,8 @@ public final class Cv10KitTrackingService extends Service
             float px = pose.x + (float) (velocity[0] * dtPos);
             float py = pose.y + (float) (velocity[1] * dtPos);
             float pz = pose.z + (float) (velocity[2] * dtPos);
-            float wx = poseImu.wxWorld(), wy = poseImu.wyWorld(), wz = poseImu.wzWorld();
+            float[] wHandle = handOmega(poseImu, right);
+            float wx = wHandle[0], wy = wHandle[1], wz = wHandle[2];
             float omega = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
             float qx = pose.qx, qy = pose.qy, qz = pose.qz, qw = pose.qw;
             if (omega > 1e-4f) {
@@ -1218,6 +1249,16 @@ public final class Cv10KitTrackingService extends Service
                         // let the solver recover the hand pose from the observed blobs.
                         leftLedRig = ledRigUsable(left.ledPositions) ? left.ledPositions : syntheticLedRig(false);
                         rightLedRig = ledRigUsable(right.ledPositions) ? right.ledPositions : syntheticLedRig(true);
+                        leftImuToHandle = new float[] {
+                                (float) left.imuToHandle[0], (float) left.imuToHandle[1],
+                                (float) left.imuToHandle[2], (float) left.imuToHandle[3]};
+                        rightImuToHandle = new float[] {
+                                (float) right.imuToHandle[0], (float) right.imuToHandle[1],
+                                (float) right.imuToHandle[2], (float) right.imuToHandle[3]};
+                        Log.i("CV10_HAND_FRAME", String.format(java.util.Locale.ROOT,
+                                "imuToHandle L=(%.3f,%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f,%.3f)",
+                                leftImuToHandle[0], leftImuToHandle[1], leftImuToHandle[2], leftImuToHandle[3],
+                                rightImuToHandle[0], rightImuToHandle[1], rightImuToHandle[2], rightImuToHandle[3]));
                         Log.i("CV10_PNP", "LED rig source left=" +
                                 (ledRigUsable(left.ledPositions) ? "calibration" : "SYNTHETIC") + " right=" +
                                 (ledRigUsable(right.ledPositions) ? "calibration" : "SYNTHETIC"));
@@ -1738,7 +1779,7 @@ public final class Cv10KitTrackingService extends Service
                     double[] fused = vio.position();
                     Cv10KitReport.HmdPose pose = Cv10KitReport.HmdPose.synthetic(
                             (float) fused[0], (float) fused[1], (float) fused[2],
-                            new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()});
+                            handQuat(imu, right));
                     TimedPose sample = new TimedPose(arrival, pose);
                     if (right) vioRightPose = sample;
                     else vioLeftPose = sample;
@@ -1790,6 +1831,7 @@ public final class Cv10KitTrackingService extends Service
         rightHandImu.reset();
         leftLedRig = null;
         rightLedRig = null;
+        leftImuToHandle = rightImuToHandle = null;
         pnpIntrinsics = null;
         armWristZeroLeft = armWristZeroRight = null;
         armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
