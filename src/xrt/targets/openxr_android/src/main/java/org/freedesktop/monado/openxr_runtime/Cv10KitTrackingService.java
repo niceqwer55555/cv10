@@ -85,6 +85,11 @@ public final class Cv10KitTrackingService extends Service
     // posture and place both hands at a symmetric, visible grip afterwards.
     private static volatile float[] armWristZeroLeft, armWristZeroRight;
     private static long armWristZeroAtNsLeft, armWristZeroAtNsRight;
+    // Fast, lightly smoothed optical translation. The VIO filter is deliberately conservative
+    // and adds visible lag; for the arm-model wrist we use the raw optical solve directly with
+    // only a 50 ms low-pass, which keeps motion responsive without letting noise jump.
+    private static volatile float[] smoothedDeltaLeft, smoothedDeltaRight;
+    private static long smoothedDeltaAtNsLeft, smoothedDeltaAtNsRight;
     private static long lastPosDiagNs;
     private static long lastDepthDiagNs;
     private static long lastImuAccelDiagNsL, lastImuAccelDiagNsR;
@@ -888,9 +893,32 @@ public final class Cv10KitTrackingService extends Service
                 float[] anchor = right ? gripAnchorRight : gripAnchorLeft;
                 float dx = 0f, dy = 0f, dz = 0f;
                 if (anchor != null) {
-                    dx = clampWristDelta(p.x - anchor[0], 2.0f, 0.4f);
-                    dy = clampWristDelta(p.y - anchor[1], 2.0f, 0.4f);
-                    dz = clampWristDelta(p.z - anchor[2], 1.0f, 0.25f);
+                    // Prefer the raw optical solve over the VIO pose: the Kalman filter is
+                    // tuned for stability and lags fast hand movement by hundreds of ms.
+                    TimedPose optical = right ? pnpRightPose : pnpLeftPose;
+                    Cv10KitReport.HmdPose sourcePose = fresh(optical, now) ? optical.pose : p;
+                    float rx = clampWristDelta(sourcePose.x - anchor[0], 2.0f, 0.4f);
+                    float ry = clampWristDelta(sourcePose.y - anchor[1], 2.0f, 0.4f);
+                    float rz = clampWristDelta(sourcePose.z - anchor[2], 1.0f, 0.25f);
+                    // 50 ms low-pass: enough to remove per-frame detector noise, short enough
+                    // that the controller follows the hand instead of trailing it.
+                    long smoothAt = right ? smoothedDeltaAtNsRight : smoothedDeltaAtNsLeft;
+                    float[] smooth = right ? smoothedDeltaRight : smoothedDeltaLeft;
+                    if (smooth == null) {
+                        smooth = new float[] {rx, ry, rz};
+                        if (right) smoothedDeltaRight = smooth; else smoothedDeltaLeft = smooth;
+                    } else {
+                        float alpha = 1f;
+                        if (smoothAt != 0L && now > smoothAt) {
+                            double dt = (now - smoothAt) * 1e-9;
+                            alpha = (float) (1.0 - Math.exp(-dt / 0.05));
+                        }
+                        smooth[0] += alpha * (rx - smooth[0]);
+                        smooth[1] += alpha * (ry - smooth[1]);
+                        smooth[2] += alpha * (rz - smooth[2]);
+                    }
+                    if (right) smoothedDeltaAtNsRight = now; else smoothedDeltaAtNsLeft = now;
+                    dx = smooth[0]; dy = smooth[1]; dz = smooth[2];
                 }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         homeX + ax + dx, homeY + ay + dy, homeZ + az + dz,
@@ -961,6 +989,8 @@ public final class Cv10KitTrackingService extends Service
                 gripAnchorLeft = gripAnchorRight = null;
                 armWristZeroLeft = armWristZeroRight = null;
                 armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
+                smoothedDeltaLeft = smoothedDeltaRight = null;
+                smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
             } else {
                 return START_NOT_STICKY;
             }
@@ -1608,6 +1638,8 @@ public final class Cv10KitTrackingService extends Service
         pnpIntrinsics = null;
         armWristZeroLeft = armWristZeroRight = null;
         armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
+        smoothedDeltaLeft = smoothedDeltaRight = null;
+        smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
     }
 
     private void startCamera(Thread job) {
