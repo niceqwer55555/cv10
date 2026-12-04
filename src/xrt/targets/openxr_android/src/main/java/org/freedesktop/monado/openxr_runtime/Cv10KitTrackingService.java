@@ -441,10 +441,15 @@ public final class Cv10KitTrackingService extends Service
         return !"0".equals(System.getProperty("cv10.use_arm_model", "1"));
     }
 
-    /** Dead-zone + limit for optical/VIO translation added on top of the arm-model wrist. */
+    /**
+     * Optical/VIO translation is fairly small (a few cm) because the PnP depth is fixed;
+     * amplify it so real hand motion is visible, while keeping a dead-zone for noise and a
+     * hard limit so a bad solve cannot throw the controller across the room.
+     */
     private static float clampWristDelta(float value) {
-        if (Math.abs(value) < 0.015f) return 0f;
-        return Math.max(-0.6f, Math.min(0.6f, value));
+        float scaled = value * 3.0f;
+        if (Math.abs(scaled) < 0.015f) return 0f;
+        return Math.max(-0.6f, Math.min(0.6f, scaled));
     }
 
     /**
@@ -826,11 +831,12 @@ public final class Cv10KitTrackingService extends Service
                 // With no fresh head SLAM pose (HID-only kit), latest stays null. The native
                 // kit head path clears POSITION_VALID (cv10_device.c), so the compositor views
                 // the world from the local origin — not from a 1.5 m standing eye height.
-                // Anchoring the arm at +1.5 m pushes both wrists ~1 m above the view and they
-                // render at the extreme top/bottom edges in HelloXR. Use the same origin.
+                // Anchoring at 0 m puts the wrists ~0.75-1.15 m below the level view (bottom
+                // edge); at 1.5 m they sit above it (top edge). A mid eye height of 0.75 m
+                // places the wrists just in front of the user, where HelloXR shows them.
                 float[] hp = head != null
                         ? new float[] {head.pose.x, head.pose.y, head.pose.z}
-                        : new float[] {0f, 0f, 0f};
+                        : new float[] {0f, 0.75f, 0f};
                 float[] hq = head != null
                         ? new float[] {head.pose.qx, head.pose.qy, head.pose.qz, head.pose.qw}
                         : new float[] {0f, 0f, 0f, 1f};
@@ -854,7 +860,8 @@ public final class Cv10KitTrackingService extends Service
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         wrist[0] + dx, wrist[1] + dy, wrist[2] + dz,
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
-                source = source + "+ARM";
+                source = source + "+ARM" + String.format(java.util.Locale.ROOT,
+                        "(%.2f,%.2f,%.2f)", dx, dy, dz);
             }
         }
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
