@@ -657,7 +657,11 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_MENU].active = fresh;
 	xdev->inputs[CV10_MENU].timestamp = d->menu_ns;
 	xdev->inputs[CV10_MENU].value.boolean = fresh && d->menu;
-	bool tracked = fresh && d->orientation_valid && report_is_fresh(d->pose_ns);
+	// When a kit hand goes offline, keep the slot alive using the phone-style 3DoF arm
+	// model driven by the head pose. This is the runtime-level fallback to "phone + 3DoF"
+	// without having to recreate the device list mid-session.
+	bool fallback = d->kit && d->head != NULL;
+	bool tracked = (fresh && d->orientation_valid && report_is_fresh(d->pose_ns)) || fallback;
 	xdev->inputs[CV10_GRIP].active = tracked;
 	xdev->inputs[CV10_GRIP].timestamp = d->pose_ns;
 	xdev->inputs[CV10_AIM].active = tracked;
@@ -781,6 +785,17 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 			out->pose.orientation = pose.aim_orientation;
 			if (!d->kit) {
 				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
+			}
+		}
+	} else if (d->kit && d->head != NULL) {
+		// Kit hand offline: use the phone-style 3DoF arm model from the head pose instead of
+		// returning an identity pose (which ALVR/SteamVR shows as a spinning/disconnected icon).
+		struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
+		if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head) == XRT_SUCCESS) {
+			out->pose.orientation = head.pose.orientation;
+			cv10_phone_arm_apply(&d->arm, at_ns, &head, d->right, false, out);
+			if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
+				out->pose.orientation = head.pose.orientation;
 			}
 		}
 	}

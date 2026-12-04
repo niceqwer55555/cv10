@@ -109,6 +109,8 @@ public final class Cv10KitTrackingService extends Service
     private static long lastWorldAccelDiagNs;
     private static long lastMagDiagNs;
     private static long lastTimeDiagNs;
+    private static long lastGyroDiagNs;
+    private static long lastHandSeenNsLeft, lastHandSeenNsRight;
     private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
@@ -145,6 +147,12 @@ public final class Cv10KitTrackingService extends Service
         private float gxBias, gyBias, gzBias;
         private float lastAx, lastAy, lastAz;
         private int steadyFrames;
+        // A controller that is powered off can keep streaming an unchanged IMU payload. The
+        // HID arrival stays fresh, so inputFresh alone cannot detect it; integrating the frozen
+        // gyro vector spins the controller. Track identical consecutive payloads instead.
+        private float lastRawAx, lastRawAy, lastRawAz, lastRawGx, lastRawGy, lastRawGz;
+        private int frozenImuSamples;
+        private boolean imuFrozen;
         // Bias-corrected body angular velocity in world frame, for display-time prediction.
         private volatile float wxWorld, wyWorld, wzWorld;
 
@@ -165,6 +173,15 @@ public final class Cv10KitTrackingService extends Service
                         "raw=(%d,%d,%d) len=%.0f", sample.mx, sample.my, sample.mz,
                         Math.sqrt(mx * mx + my * my + mz * mz)));
             }
+            long gyroDiagNs = System.nanoTime();
+            if (gyroDiagNs - lastGyroDiagNs > 500_000_000L) {
+                lastGyroDiagNs = gyroDiagNs;
+                Log.i("CV10_GYRO_RAW", String.format(java.util.Locale.ROOT,
+                        "gyro=(%.3f,%.3f,%.3f) mag=%.3f acc=(%.2f,%.2f,%.2f) clock=%d",
+                        sample.gx, sample.gy, sample.gz,
+                        Math.sqrt(sample.gx * sample.gx + sample.gy * sample.gy + sample.gz * sample.gz),
+                        sample.ax, sample.ay, sample.az, sample.deviceNs));
+            }
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
         }
 
@@ -179,6 +196,14 @@ public final class Cv10KitTrackingService extends Service
             }
             lastNs = deviceNs;
             if (dtNs <= 0 || dtNs > 50_000_000L) return;
+            float rawDelta = (float) Math.sqrt(
+                    (ax-lastRawAx)*(ax-lastRawAx) + (ay-lastRawAy)*(ay-lastRawAy) + (az-lastRawAz)*(az-lastRawAz) +
+                    (gx-lastRawGx)*(gx-lastRawGx) + (gy-lastRawGy)*(gy-lastRawGy) + (gz-lastRawGz)*(gz-lastRawGz));
+            lastRawAx = ax; lastRawAy = ay; lastRawAz = az;
+            lastRawGx = gx; lastRawGy = gy; lastRawGz = gz;
+            // ~50 ms of nearly identical IMU means the firmware is replaying a stale payload.
+            frozenImuSamples = rawDelta < 0.02f ? Math.min(frozenImuSamples + 1, 10000) : 0;
+            imuFrozen = frozenImuSamples > 50;
             float dt = dtNs * 1e-9f;
             // Steady-state detection: near-1g accel with little frame-to-frame change AND a
             // small gyro magnitude means the rig is at rest. Learn the gyro zero bias slowly
@@ -200,6 +225,19 @@ public final class Cv10KitTrackingService extends Service
                 gzBias += a * (gz - gzBias);
             }
             float wx = gx - gxBias, wy = gy - gyBias, wz = gz - gzBias;
+            if (imuFrozen) {
+                // Do not integrate a stale payload: it would rotate the controller forever.
+                wx = wy = wz = 0f;
+            }
+            // A broken/frozen controller clock can make the HID stream repeat a stale or
+            // implausible gyro vector. Clamp to a physically possible hand rotation rate so a
+            // bad sample cannot spin the controller between frames.
+            float wMag = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
+            final float MAX_HAND_GYRO = 10f;
+            if (wMag > MAX_HAND_GYRO) {
+                float s = MAX_HAND_GYRO / wMag;
+                wx *= s; wy *= s; wz *= s;
+            }
             float[] wWorld = rotateByQuat(x, y, z, w, wx, wy, wz);
             wxWorld = wWorld[0]; wyWorld = wWorld[1]; wzWorld = wWorld[2];
             // Mahony roll/pitch correction must ONLY trust the accelerometer when it reads
@@ -272,6 +310,7 @@ public final class Cv10KitTrackingService extends Service
         float qz() { return z; }
         float qw() { return w; }
         boolean initialized() { return lastNs != 0; }
+        boolean imuFrozen() { return imuFrozen; }
 
         void reset() {
             x = 0; y = 0; z = 0; w = 1f; lastNs = 0;
@@ -280,6 +319,9 @@ public final class Cv10KitTrackingService extends Service
             lastAx = lastAy = lastAz = 0f;
             steadyFrames = 0;
             wxWorld = wyWorld = wzWorld = 0f;
+            lastRawAx = lastRawAy = lastRawAz = lastRawGx = lastRawGy = lastRawGz = 0f;
+            frozenImuSamples = 0;
+            imuFrozen = false;
         }
 
         /** Initial orientation: the shortest rotation that takes the measured up vector to +Z. */
@@ -828,7 +870,20 @@ public final class Cv10KitTrackingService extends Service
                     " imuInit=" + (right ? rightHandImu : leftHandImu).initialized() +
                     " handImuOn=" + handImuOrientationEnabled());
         }
-        if (!requested || !inputFresh) return 0;
+        long lastSeen = right ? lastHandSeenNsRight : lastHandSeenNsLeft;
+        boolean imuDead = (right ? rightHandImu : leftHandImu).imuFrozen();
+        boolean handUsable = inputFresh && !imuDead;
+        if (handUsable) {
+            if (right) lastHandSeenNsRight = now; else lastHandSeenNsLeft = now;
+        } else if (lastSeen != 0L && now - lastSeen > 1_000_000_000L) {
+            // Controller went offline. Drop its integrated orientation/arm baseline so a stale
+            // gyro vector or broken clock cannot keep spinning the icon while it is absent.
+            (right ? rightHandImu : leftHandImu).reset();
+            if (right) rightArm.reset(); else leftArm.reset();
+            if (right) lastHandSeenNsRight = 0L; else lastHandSeenNsLeft = 0L;
+            Log.i("CV10_HAND_OFFLINE", (right ? "R" : "L") + " controller offline; hand 3DoF released");
+        }
+        if (!requested || !handUsable) return 0;
         TimedPose sample = right ? rightPose : leftPose;
         boolean tracked = fresh(sample, now);
         String source = tracked ? "SDK" : null;
@@ -1079,6 +1134,7 @@ public final class Cv10KitTrackingService extends Service
                 smoothedDeltaLeft = smoothedDeltaRight = null;
                 smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
                 lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
+                lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
             } else {
                 return START_NOT_STICKY;
             }
@@ -1740,6 +1796,7 @@ public final class Cv10KitTrackingService extends Service
         smoothedDeltaLeft = smoothedDeltaRight = null;
         smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
         lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
+        lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
     }
 
     private void startCamera(Thread job) {
