@@ -607,9 +607,19 @@ public final class Cv10KitTrackingService extends Service
             hx = p.x; hy = p.y; hz = p.z;
             qx = p.qx; qy = p.qy; qz = p.qz; qw = p.qw;
         }
+        // PnP depth is systematically too small on this kit (the locator cameras sit on the
+        // headset shell with a 12 cm rotated baseline, so the solved |t.z| is ~0.1 m while a
+        // held controller is ~0.3 m in front of the eyes). Feeding that straight through put
+        // the controller against the face in HelloXR. Clamp the camera-frame forward distance
+        // to a physically plausible grip range; keep PnP's lateral/vertical direction and all
+        // motion, only fix the implausibly near depth.
+        double tx = pnp.t[0], ty = pnp.t[1], tz = pnp.t[2];
+        final double MIN_GRIP_Z = 0.22, MAX_GRIP_Z = 0.55;
+        if (Math.abs(tz) < MIN_GRIP_Z) tz = tz < 0 ? -MIN_GRIP_Z : MIN_GRIP_Z;
+        else if (Math.abs(tz) > MAX_GRIP_Z) tz = tz < 0 ? -MAX_GRIP_Z : MAX_GRIP_Z;
         // Camera +Z is forward, HMD -Z is forward; +Y is down in camera, up in HMD.
         float[] world = rotateByQuat(qx, qy, qz, qw,
-                (float) pnp.t[0], (float) -pnp.t[1], (float) -pnp.t[2]);
+                (float) tx, (float) -ty, (float) -tz);
         return Cv10KitReport.HmdPose.synthetic(
                 hx + world[0], hy + world[1], hz + world[2], new float[] {qx, qy, qz, qw});
     }
