@@ -111,6 +111,12 @@ public final class Cv10KitTrackingService extends Service
     private static long lastTimeDiagNs;
     private static long lastGyroDiagNs;
     private static long lastHandSeenNsLeft, lastHandSeenNsRight;
+    // Huawei VrControllerManager::SetHelmetPoseOffset -> Controller::getRotationOffset:
+    // the headset's yaw change is fed back into the controller orientation so the controller
+    // stays aligned with the re-centred world. The CF20 path already does this with values[8];
+    // the kit path had yaw forced to 0, which makes kit controllers drift away from reality.
+    private static float lastHeadYaw = Float.NaN;
+    private static volatile float kitYawOffsetLeft, kitYawOffsetRight;
     // HID calibration gives IMU -> physical handle rotation. The raw IMU frame is rotated
     // ~131 deg (left) / 180 deg (right) from the handle, so its forward axis does not point
     // where the trigger does. Apply this quaternion to every hand orientation we publish.
@@ -498,6 +504,12 @@ public final class Cv10KitTrackingService extends Service
         float[] cal = right ? rightImuToHandle : leftImuToHandle;
         if (cal == null) return w;
         return rotateByQuat(cal[0], cal[1], cal[2], cal[3], w[0], w[1], w[2]);
+    }
+
+    /** Yaw angle of an (x,y,z,w) quaternion, matching Cv10SimulationCalibration.yaw(). */
+    private static float yawOf(float[] q) {
+        float x = q[0], y = q[1], z = q[2], w = q[3];
+        return (float) Math.atan2(2f * (x * z + w * y), 1f - 2f * (x * x + y * y));
     }
 
     /** Hamilton product of two (x,y,z,w) quaternions. */
@@ -1095,6 +1107,14 @@ public final class Cv10KitTrackingService extends Service
                 float len = (float) Math.sqrt(dq[0]*dq[0] + dq[1]*dq[1] + dq[2]*dq[2] + dq[3]*dq[3]);
                 qx = dq[0] / len; qy = dq[1] / len; qz = dq[2] / len; qw = dq[3] / len;
             }
+            float yawOffset = right ? kitYawOffsetRight : kitYawOffsetLeft;
+            if (Math.abs(yawOffset) > 1e-4f) {
+                float[] yawQ = quatMul(0f, (float) Math.sin(yawOffset * 0.5f), 0f,
+                        (float) Math.cos(yawOffset * 0.5f), qx, qy, qz, qw);
+                float len = (float) Math.sqrt(yawQ[0]*yawQ[0] + yawQ[1]*yawQ[1] +
+                        yawQ[2]*yawQ[2] + yawQ[3]*yawQ[3]);
+                qx = yawQ[0] / len; qy = yawQ[1] / len; qz = yawQ[2] / len; qw = yawQ[3] / len;
+            }
             sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                     px, py, pz, new float[] {qx, qy, qz, qw}));
         }
@@ -1164,6 +1184,8 @@ public final class Cv10KitTrackingService extends Service
                 smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
                 lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
                 lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
+                lastHeadYaw = Float.NaN;
+                kitYawOffsetLeft = kitYawOffsetRight = 0f;
             } else {
                 return START_NOT_STICKY;
             }
@@ -1616,8 +1638,21 @@ public final class Cv10KitTrackingService extends Service
                                     ") accept=" + (mapped > lastPoseTime && mapped <= arrival && arrival - mapped <= STALE_NS));
                         }
                         if (mapped > lastPoseTime && mapped <= arrival && arrival - mapped <= STALE_NS) {
-                            latest = new TimedPose(mapped, headPose.toHmd());
+                            Cv10KitReport.HmdPose headHmd = headPose.toHmd();
+                            latest = new TimedPose(mapped, headHmd);
                             lastPoseTime = mapped;
+                            // Track the helmet yaw delta (Huawei mDletaHelmetYaw) and feed it to
+                            // both kit hands so a world re-centre does not leave them behind.
+                            float headYaw = yawOf(new float[] {
+                                    headHmd.qx, headHmd.qy, headHmd.qz, headHmd.qw});
+                            if (!Float.isNaN(lastHeadYaw)) {
+                                float delta = (float) Math.IEEEremainder(headYaw - lastHeadYaw, 2 * Math.PI);
+                                if (Float.isFinite(delta) && Math.abs(delta) < 0.5f) {
+                                    kitYawOffsetLeft += delta;
+                                    kitYawOffsetRight += delta;
+                                }
+                            }
+                            lastHeadYaw = headYaw;
                         }
                     } else if (System.nanoTime() - lastHeadDiagNs > 2_000_000_000L) {
                         lastHeadDiagNs = System.nanoTime();
@@ -1837,6 +1872,8 @@ public final class Cv10KitTrackingService extends Service
         smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
         lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
         lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
+        lastHeadYaw = Float.NaN;
+        kitYawOffsetLeft = kitYawOffsetRight = 0f;
     }
 
     private void startCamera(Thread job) {
