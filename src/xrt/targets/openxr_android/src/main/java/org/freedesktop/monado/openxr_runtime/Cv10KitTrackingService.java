@@ -1010,6 +1010,9 @@ public final class Cv10KitTrackingService extends Service
         if (zeroInv != null) {
             q = quatMul(zeroInv[0], zeroInv[1], zeroInv[2], zeroInv[3], q[0], q[1], q[2], q[3]);
         }
+        // Put the LED ring at the front: flip 180 deg about the up axis so the ring faces away
+        // from the user instead of towards them.
+        q = quatMul(0f, 1f, 0f, 0f, q[0], q[1], q[2], q[3]);
         return q;
     }
 
@@ -1030,7 +1033,7 @@ public final class Cv10KitTrackingService extends Service
         if (zeroInv != null) {
             w = rotateByQuat(zeroInv[0], zeroInv[1], zeroInv[2], zeroInv[3], w[0], w[1], w[2]);
         }
-        return w;
+        return rotateByQuat(0f, 1f, 0f, 0f, w[0], w[1], w[2]);
     }
 
     /** Yaw angle of an (x,y,z,w) quaternion, matching Cv10SimulationCalibration.yaw(). */
