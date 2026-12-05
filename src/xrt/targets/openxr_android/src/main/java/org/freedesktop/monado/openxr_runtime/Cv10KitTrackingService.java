@@ -1895,8 +1895,15 @@ public final class Cv10KitTrackingService extends Service
                 // the permanent offset that previously read as drift. Rotation still follows the
                 // gyro 1:1 with dynamic extrapolation below. Optical fixes, when available, take
                 // the separate opticalFixed branch above.
+                // When the base is a real optical position, do NOT add the arm-model delta: that
+                // geometry is derived from the hand rotation, so rotating the controller in place
+                // swung the published position by up to the 15 cm clamp - read as teleporting.
+                // Optical fixes already carry the true translation.
+                float axUse = opticalBase != null ? 0f : ax;
+                float ayUse = opticalBase != null ? 0f : ay;
+                float azUse = opticalBase != null ? 0f : az;
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        (float) (basePos[0] + ax), (float) (basePos[1] + ay), (float) (basePos[2] + az),
+                        (float) (basePos[0] + axUse), (float) (basePos[1] + ayUse), (float) (basePos[2] + azUse),
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
                 source = source + "+ARM";
             }
@@ -1959,7 +1966,12 @@ public final class Cv10KitTrackingService extends Service
                 float alpha = 1f;
                 if (smoothAt != 0L && now > smoothAt) {
                     double dtn = (now - smoothAt) * 1e-9;
-                    alpha = (float) (1.0 - Math.exp(-dtn / 0.15));
+                    double dx = target[0] - smooth[0], dy = target[1] - smooth[1], dz = target[2] - smooth[2];
+                    double jump = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                    // Re-acquiring a ring after it left the view can differ by tens of centimetres.
+                    // Glide those over ~0.45 s; normal tracking noise keeps the responsive 0.15 s.
+                    double tau = jump > 0.25 ? 0.45 : 0.15;
+                    alpha = (float) (1.0 - Math.exp(-dtn / tau));
                 }
                 smooth[0] += alpha * (target[0] - smooth[0]);
                 smooth[1] += alpha * (target[1] - smooth[1]);
