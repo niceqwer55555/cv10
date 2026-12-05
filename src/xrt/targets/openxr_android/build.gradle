@@ -192,6 +192,20 @@ if (cv10KitSdkAssets) {
         into bundledKitAssets
     }
     preBuild.dependsOn(copyCv10KitAssets)
+} else {
+    // The software blob detector feeds camera blobs into the PnP solver for real 6DoF. Without
+    // this model the detector silently disables itself and both hands fall back to IMU-only
+    // dead reckoning, which drifts. Bundle the 97 KB model in every build.
+    def kitModelRoot = rootProject.file('vendor')
+    if (new File(kitModelRoot, 'cv10-kit-sdk/blob_detector.tflite').isFile()) {
+        def copyCv10BlobDetector = tasks.register('copyCv10BlobDetector', Sync) {
+            from(kitModelRoot) {
+                include 'cv10-kit-sdk/blob_detector.tflite'
+            }
+            into bundledKitAssets
+        }
+        preBuild.dependsOn(copyCv10BlobDetector)
+    }
 }
 
 android {
@@ -199,9 +213,9 @@ android {
     buildToolsVersion = buildToolsVersion
 
     ndkVersion "${ndk_version}"
-    if (cv10KitSdkAssets) {
-        sourceSets.main.assets.srcDir(bundledKitAssets)
-    }
+    // Always expose the generated kit-asset directory: the blob model above is copied there on
+    // ordinary builds, while -Pcv10KitSdkAssets stages the full OEM SDK for NPU-capable hosts.
+    sourceSets.main.assets.srcDir(bundledKitAssets)
 
     def cv10Abi = project.findProperty('cv10Abi')
     // The recovered 6DoF kit and CF20 interaction models ship in vendor/cv10-models. Embed them
@@ -224,8 +238,8 @@ android {
         minSdkVersion project.sharedMinSdk
         targetSdkVersion project.sharedTargetSdk
 
-        versionCode = 161
-        versionName = '0.1.4-rc.58'
+        versionCode = 162
+        versionName = '0.1.4-rc.59'
 
         println versionName
         println versionCode
