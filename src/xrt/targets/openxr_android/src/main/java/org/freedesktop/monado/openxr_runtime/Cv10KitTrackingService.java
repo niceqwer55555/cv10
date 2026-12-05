@@ -142,6 +142,17 @@ public final class Cv10KitTrackingService extends Service
     // HID calibration is available.
     private static volatile float[] leftImuToHandle = new float[] {0f, 0f, 0f, 1f};
     private static volatile float[] rightImuToHandle = new float[] {0f, 0f, 0f, 1f};
+    // Each hand IMU keeps its own power-on yaw reference, unrelated to the world the runtime
+    // publishes (that world is defined by the head IMU). Publishing it unaligned left the model
+    // pointing to an arbitrary direction - often backwards - and, because the arm model derives
+    // the wrist from this orientation, could park the hand behind the view. Latch the yaw that
+    // puts the hand's forward axis on the head's forward when the hand first has a valid pose,
+    // the same recenter a 3DoF controller applies at startup.
+    private static float leftHandYawAlign, rightHandYawAlign;
+    private static boolean leftHandYawAligned, rightHandYawAligned;
+    // The native device only starts forwarding the rendered head orientation once the session
+    // runs; latching the yaw alignment before that used an identity head and did nothing.
+    private static volatile long lastHeadQuatNs;
     private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
@@ -438,6 +449,7 @@ public final class Cv10KitTrackingService extends Service
         headQuat[4 * slot + 2] = qz;
         headQuat[4 * slot + 3] = qw;
         headTimeNs[slot] = System.nanoTime();
+        lastHeadQuatNs = headTimeNs[slot];
         headHistoryNext = (slot + 1) % HEAD_HISTORY;
     }
 
@@ -703,7 +715,9 @@ public final class Cv10KitTrackingService extends Service
             // Gate on |norm - g|: outside a narrow band around 1 g, integrate gyro only.
             if (accelIsGravity) {
                 float ux = ax / norm, uy = ay / norm, uz = az / norm;
-                float vx = 2 * (x * z - w * y), vy = 2 * (y * z + w * x), vz = 1 - 2 * (x * x + y * y);
+                // Body-frame direction of world +Y (the up axis of the published frame):
+                // R^T * (0,1,0) = (R01, R11, R21).
+                float vx = 2 * (x * y - w * z), vy = 1 - 2 * (x * x + z * z), vz = 2 * (y * z + w * x);
                 float k = 2f * dt;
                 wx += k * (uy * vz - uz * vy);
                 wy += k * (uz * vx - ux * vz);
@@ -721,9 +735,9 @@ public final class Cv10KitTrackingService extends Service
             z = nz / length;
             w = nw / length;
             // World-frame linear acceleration for the VIO predictor. The accelerometer at rest
-            // reads the support force pointing up (~+9.81 m/s^2 along the phone's up axis), and
-            // alignUp() maps that up axis to world +Z. So rotate the body reading into world,
-            // then remove the +Z gravity to recover linear acceleration. Guard implausible
+            // reads the support force pointing up (~+9.81 m/s^2 along the IMU's up axis), and
+            // alignUp() maps that up axis to world +Y. So rotate the body reading into world,
+            // then remove the +Y gravity to recover linear acceleration. Guard implausible
             // magnitudes (the Mahony path only trusts 5..15 m/s^2).
             // When |a| is ~1 g the accelerometer is reading (almost) pure gravity. The
             // residual after subtracting 9.81 is only attitude-estimate error / noise, but
@@ -735,8 +749,8 @@ public final class Cv10KitTrackingService extends Service
             } else if (norm > 2f && norm < 30f) {
                 float[] world = rotateByQuat(x, y, z, w, ax, ay, az);
                 axWorld = world[0];
-                ayWorld = world[1];
-                azWorld = world[2] - 9.81f;
+                ayWorld = world[1] - 9.81f;
+                azWorld = world[2];
             } else {
                 axWorld = ayWorld = azWorld = 0f;
             }
@@ -779,22 +793,29 @@ public final class Cv10KitTrackingService extends Service
             imuFrozen = false;
         }
 
-        /** Initial orientation: the shortest rotation that takes the measured up vector to +Z. */
+        /**
+         * Initial orientation: the shortest rotation that takes the measured up vector to +Y.
+         * OpenXR and the arm model are Y-up; mapping the accelerometer's support force to +Z
+         * (the kit's native Z-up convention) published every hand lying on its side, which put
+         * the controller model at a wrong angle and made the arm-model wrist leave the view.
+         */
         private void alignUp(float ux, float uy, float uz) {
-            float cx = uy, cy = -ux; // u x (0, 0, 1)
-            float s = (float) Math.sqrt(cx * cx + cy * cy);
+            float cx = -uz, cz = ux; // u x (0, 1, 0)
+            float s = (float) Math.sqrt(cx * cx + cz * cz);
             if (s < 1e-6f) {
-                x = 0;
+                // u is parallel to +/-Y: identity or a 180 deg rotation about X.
+                x = uy >= 0 ? 0 : 1f;
                 y = 0;
-                z = uz >= 0 ? 0 : 1f;
-                w = uz >= 0 ? 1f : 0f;
+                z = 0;
+                w = uy >= 0 ? 1f : 0f;
                 return;
             }
-            float sin = (float) Math.sin(Math.atan2(s, uz) * 0.5) / s;
+            float angle = (float) Math.atan2(s, uy);
+            float sin = (float) Math.sin(angle * 0.5) / s;
             x = cx * sin;
-            y = cy * sin;
-            z = 0;
-            w = (float) Math.cos(Math.atan2(s, uz) * 0.5);
+            y = 0;
+            z = cz * sin;
+            w = (float) Math.cos(angle * 0.5);
         }
     }
 
@@ -927,23 +948,60 @@ public final class Cv10KitTrackingService extends Service
         return !"0".equals(System.getProperty("cv10.synthetic_grip", "1"));
     }
 
-    /** Hand orientation in the handle (trigger-forward) frame, using HID calibration. */
+    /**
+     * Hand orientation in the handle (trigger-forward) frame: HID calibration plus the one-time
+     * yaw alignment onto the head's forward direction. Every consumer (published grip/aim, PnP
+     * prior, arm model) goes through here so they all share the same world yaw reference.
+     */
     private static float[] handQuat(RigOrientation imu, boolean right) {
         float[] q = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
         float[] cal = right ? rightImuToHandle : leftImuToHandle;
-        if (cal == null) return q;
-        float[] r = quatMul(q[0], q[1], q[2], q[3], cal[0], cal[1], cal[2], cal[3]);
-        float len = (float) Math.sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2] + r[3]*r[3]);
-        if (len > 1e-6f) { r[0] /= len; r[1] /= len; r[2] /= len; r[3] /= len; }
-        return r;
+        if (cal != null) {
+            q = quatMul(q[0], q[1], q[2], q[3], cal[0], cal[1], cal[2], cal[3]);
+        }
+        float len = (float) Math.sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+        if (len > 1e-6f) { q[0] /= len; q[1] /= len; q[2] /= len; q[3] /= len; }
+        boolean aligned = right ? rightHandYawAligned : leftHandYawAligned;
+        float align = right ? rightHandYawAlign : leftHandYawAlign;
+        long now = System.nanoTime();
+        boolean headReady = lastHeadQuatNs != 0 && now - lastHeadQuatNs <= STALE_NS;
+        if (!aligned && imu.initialized() && headReady) {
+            float[] head = headPoseAt(now, now);
+            float handYaw = yawOf(q);
+            float headYaw = yawOf(new float[] {head[3], head[4], head[5], head[6]});
+            align = (float) Math.IEEEremainder(headYaw - handYaw, 2 * Math.PI);
+            if (right) {
+                rightHandYawAlign = align;
+                rightHandYawAligned = true;
+            } else {
+                leftHandYawAlign = align;
+                leftHandYawAligned = true;
+            }
+            Log.i("CV10_HAND_YAW", (right ? "R" : "L") + String.format(java.util.Locale.ROOT,
+                    " handYaw=%.1f headYaw=%.1f align=%.1f",
+                    Math.toDegrees(handYaw), Math.toDegrees(headYaw), Math.toDegrees(align)));
+        }
+        if (Math.abs(align) > 1e-4f) {
+            q = quatMul(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
+                    q[0], q[1], q[2], q[3]);
+        }
+        return q;
     }
 
-    /** Angular velocity rotated from the IMU frame into the handle frame. */
+    /**
+     * World-frame angular velocity for display-time prediction. RigOrientation already reports it
+     * in world axes; the HID calibration is a body-frame mount and must not be applied to a world
+     * vector. Only the yaw alignment (also a world rotation) carries over, so prediction rotates
+     * with the same axes as the published pose.
+     */
     private static float[] handOmega(RigOrientation imu, boolean right) {
         float[] w = new float[] {imu.wxWorld(), imu.wyWorld(), imu.wzWorld()};
-        float[] cal = right ? rightImuToHandle : leftImuToHandle;
-        if (cal == null) return w;
-        return rotateByQuat(cal[0], cal[1], cal[2], cal[3], w[0], w[1], w[2]);
+        float align = right ? rightHandYawAlign : leftHandYawAlign;
+        if (Math.abs(align) > 1e-4f) {
+            return rotateByQuat(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
+                    w[0], w[1], w[2]);
+        }
+        return w;
     }
 
     /** Yaw angle of an (x,y,z,w) quaternion, matching Cv10SimulationCalibration.yaw(). */
@@ -1763,6 +1821,8 @@ public final class Cv10KitTrackingService extends Service
                 lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
                 lastHeadYaw = Float.NaN;
                 kitYawOffsetLeft = kitYawOffsetRight = 0f;
+                leftHandYawAlign = rightHandYawAlign = 0f;
+                leftHandYawAligned = rightHandYawAligned = false;
             } else {
                 return START_NOT_STICKY;
             }
@@ -1846,16 +1906,19 @@ public final class Cv10KitTrackingService extends Service
                         // let the solver recover the hand pose from the observed blobs.
                         leftLedRig = ledRigUsable(left.ledPositions) ? left.ledPositions : syntheticLedRig(false);
                         rightLedRig = ledRigUsable(right.ledPositions) ? right.ledPositions : syntheticLedRig(true);
-                        leftImuToHandle = new float[] {
-                                (float) left.imuToHandle[0], (float) left.imuToHandle[1],
-                                (float) left.imuToHandle[2], (float) left.imuToHandle[3]};
-                        rightImuToHandle = new float[] {
-                                (float) right.imuToHandle[0], (float) right.imuToHandle[1],
-                                (float) right.imuToHandle[2], (float) right.imuToHandle[3]};
+                        // Do NOT apply imuToHandle to the published orientation. That extrinsic is
+                        // the IMU->LED rigid transform the PnP rig needs, not the OpenXR handle
+                        // pose: the left value is a ~130 deg yaw and the right a ~180 deg X
+                        // rotation, and applying them left the right controller rolled upside
+                        // down (and both hands yawed ~130 deg off). Keep the orientation in the
+                        // raw IMU frame; gravity fixes roll/pitch and the head-yaw alignment
+                        // below fixes yaw.
+                        leftImuToHandle = rightImuToHandle = null;
                         Log.i("CV10_HAND_FRAME", String.format(java.util.Locale.ROOT,
-                                "imuToHandle L=(%.3f,%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f,%.3f)",
-                                leftImuToHandle[0], leftImuToHandle[1], leftImuToHandle[2], leftImuToHandle[3],
-                                rightImuToHandle[0], rightImuToHandle[1], rightImuToHandle[2], rightImuToHandle[3]));
+                                "extrinsic (PnP only) L=(%.3f,%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f,%.3f)",
+                                left.imuToHandle[0], left.imuToHandle[1], left.imuToHandle[2], left.imuToHandle[3],
+                                right.imuToHandle[0], right.imuToHandle[1], right.imuToHandle[2],
+                                right.imuToHandle[3]));
                         Log.i("CV10_PNP", "LED rig source left=" +
                                 (ledRigUsable(left.ledPositions) ? "calibration" : "SYNTHETIC") + " right=" +
                                 (ledRigUsable(right.ledPositions) ? "calibration" : "SYNTHETIC"));
@@ -2506,6 +2569,8 @@ public final class Cv10KitTrackingService extends Service
         lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
         lastHeadYaw = Float.NaN;
         kitYawOffsetLeft = kitYawOffsetRight = 0f;
+        leftHandYawAlign = rightHandYawAlign = 0f;
+        leftHandYawAligned = rightHandYawAligned = false;
     }
 
     private void startCamera(Thread job) {
