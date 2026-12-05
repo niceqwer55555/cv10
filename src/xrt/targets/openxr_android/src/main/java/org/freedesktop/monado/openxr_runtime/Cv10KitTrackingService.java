@@ -75,6 +75,12 @@ public final class Cv10KitTrackingService extends Service
     // Camera1's own intrinsics for stereo triangulation; both CV10 modules are not guaranteed
     // to share a focal length, and ring depth is sensitive to a 1 % focal error.
     private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics1;
+    // Camera0 -> locator/head body transform from the per-unit Tbc. Without it, a camera-frame
+    // hand position was published as if the camera looked down the head's forward axis.
+    private static volatile double[] cameraToBodyQ, cameraToBodyT;
+    // Body -> head/OpenXR axes. The locator IMU is mounted sideways (body +X points down and
+    // +Y points right), so treating body XYZ as head XYZ rotated every hand by ~90 deg.
+    private static volatile double[][] bodyToHeadR;
     // Stereo geometry (camera1 relative to camera0) from the two cameras' Tbc. Enables genuine
     // stereo depth for hand translation instead of the monocular scale guess.
     private static volatile Cv10KitStereoPnp.RelativePose stereoRel;
@@ -675,16 +681,18 @@ public final class Cv10KitTrackingService extends Service
         boolean leftOnline = handOnline(false, now), rightOnline = handOnline(true, now);
         if (fixes.isEmpty() || (!leftOnline && !rightOnline)) return;
 
-        // Camera axes (+X right in the image, +Y down, +Z forward) into head axes
-        // (+X right, +Y up, -Z forward), after undoing the image rotation, then into world.
+        // Map each camera-frame ring into the locator/head body frame with the per-unit Tbc, then
+        // into world with the published head pose. Using only an OpenCV->OpenXR axis swap here
+        // ignored the ~50 deg camera mounting angle and placed a hand held in front above the
+        // head; the body X also tells the left/right assignment which side the ring is on.
         float[] head = headPoseAt(atNs, now);
-        double roll = Math.toRadians(t.camRoll);
-        float cr = (float) Math.cos(roll), sr = (float) Math.sin(roll);
         java.util.ArrayList<float[]> world = new java.util.ArrayList<>();
-        for (RingFix fix : fixes) {
-            float uprightY = (float) (-fix.x * sr + fix.y * cr);
-            float[] w = rotateByQuat(head[3], head[4], head[5], head[6], fix.uprightX, -uprightY, -fix.z);
-            world.add(new float[] {head[0] + w[0], head[1] + w[1], head[2] + w[2]});
+        float[] bodyX = new float[fixes.size()];
+        for (int i = 0; i < fixes.size(); i++) {
+            RingFix fix = fixes.get(i);
+            float[] w = cameraToWorld(head, fix.x, fix.y, fix.z);
+            bodyX[i] = w[3];
+            world.add(new float[] {w[0], w[1], w[2]});
         }
 
         boolean[] taken = new boolean[fixes.size()];
@@ -700,6 +708,11 @@ public final class Cv10KitTrackingService extends Service
             float bestDistance = 0.5f;
             for (int i = 0; i < fixes.size(); i++) {
                 if (taken[i]) continue;
+                // Never hand a ring to the controller on the other side of the head. With one
+                // ring visible the other hand's stale track used to grab it, which swapped the
+                // two controllers and threw one of them to the ring's position near the face.
+                boolean ringLeft = bodyX[i] < 0;
+                if (ringLeft == right) continue;
                 float d = distance(world.get(i), here);
                 if (d <= bestDistance) {
                     bestDistance = d;
@@ -715,12 +728,12 @@ public final class Cv10KitTrackingService extends Service
             }
         }
         // Rings without a live track go to the hand on their side of the view (left of centre
-        // = left controller), unless that hand is already following another ring.
+        // = left controller). Never flip to the other hand: with a single visible ring that
+        // flipped it to whichever other hand happened to have a recent arm-model track, so both
+        // controllers ended up published at the same ring position near the face.
         for (int i = 0; i < fixes.size(); i++) {
             if (taken[i]) continue;
-            boolean onLeft = fixes.get(i).uprightX < 0;
-            OpticalTrack preferred = onLeft ? leftOptical : rightOptical;
-            boolean left = preferred.recent(now) ? !onLeft : onLeft;
+            boolean left = bodyX[i] < 0;
             if (!(left ? leftOnline : rightOnline)) continue;
             OpticalTrack track = left ? leftOptical : rightOptical;
             float[] w = world.get(i);
@@ -847,71 +860,7 @@ public final class Cv10KitTrackingService extends Service
             float uprightX = (float) (x * Math.cos(roll) + y * Math.sin(roll));
             fixes.add(new RingFix(x, y, z, u, v, uprightX, (float) best.r, best.count, false));
         }
-        // A ring seen almost edge-on projects to a line of LEDs with no usable circle fit.
-        // Its extent is still the projected diameter (f*2R/z), so the midpoint of the segment
-        // gives the direction and the half-length gives the depth. Without this the controller
-        // whose ring is turned sideways loses optical tracking entirely and falls back to the
-        // head-anchored arm model.
-        RingFix edgeOn = findEdgeOnRing(blobs, used, k, t);
-        if (edgeOn != null) fixes.add(edgeOn);
         return fixes;
-    }
-
-    /** Ring whose LED ellipse has collapsed to a line; see {@link #findSpotRings}. */
-    private static RingFix findEdgeOnRing(java.util.List<Cv10KitBlobDetector.Blob> blobs,
-                                          boolean[] used, Cv10KitPnp.Intrinsics k, Tunables t) {
-        int n = blobs.size();
-        int count = 0;
-        double mx = 0, my = 0;
-        for (int i = 0; i < n; i++) {
-            if (used[i] || blobs.get(i).confidence < t.minConf) continue;
-            mx += blobs.get(i).pixelX();
-            my += blobs.get(i).pixelY();
-            count++;
-        }
-        if (count < 5) return null;
-        mx /= count;
-        my /= count;
-        double sxx = 0, sxy = 0, syy = 0;
-        for (int i = 0; i < n; i++) {
-            if (used[i] || blobs.get(i).confidence < t.minConf) continue;
-            double dx = blobs.get(i).pixelX() - mx, dy = blobs.get(i).pixelY() - my;
-            sxx += dx * dx;
-            sxy += dx * dy;
-            syy += dy * dy;
-        }
-        double theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-        double ux = Math.cos(theta), uy = Math.sin(theta);
-        double minT = 1e9, maxT = -1e9, maxPerp = 0;
-        for (int i = 0; i < n; i++) {
-            if (used[i] || blobs.get(i).confidence < t.minConf) continue;
-            double dx = blobs.get(i).pixelX() - mx, dy = blobs.get(i).pixelY() - my;
-            double along = dx * ux + dy * uy;
-            minT = Math.min(minT, along);
-            maxT = Math.max(maxT, along);
-            maxPerp = Math.max(maxPerp, Math.abs(-dx * uy + dy * ux));
-        }
-        double extent = maxT - minT;
-        if (extent < 50.0) return null;
-        // A ring seen at an angle is an ellipse: its LEDs still follow the major axis, with
-        // curvature along the minor one. Allow up to 22 % of the major length of bow; a random
-        // scatter is not this collinear. The segment midpoint is the ring centre and the half
-        // length is the projected diameter, so the depth is tilt-invariant.
-        if (maxPerp > Math.max(6.0, 0.22 * extent)) return null;
-        double centerT = 0.5 * (minT + maxT);
-        float u = (float) (mx + ux * centerT);
-        float v = (float) (my + uy * centerT);
-        double focus = 0.5 * (k.fx + k.fy);
-        float radiusPx = (float) (extent * 0.5);
-        float z = (float) (focus * t.ringRadius * t.depthScale / radiusPx);
-        if (z < 0.10f || z > 1.0f) return null;
-        if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8
-                || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) return null;
-        float x = (float) ((u - k.cx) / k.fx) * z;
-        float y = (float) ((v - k.cy) / k.fy) * z;
-        double roll = Math.toRadians(t.camRoll);
-        float uprightX = (float) (x * Math.cos(roll) + y * Math.sin(roll));
-        return new RingFix(x, y, z, u, v, uprightX, radiusPx, count, false);
     }
 
     /** Best-supported circle through the unused spots; requires >=106 deg of arc coverage. */
@@ -969,7 +918,35 @@ public final class Cv10KitTrackingService extends Service
                         double next = m + 1 < angles.size() ? angles.get(m + 1) : angles.get(0) + 2 * Math.PI;
                         largestGap = Math.max(largestGap, next - cur);
                     }
-                    if (2 * Math.PI - largestGap < Math.toRadians(106)) continue;
+                    // A partial arc has an ill-conditioned radius, and an EDGE-ON ring projects
+                    // to a semicircle that a circle fit happily describes with a huge, wrong
+                    // radius (measured: 5-6 LEDs on a bowed line -> r~110 px -> depth clamped to
+                    // 0.10 m, which parked the hand at the head). Demand a well-spread arc.
+                    if (2 * Math.PI - largestGap < Math.toRadians(140)) continue;
+                    // Also require a 2-D point cloud, not a thin arc: the minor/major spread
+                    // ratio of a face-on ring is near 1; a semicircular arc is ~0.5.
+                    double mx = 0, my = 0;
+                    int cnt = 0;
+                    for (int m = 0; m < n; m++) {
+                        if (!in[m]) continue;
+                        mx += blobs.get(m).pixelX();
+                        my += blobs.get(m).pixelY();
+                        cnt++;
+                    }
+                    mx /= cnt;
+                    my /= cnt;
+                    double cxx = 0, cxy = 0, cyy = 0;
+                    for (int m = 0; m < n; m++) {
+                        if (!in[m]) continue;
+                        double dx = blobs.get(m).pixelX() - mx, dy = blobs.get(m).pixelY() - my;
+                        cxx += dx * dx;
+                        cxy += dx * dy;
+                        cyy += dy * dy;
+                    }
+                    double half = 0.5 * (cxx + cyy);
+                    double disc = Math.sqrt(0.25 * (cxx - cyy) * (cxx - cyy) + cxy * cxy);
+                    double major = half + disc, minor = Math.max(0, half - disc);
+                    if (major <= 0 || Math.sqrt(minor / major) < 0.5) continue;
                     if (best == null || count > best.count
                             || (count == best.count && rms < best.residual)) {
                         best = new CircleFit(ux, uy, r, rms, count, in);
@@ -1009,6 +986,13 @@ public final class Cv10KitTrackingService extends Service
                 if (point == null) continue;
                 double error = Cv10KitStereoPnp.reprojectionError(point, f1.u, f1.v, k1, rel);
                 if (!(error <= 16.0)) continue;
+                // The two circles must also agree on scale: a match whose triangulated depth is
+                // far from the depth implied by the ring radius is a wrong pair (seen on device:
+                // r=114 px paired to a 0.52 m depth, which would make the physical ring 25 cm
+                // wide). Rejecting it keeps a bad pair from throwing the hand away from the face.
+                double focus = 0.5 * (k0.fx + k0.fy);
+                double monoZ = focus * t.ringRadius * t.depthScale / f0.radiusPx;
+                if (point[2] < 0.6 * monoZ || point[2] > 1.7 * monoZ) continue;
                 double ratio = f1.radiusPx / f0.radiusPx;
                 if (ratio < 0.4 || ratio > 2.0) continue;
                 double score = error + 20.0 * Math.abs(Math.log(ratio));
@@ -1558,6 +1542,39 @@ public final class Cv10KitTrackingService extends Service
                 vy + qw * ty + (qz * tx - qx * tz),
                 vz + qw * tz + (qx * ty - qy * tx)
         };
+    }
+
+    /**
+     * Camera0 point (OpenCV axes, metres) -> world. The point first goes through the calibrated
+     * camera->IMU Tbc, then through the fixed IMU->head axis rotation (the locator IMU is
+     * mounted sideways), and finally through the published head pose. Returns
+     * {x, y, z, side}; side is the head-relative X in metres and assigns left/right hands.
+     */
+    private static float[] cameraToWorld(float[] head, float cx, float cy, float cz) {
+        double hx, hy, hz;
+        float side;
+        double[] q = cameraToBodyQ;
+        double[] t = cameraToBodyT;
+        double[][] r = bodyToHeadR;
+        if (q != null && t != null && r != null) {
+            double[] p = Cv10KitPnp.rotate(q, cx, cy, cz);
+            p[0] += t[0];
+            p[1] += t[1];
+            p[2] += t[2];
+            hx = r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2];
+            hy = r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2];
+            hz = r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2];
+            side = (float) hx;
+        } else {
+            // Pre-calibration fallback: OpenCV (+X right, +Y down, +Z forward) -> +Y up.
+            hx = cx;
+            hy = -cy;
+            hz = -cz;
+            side = cx;
+        }
+        float[] w = rotateByQuat(head[3], head[4], head[5], head[6],
+                (float) hx, (float) hy, (float) hz);
+        return new float[] {head[0] + w[0], head[1] + w[1], head[2] + w[2], side};
     }
 
     /** Head-anchored grip: to each side, a little below the eyes and comfortably in front. */
@@ -2487,6 +2504,26 @@ public final class Cv10KitTrackingService extends Service
             if (locator == null) throw new IOException("The locator did not supply SLAM calibration.");
             Cv10KitCalibration.CameraCalibration[] cameras = Cv10KitCalibration.locatorCameras(locator.data);
             Cv10KitCalibration.ImuCalibration imu = Cv10KitCalibration.locatorImu(locator.data);
+            // Camera0 -> locator/head body extrinsic (Tbc). The locator cameras are mounted at a
+            // large angle to the locator IMU (measured ~50 deg yaw plus a pitch), so treating a
+            // camera point as a head point put a controller held in front ABOVE the head.
+            if (cameras.length > 0 && cameras[0].tbc != null && cameras[0].tbc.length >= 7) {
+                double[] q = {cameras[0].tbc[0], cameras[0].tbc[1], cameras[0].tbc[2], cameras[0].tbc[3]};
+                Cv10KitPnp.normalize(q);
+                cameraToBodyQ = q;
+                cameraToBodyT = new double[] {cameras[0].tbc[4], cameras[0].tbc[5], cameras[0].tbc[6]};
+                // Camera axes (right / up / forward) in the locator body frame. Their rows are
+                // the body->head rotation: the camera looks down the head's -Z, its right is +X
+                // and its up is +Y.
+                double[] right = Cv10KitPnp.rotate(q, 1, 0, 0);
+                double[] up = Cv10KitPnp.rotate(q, 0, -1, 0);
+                double[] forward = Cv10KitPnp.rotate(q, 0, 0, 1);
+                bodyToHeadR = new double[][] {
+                        {right[0], right[1], right[2]},
+                        {up[0], up[1], up[2]},
+                        {-forward[0], -forward[1], -forward[2]}
+                };
+            }
             byte[] parameters = Cv10KitSlamParameters.encode(cameras, imu);
             byte[] handsParameters = null;
             // The stock HAND SDK (libVR6Dof.so) links the HiAI/NPU stack and rejects every
