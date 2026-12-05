@@ -257,6 +257,12 @@ public final class Cv10KitTrackingService extends Service
             } else {
                 float dt = (atNs - lastMeasureNs) * 1e-9f;
                 float ix = x - (px + vx * dt), iy = y - (py + vy * dt), iz = z - (pz + vz * dt);
+                // Reject a ring fix that teleported to a different blob cluster. With ~2 s
+                // between AI detections a hand cannot move >0.35 m; a bigger innovation is a
+                // false ring fitted to reflections/environment light (seen as speed 2.4 m/s
+                // and a wrist 0.6 m behind the head). Ignore it instead of yanking the track.
+                float jump = (float) Math.sqrt(ix * ix + iy * iy + iz * iz);
+                if (jump > 0.35f) return;
                 float a = 1f - (float) Math.exp(-dt / 0.03f);
                 float b = a * a / (2f - a);
                 px += vx * dt + a * ix;
