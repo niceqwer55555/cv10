@@ -546,11 +546,11 @@ public final class Cv10KitTrackingService extends Service
         float radiusPx = (float) fittedR;
         double focal = 0.5 * (k.fx + k.fy);
         float z = (float) (focal * t.ringRadius * t.depthScale / radiusPx);
-        // A controller held in the hand cannot be closer than ~10 cm to the locator cameras.
-        // Anything nearer is a large false cluster (screen/reflection) read as a giant ring.
-        // The old 18 cm floor rejected the real ring when the user held the controller right in
-        // front of the glasses (measured 13-15 cm), which dropped optical tracking entirely.
-        if (z < 0.10f || z > 1.0f) return null;
+        // A controller held in the hand is never closer than ~20 cm while the glasses are worn.
+        // With R=0.087 this also caps the accepted ring at ~102 px: the 140-170 px "rings" seen
+        // on device are two controllers' LED dots fitted as one circle, and accepting them put
+        // the hand 12-15 cm from the face (model looks huge, floats at the top of the view).
+        if (z < 0.20f || z > 1.0f) return null;
         float x = (float) ((u - k.cx) / k.fx) * z;
         float y = (float) ((v - k.cy) / k.fy) * z;
         double roll = Math.toRadians(t.camRoll);
@@ -855,7 +855,7 @@ public final class Cv10KitTrackingService extends Service
             for (int i = 0; i < n; i++) if (best.inliers[i]) used[i] = true;
             if (best.r < 12 || best.count < 5) continue;
             float z = (float) (focus * t.ringRadius * t.depthScale / best.r);
-            if (z < 0.10f || z > 1.0f) continue;
+            if (z < 0.20f || z > 1.0f) continue;
             float u = (float) best.cx, v = (float) best.cy;
             if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8
                     || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) continue;
