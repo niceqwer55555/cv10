@@ -1549,30 +1549,30 @@ public final class Cv10KitTrackingService extends Service
                 // the optical delta relative to gripAnchor. Adding the raw optical delta again
                 // double-counts it and mixes the grip frame with the arm-model wrist frame.
                 // The arm model only contributes its change from the latched first posture.
-                // Use the LAST optical position as the base (not VIO): the optical path above
-                // uses track.position(), so switching between optical and arm fallback used two
-                // different bases (optical vs VIO) and teleported the wrist when LEDs blinked
-                // out. OpticalTrack keeps its last fix + velocity, so predicting it here makes
-                // the hand continue smoothly from where optical left it. Fall back to the grip
-                // anchor only if no optical fix has ever been seen.
-                OpticalTrack baseTrack = right ? rightOptical : leftOptical;
+                // The world-anchored base MUST carry real translation, otherwise the hand only
+                // rotates (3DoF) and never follows the controller moving through space. The VIO
+                // fusion filter is that translation: it integrates gravity-compensated hand IMU
+                // acceleration at HID rate and is corrected by every optical fix. With no optical
+                // fix it still dead-reckons from the grip anchor, so it is the only base that
+                // tracks physical translation. Using a fixed OpticalTrack last-fix here (the old
+                // behaviour) froze translation completely: dx/dy/dz below were computed but never
+                // applied to the published pose, so the wrist sat at the anchor + arm rotation.
+                Cv10KitVioFusion baseVio = right ? rightVio : leftVio;
                 float[] fallbackGrip = right ? gripAnchorRight : gripAnchorLeft;
-                double[] basePos;
-                if (baseTrack.valid && baseTrack.lastMeasureNs > 0L) {
-                    float[] bp = baseTrack.position(now);
-                    basePos = new double[] {bp[0], bp[1], bp[2]};
-                } else {
-                    basePos = new double[] {
-                            fallbackGrip != null ? fallbackGrip[0] : wrist[0],
-                            fallbackGrip != null ? fallbackGrip[1] : wrist[1],
-                            fallbackGrip != null ? fallbackGrip[2] : wrist[2]};
-                }
+                double[] basePos = baseVio.isInitialized() ? baseVio.position()
+                        : new double[] {fallbackGrip != null ? fallbackGrip[0] : wrist[0],
+                                        fallbackGrip != null ? fallbackGrip[1] : wrist[1],
+                                        fallbackGrip != null ? fallbackGrip[2] : wrist[2]};
                 if (now - lastArmBaseLogNs > 2_000_000_000L) {
                     lastArmBaseLogNs = now;
                     Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
-                            "vio=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f)",
+                            "vio=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f) p=(%.3f,%.3f,%.3f) anchor=(%.3f,%.3f,%.3f)",
                             basePos[0], basePos[1], basePos[2], wrist[0], wrist[1], wrist[2],
-                            ax, ay, az, dx, dy, dz));
+                            ax, ay, az, dx, dy, dz,
+                            p.x, p.y, p.z,
+                            fallbackGrip != null ? fallbackGrip[0] : wrist[0],
+                            fallbackGrip != null ? fallbackGrip[1] : wrist[1],
+                            fallbackGrip != null ? fallbackGrip[2] : wrist[2]));
                 }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         (float) (basePos[0] + ax), (float) (basePos[1] + ay), (float) (basePos[2] + az),
