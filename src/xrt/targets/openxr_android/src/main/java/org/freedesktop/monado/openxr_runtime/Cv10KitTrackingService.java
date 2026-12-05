@@ -230,7 +230,12 @@ public final class Cv10KitTrackingService extends Service
         // which also swapped the hands and made the controllers flicker between mirrored spots.
         int camRoll = 0;           // image rotation against the head frame
         float minConf = 0.8f;      // LED cells below this confidence are ignored
-        float ringRadius = 0.049f; // controller LED ring radius, metres
+        // Controller LED ring radius in metres. Calibrated on device: a controller held 30 cm
+        // from the locator shows a fitted ring of ~68 px at fx=235, so R = 68*0.30/235 ~ 0.087 m.
+        // The old 0.049 (the factory rig's coordinate extent) made every monocular depth half of
+        // the true distance, which parked both hands near the head. Override with
+        // debug.cv10.ring_radius when a different kit/controller is used.
+        float ringRadius = 0.087f;
         int holdMs = 400;          // keep the last optical fix this long before 3DoF fallback
         float depthScale = 1.0f;   // manual correction of the ring-size depth
     }
@@ -918,35 +923,11 @@ public final class Cv10KitTrackingService extends Service
                         double next = m + 1 < angles.size() ? angles.get(m + 1) : angles.get(0) + 2 * Math.PI;
                         largestGap = Math.max(largestGap, next - cur);
                     }
-                    // A partial arc has an ill-conditioned radius, and an EDGE-ON ring projects
-                    // to a semicircle that a circle fit happily describes with a huge, wrong
-                    // radius (measured: 5-6 LEDs on a bowed line -> r~110 px -> depth clamped to
-                    // 0.10 m, which parked the hand at the head). Demand a well-spread arc.
-                    if (2 * Math.PI - largestGap < Math.toRadians(140)) continue;
-                    // Also require a 2-D point cloud, not a thin arc: the minor/major spread
-                    // ratio of a face-on ring is near 1; a semicircular arc is ~0.5.
-                    double mx = 0, my = 0;
-                    int cnt = 0;
-                    for (int m = 0; m < n; m++) {
-                        if (!in[m]) continue;
-                        mx += blobs.get(m).pixelX();
-                        my += blobs.get(m).pixelY();
-                        cnt++;
-                    }
-                    mx /= cnt;
-                    my /= cnt;
-                    double cxx = 0, cxy = 0, cyy = 0;
-                    for (int m = 0; m < n; m++) {
-                        if (!in[m]) continue;
-                        double dx = blobs.get(m).pixelX() - mx, dy = blobs.get(m).pixelY() - my;
-                        cxx += dx * dx;
-                        cxy += dx * dy;
-                        cyy += dy * dy;
-                    }
-                    double half = 0.5 * (cxx + cyy);
-                    double disc = Math.sqrt(0.25 * (cxx - cyy) * (cxx - cyy) + cxy * cxy);
-                    double major = half + disc, minor = Math.max(0, half - disc);
-                    if (major <= 0 || Math.sqrt(minor / major) < 0.5) continue;
+                    // A partial arc has an ill-conditioned radius, but the cam1 view of a real
+                    // ring is often a short arc (the two cameras are 50 deg apart). Keep the
+                    // original 106 deg floor here so stereo can still pair them; the stereo
+                    // reprojection and depth checks below reject wrong pairs.
+                    if (2 * Math.PI - largestGap < Math.toRadians(106)) continue;
                     if (best == null || count > best.count
                             || (count == best.count && rms < best.residual)) {
                         best = new CircleFit(ux, uy, r, rms, count, in);
@@ -986,13 +967,10 @@ public final class Cv10KitTrackingService extends Service
                 if (point == null) continue;
                 double error = Cv10KitStereoPnp.reprojectionError(point, f1.u, f1.v, k1, rel);
                 if (!(error <= 16.0)) continue;
-                // The two circles must also agree on scale: a match whose triangulated depth is
-                // far from the depth implied by the ring radius is a wrong pair (seen on device:
-                // r=114 px paired to a 0.52 m depth, which would make the physical ring 25 cm
-                // wide). Rejecting it keeps a bad pair from throwing the hand away from the face.
-                double focus = 0.5 * (k0.fx + k0.fy);
-                double monoZ = focus * t.ringRadius * t.depthScale / f0.radiusPx;
-                if (point[2] < 0.6 * monoZ || point[2] > 1.7 * monoZ) continue;
+                // Stereo is the PRIMARY depth: the monocular ring radius is often inflated when
+                // two controllers' LED dots are close and get fitted as one larger circle
+                // (measured: mono 0.17 m vs correct stereo 0.42 m for the same ring). Do NOT
+                // require them to agree, or the correct pair is rejected.
                 double ratio = f1.radiusPx / f0.radiusPx;
                 if (ratio < 0.4 || ratio > 2.0) continue;
                 double score = error + 20.0 * Math.abs(Math.log(ratio));
