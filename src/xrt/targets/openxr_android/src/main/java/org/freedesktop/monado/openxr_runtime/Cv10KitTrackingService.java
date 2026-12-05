@@ -150,10 +150,13 @@ public final class Cv10KitTrackingService extends Service
     // the same recenter a 3DoF controller applies at startup.
     private static float leftHandYawAlign, rightHandYawAlign;
     private static boolean leftHandYawAligned, rightHandYawAligned;
-    // The render model's pointing end (the LED ring) is local -Z, but the kit's raw IMU/handle
-    // frame is reversed relative to it, so the drawn controller faced backwards. Bias the
-    // published yaw by 180 deg; this also feeds the arm model, which shares the same frame.
-    private static final float HAND_YAW_BIAS = (float) Math.PI;
+    // Full-pose calibration: the first valid pose of each hand (captured after the gravity and
+    // yaw alignment) defines the standard orientation the render model is drawn in — pointing
+    // forward, upright. Storing its inverse makes the published pose identity at that moment and
+    // preserves every relative rotation afterwards, so the model matches the controller the user
+    // is actually holding when the session starts.
+    private static float[] leftHandZeroInv, rightHandZeroInv;
+    private static boolean leftHandZeroed, rightHandZeroed;
     // The native device only starts forwarding the rendered head orientation once the session
     // runs; latching the yaw alignment before that used an identity head and did nothing.
     private static volatile long lastHeadQuatNs;
@@ -966,29 +969,44 @@ public final class Cv10KitTrackingService extends Service
         float len = (float) Math.sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
         if (len > 1e-6f) { q[0] /= len; q[1] /= len; q[2] /= len; q[3] /= len; }
         boolean aligned = right ? rightHandYawAligned : leftHandYawAligned;
-        float align = (right ? rightHandYawAlign : leftHandYawAlign) + HAND_YAW_BIAS;
+        float align = right ? rightHandYawAlign : leftHandYawAlign;
         long now = System.nanoTime();
         boolean headReady = lastHeadQuatNs != 0 && now - lastHeadQuatNs <= STALE_NS;
         if (!aligned && imu.initialized() && headReady) {
             float[] head = headPoseAt(now, now);
             float handYaw = yawOf(q);
             float headYaw = yawOf(new float[] {head[3], head[4], head[5], head[6]});
-            float latched = (float) Math.IEEEremainder(headYaw - handYaw, 2 * Math.PI);
+            align = (float) Math.IEEEremainder(headYaw - handYaw, 2 * Math.PI);
             if (right) {
-                rightHandYawAlign = latched;
+                rightHandYawAlign = align;
                 rightHandYawAligned = true;
             } else {
-                leftHandYawAlign = latched;
+                leftHandYawAlign = align;
                 leftHandYawAligned = true;
             }
-            align = latched + HAND_YAW_BIAS;
             Log.i("CV10_HAND_YAW", (right ? "R" : "L") + String.format(java.util.Locale.ROOT,
-                    " handYaw=%.1f headYaw=%.1f align=%.1f bias=180",
+                    " handYaw=%.1f headYaw=%.1f align=%.1f",
                     Math.toDegrees(handYaw), Math.toDegrees(headYaw), Math.toDegrees(align)));
         }
         if (Math.abs(align) > 1e-4f) {
             q = quatMul(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
                     q[0], q[1], q[2], q[3]);
+        }
+        boolean zeroed = right ? rightHandZeroed : leftHandZeroed;
+        if (!zeroed && imu.initialized() && headReady) {
+            float[] inv = new float[] {-q[0], -q[1], -q[2], q[3]};
+            if (right) {
+                rightHandZeroInv = inv;
+                rightHandZeroed = true;
+            } else {
+                leftHandZeroInv = inv;
+                leftHandZeroed = true;
+            }
+            Log.i("CV10_HAND_YAW", (right ? "R" : "L") + " calibration zero latched");
+        }
+        float[] zeroInv = right ? rightHandZeroInv : leftHandZeroInv;
+        if (zeroInv != null) {
+            q = quatMul(zeroInv[0], zeroInv[1], zeroInv[2], zeroInv[3], q[0], q[1], q[2], q[3]);
         }
         return q;
     }
@@ -1001,10 +1019,14 @@ public final class Cv10KitTrackingService extends Service
      */
     private static float[] handOmega(RigOrientation imu, boolean right) {
         float[] w = new float[] {imu.wxWorld(), imu.wyWorld(), imu.wzWorld()};
-        float align = (right ? rightHandYawAlign : leftHandYawAlign) + HAND_YAW_BIAS;
+        float align = right ? rightHandYawAlign : leftHandYawAlign;
         if (Math.abs(align) > 1e-4f) {
-            return rotateByQuat(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
+            w = rotateByQuat(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
                     w[0], w[1], w[2]);
+        }
+        float[] zeroInv = right ? rightHandZeroInv : leftHandZeroInv;
+        if (zeroInv != null) {
+            w = rotateByQuat(zeroInv[0], zeroInv[1], zeroInv[2], zeroInv[3], w[0], w[1], w[2]);
         }
         return w;
     }
@@ -1049,8 +1071,8 @@ public final class Cv10KitTrackingService extends Service
         float[] head = headPoseAt(now, now);
         float hx = head[0], hy = head[1], hz = head[2];
         float qx = head[3], qy = head[4], qz = head[5], qw = head[6];
-        // 28 cm in front was so close it read as "behind the view"; push the standard pose out
-        // to 45 cm and lift it so both icons sit inside the lens instead of the bottom edge.
+        // 45 cm in front and a little lower than the eyes: close enough to read, far enough not
+        // to sit "behind the view". Both icons stay inside the lens at this offset.
         float lx = right ? 0.20f : -0.20f, ly = -0.22f, lz = -0.45f;
         float[] world = rotateByQuat(qx, qy, qz, qw, lx, ly, lz);
         return Cv10KitReport.HmdPose.synthetic(
@@ -1829,6 +1851,8 @@ public final class Cv10KitTrackingService extends Service
                 kitYawOffsetLeft = kitYawOffsetRight = 0f;
                 leftHandYawAlign = rightHandYawAlign = 0f;
                 leftHandYawAligned = rightHandYawAligned = false;
+                leftHandZeroInv = rightHandZeroInv = null;
+                leftHandZeroed = rightHandZeroed = false;
             } else {
                 return START_NOT_STICKY;
             }
@@ -2577,6 +2601,8 @@ public final class Cv10KitTrackingService extends Service
         kitYawOffsetLeft = kitYawOffsetRight = 0f;
         leftHandYawAlign = rightHandYawAlign = 0f;
         leftHandYawAligned = rightHandYawAligned = false;
+        leftHandZeroInv = rightHandZeroInv = null;
+        leftHandZeroed = rightHandZeroed = false;
     }
 
     private void startCamera(Thread job) {
