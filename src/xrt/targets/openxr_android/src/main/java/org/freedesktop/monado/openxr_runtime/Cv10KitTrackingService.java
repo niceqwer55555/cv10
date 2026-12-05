@@ -295,12 +295,15 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /**
-     * Blobs that never blink are room lights or screen reflections, not controller LEDs: the
-     * controllers flash their ring, so a cell seen in every one of the last WINDOW frames is
-     * masked out.
+     * Blobs that stay in the same cell are room lights or screen reflections, not controller
+     * LEDs: the controllers move, so their LEDs only occupy a cell for a frame or two. Count
+     * cumulative hits per cell and mask a cell once it has been seen WINDOW times. Critically,
+     * an empty detection frame must NOT reset the counters: detection here is ~2 s per frame
+     * and roughly half the frames contain no blobs at all, so a consecutive-frame rule never
+     * reaches its threshold and every static reflection leaks through as a fake ring.
      */
     private static final class StaticMask {
-        private static final int WINDOW = 30;
+        private static final int WINDOW = 8;
 
         private final int[] hits = new int[CELL_W * CELL_H];
 
@@ -309,14 +312,13 @@ public final class Cv10KitTrackingService extends Service
         }
 
         void update(java.util.List<Cv10KitBlobDetector.Blob> blobs, float minConf) {
-            boolean[] present = new boolean[hits.length];
-            if (blobs != null) {
-                for (Cv10KitBlobDetector.Blob b : blobs) {
-                    int index = b.y * CELL_W + b.x;
-                    if (b.confidence >= minConf && index >= 0 && index < present.length) present[index] = true;
+            if (blobs == null) return;
+            for (Cv10KitBlobDetector.Blob b : blobs) {
+                int index = b.y * CELL_W + b.x;
+                if (b.confidence >= minConf && index >= 0 && index < hits.length) {
+                    hits[index] = Math.min(hits[index] + 1, WINDOW);
                 }
             }
-            for (int i = 0; i < hits.length; i++) hits[i] = present[i] ? Math.min(hits[i] + 1, WINDOW) : 0;
         }
 
         boolean isStatic(Cv10KitBlobDetector.Blob b) {
