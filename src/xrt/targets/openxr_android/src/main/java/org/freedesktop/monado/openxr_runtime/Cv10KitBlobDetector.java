@@ -49,11 +49,17 @@ final class Cv10KitBlobDetector implements AutoCloseable {
         final float confidence;
         final int x; // heatmap cell x
         final int y; // heatmap cell y
+        // Pixel-accurate centre after refining on the raw Y8 plane. The heatmap is only 40x30
+        // cells (16 px each), which is too coarse for metric depth from a 30-60 px ring; the
+        // raw-image centroid is what keeps the hand position stable.
+        float ux, uy;
 
         Blob(float confidence, int x, int y) {
             this.confidence = confidence;
             this.x = x;
             this.y = y;
+            this.ux = x * (SRC_W / OUT_W) + SRC_W / OUT_W / 2f;
+            this.uy = y * (SRC_H / OUT_H) + SRC_H / OUT_H / 2f;
         }
 
         int sourceX() {
@@ -62,6 +68,15 @@ final class Cv10KitBlobDetector implements AutoCloseable {
 
         int sourceY() {
             return y * (SRC_H / OUT_H) + SRC_H / OUT_H / 2;
+        }
+
+        /** Refined pixel centre on the raw 640x480 plane. */
+        float pixelX() {
+            return ux;
+        }
+
+        float pixelY() {
+            return uy;
         }
     }
 
@@ -108,6 +123,49 @@ final class Cv10KitBlobDetector implements AutoCloseable {
 
     boolean isAvailable() {
         return interpreter != null;
+    }
+
+    /**
+     * Refines each coarse heatmap peak to a pixel-accurate centroid on the raw Y8 plane. The
+     * model only reports 16 px cells; a controller ring at arm's length is 30-60 px across, so
+     * using cell centres made the fitted ring radius (and therefore the depth) jump by tens of
+     * percent. The LED is the brightest compact spot in a small window, so an intensity-weighted
+     * centroid recovers its true centre.
+     */
+    static void refine(byte[] y8, List<Blob> blobs) {
+        if (y8 == null || y8.length < SRC_W * SRC_H || blobs == null) return;
+        final int half = 10;
+        for (Blob b : blobs) {
+            int cx = b.sourceX(), cy = b.sourceY();
+            int x0 = Math.max(1, cx - half), x1 = Math.min(SRC_W - 2, cx + half);
+            int y0 = Math.max(1, cy - half), y1 = Math.min(SRC_H - 2, cy + half);
+            int max = 0;
+            for (int y = y0; y <= y1; y++) {
+                int row = y * SRC_W;
+                for (int x = x0; x <= x1; x++) {
+                    int v = y8[row + x] & 0xff;
+                    if (v > max) max = v;
+                }
+            }
+            if (max < 150) continue; // too dim to refine; keep the coarse centre
+            int threshold = Math.max(150, max - 24);
+            double sx = 0, sy = 0, sw = 0;
+            for (int y = y0; y <= y1; y++) {
+                int row = y * SRC_W;
+                for (int x = x0; x <= x1; x++) {
+                    int v = y8[row + x] & 0xff;
+                    if (v < threshold) continue;
+                    double w = v - threshold + 1;
+                    sx += w * x;
+                    sy += w * y;
+                    sw += w;
+                }
+            }
+            if (sw > 0) {
+                b.ux = (float) (sx / sw);
+                b.uy = (float) (sy / sw);
+            }
+        }
     }
 
     /**

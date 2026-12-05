@@ -454,16 +454,16 @@ public final class Cv10KitTrackingService extends Service
         if (n < 4) return null;
         float mu = 0, mv = 0;
         for (Cv10KitBlobDetector.Blob b : group) {
-            mu += b.sourceX();
-            mv += b.sourceY();
+            mu += b.pixelX();
+            mv += b.pixelY();
         }
         mu /= n;
         mv /= n;
         float longest = 0;
         for (int i = 0; i < n; i++) {
-            float ui = group.get(i).sourceX(), vi = group.get(i).sourceY();
+            float ui = group.get(i).pixelX(), vi = group.get(i).pixelY();
             for (int j = 0; j < i; j++) {
-                float du = ui - group.get(j).sourceX(), dv = vi - group.get(j).sourceY();
+                float du = ui - group.get(j).pixelX(), dv = vi - group.get(j).pixelY();
                 longest = Math.max(longest, (float) Math.sqrt(du * du + dv * dv));
             }
         }
@@ -471,7 +471,7 @@ public final class Cv10KitTrackingService extends Service
         double sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0;
         double sx3 = 0, sy3 = 0, sxy2 = 0, sx2y = 0, sx2y2 = 0;
         for (Cv10KitBlobDetector.Blob b : group) {
-            double x = b.sourceX() - mu, y = b.sourceY() - mv;
+            double x = b.pixelX() - mu, y = b.pixelY() - mv;
             sxx += x * x; sxy += x * y; syy += y * y;
             sx += x; sy += y;
             sx3 += x * x * x; sy3 += y * y * y;
@@ -497,7 +497,7 @@ public final class Cv10KitTrackingService extends Service
         double fittedR = Math.sqrt(r2);
         double residual = 0;
         for (Cv10KitBlobDetector.Blob b : group) {
-            double x = b.sourceX() - mu, y = b.sourceY() - mv;
+            double x = b.pixelX() - mu, y = b.pixelY() - mv;
             double dr = Math.hypot(x - cx, y - cy) - fittedR;
             residual += dr * dr;
         }
@@ -1342,8 +1342,8 @@ public final class Cv10KitTrackingService extends Service
     private static final class BlobObservation implements Cv10KitStereoPnp.Observation {
         final Cv10KitBlobDetector.Blob blob;
         BlobObservation(Cv10KitBlobDetector.Blob blob) { this.blob = blob; }
-        public float sourceX() { return blob.sourceX(); }
-        public float sourceY() { return blob.sourceY(); }
+        public float sourceX() { return blob.pixelX(); }
+        public float sourceY() { return blob.pixelY(); }
     }
 
     private static java.util.List<Cv10KitStereoPnp.Observation> adaptBlobs(
@@ -2434,6 +2434,7 @@ public final class Cv10KitTrackingService extends Service
                     int dumpEvery = (int) property("debug.cv10.dump_frames", 0f);
                     java.util.List<Cv10KitBlobDetector.Blob> blobs =
                             blobDetector.detect(frame.camera0, 0.6f);
+                    Cv10KitBlobDetector.refine(frame.camera0, blobs);
                     // Dump only frames where the detector saw blobs, so we inspect the exact
                     // image that produced them (the next raw frame may be a dark/exposure gap).
                     if (dumpEvery > 0 && blobs != null && !blobs.isEmpty()
@@ -2467,7 +2468,7 @@ public final class Cv10KitTrackingService extends Service
                         StringBuilder where = new StringBuilder();
                         for (int i = 0; i < blobs.size() && i < 16; i++) {
                             Cv10KitBlobDetector.Blob b = blobs.get(i);
-                            where.append('(').append(b.sourceX()).append(',').append(b.sourceY())
+                            where.append('(').append(b.pixelX()).append(',').append(b.pixelY())
                                     .append(":").append(String.format("%.2f", b.confidence)).append(')');
                         }
                         Log.i("CV10_BLOB_DETECT", "frame=" + frame.frame.frameNumber
@@ -2505,6 +2506,7 @@ public final class Cv10KitTrackingService extends Service
                         boolean tryStereo = stereoPnpEnabled() && stereoRel != null;
                         if (tryStereo) {
                             blobs1 = blobDetector.detect(frame.camera1, 0.6f);
+                            Cv10KitBlobDetector.refine(frame.camera1, blobs1);
                             tryStereo = blobs1 != null && blobs1.size() >= 5;
                             long cam1DiagNs = System.nanoTime();
                             if (cam1DiagNs - lastCam1DiagNs > 2_000_000_000L) {
