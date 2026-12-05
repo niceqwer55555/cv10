@@ -799,13 +799,17 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		// Kit hand offline: keep a stable, world-fixed pose and place the wrist with the
 		// phone-style 3DoF arm model. Do NOT take the head orientation here: the kit head is
 		// a drifting 3DoF IMU, so following it makes the absent controller spin by itself.
-		struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
-		if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head) == XRT_SUCCESS) {
-			const struct xrt_quat identity = {0, 0, 0, 1};
-			out->pose.orientation = identity;
-			cv10_phone_arm_apply(&d->arm, at_ns, &head, d->right, false, out);
-			out->pose.orientation = identity;
-		}
+		// Phone-style arm model would put the wrist ~0.75 m below the local view (screen
+		// edge). Use the same symmetric home the Java tracker publishes so the absent
+		// controller stays visible and still instead of drifting off-screen.
+		const struct xrt_quat identity = {0, 0, 0, 1};
+		const struct xrt_vec3 home = {d->right ? 0.22f : -0.22f, -0.25f, -0.35f};
+		out->pose.orientation = identity;
+		out->pose.position = home;
+		out->relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
+		                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
+		                      XRT_SPACE_RELATION_POSITION_VALID_BIT |
+		                      XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
 	}
 	os_thread_helper_unlock(&d->worker);
 	return XRT_SUCCESS;
