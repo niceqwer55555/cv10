@@ -583,6 +583,11 @@ public final class Cv10KitTrackingService extends Service
         // Written by the tracking worker, read by the native controller thread via readHand().
         private volatile float x, y, z, w = 1f;
         private long lastNs;
+        // Per-instance diagnostic throttle: a single static one made left/right hands share a
+        // 500 ms slot, so the log always showed whichever hand happened to print first (often
+        // the still one) and hid the moving hand's gyro data.
+        private long gyroDiagNs;
+        private String side = "?";
         // Last linear acceleration in the world frame with gravity removed (m/s^2), for the
         // VIO predictor. Written together with the quaternion so both stay time-consistent.
         private volatile float axWorld, ayWorld, azWorld;
@@ -620,11 +625,11 @@ public final class Cv10KitTrackingService extends Service
                         "raw=(%d,%d,%d) len=%.0f", sample.mx, sample.my, sample.mz,
                         Math.sqrt(mx * mx + my * my + mz * mz)));
             }
-            long gyroDiagNs = System.nanoTime();
-            if (gyroDiagNs - lastGyroDiagNs > 500_000_000L) {
-                lastGyroDiagNs = gyroDiagNs;
-                Log.i("CV10_GYRO_RAW", String.format(java.util.Locale.ROOT,
-                        "gyro=(%.3f,%.3f,%.3f) mag=%.3f acc=(%.2f,%.2f,%.2f) clock=%d",
+            long nowDiag = System.nanoTime();
+            if (nowDiag - gyroDiagNs > 500_000_000L) {
+                gyroDiagNs = nowDiag;
+                Log.i("CV10_GYRO_RAW", side + String.format(java.util.Locale.ROOT,
+                        " gyro=(%.3f,%.3f,%.3f) mag=%.3f acc=(%.2f,%.2f,%.2f) clock=%d",
                         sample.gx, sample.gy, sample.gz,
                         Math.sqrt(sample.gx * sample.gx + sample.gy * sample.gy + sample.gz * sample.gz),
                         sample.ax, sample.ay, sample.az, sample.deviceNs));
@@ -970,13 +975,14 @@ public final class Cv10KitTrackingService extends Service
 
     /** Head-anchored grip: slightly out to each side, below and in front of the head. */
     private static Cv10KitReport.HmdPose syntheticGripPose(boolean right) {
-        float hx = 0f, hy = 0f, hz = 0f, qx = 0f, qy = 0f, qz = 0f, qw = 1f;
-        TimedPose head = latest;
-        if (fresh(head, System.nanoTime())) {
-            Cv10KitReport.HmdPose p = head.pose;
-            hx = p.x; hy = p.y; hz = p.z;
-            qx = p.qx; qy = p.qy; qz = p.qz; qw = p.qw;
-        }
+        long now = System.nanoTime();
+        // Use headPoseAt(), which falls back to the native head quaternion fed from
+        // cv10_device.c (same frame as the compositor) when SLAM has no pose. Reading
+        // `latest` alone left the grip at identity when SLAM never solved, so turning
+        // the head did not carry the controller with it — 3DoF should stay head-locked.
+        float[] head = headPoseAt(now, now);
+        float hx = head[0], hy = head[1], hz = head[2];
+        float qx = head[3], qy = head[4], qz = head[5], qw = head[6];
         float lx = right ? 0.22f : -0.22f, ly = -0.30f, lz = -0.28f;
         float[] world = rotateByQuat(qx, qy, qz, qw, lx, ly, lz);
         return Cv10KitReport.HmdPose.synthetic(
@@ -1333,7 +1339,10 @@ public final class Cv10KitTrackingService extends Service
         HandInput input = right ? rightInput : leftInput;
         long now = System.nanoTime();
         boolean requested = handsRequested();
-        boolean inputFresh = input != null && now - input.arrivalNs <= STALE_NS;
+        // Hand HID reports come in bursts; allow a 1 s gap before treating the controller as
+        // stale (STALE_NS=250 ms is for camera/head and is too tight here). Combined with the
+        // 5 s offline reset, brief report gaps no longer freeze or reset the hand rotation.
+        boolean inputFresh = input != null && now - input.arrivalNs <= 1_000_000_000L;
         if (now - lastHandStateLogNs > 2_000_000_000L) {
             lastHandStateLogNs = now;
             long imuAgeNs = now - (right ? rightImuNs : leftImuNs);
@@ -1348,10 +1357,13 @@ public final class Cv10KitTrackingService extends Service
         boolean handUsable = inputFresh && !imuDead;
         if (handUsable) {
             if (right) lastHandSeenNsRight = now; else lastHandSeenNsLeft = now;
-        } else if (lastSeen != 0L && now - lastSeen > 1_000_000_000L) {
-            // Controller went offline. Drop its integrated orientation/arm baseline so a stale
-            // gyro vector or broken clock cannot keep spinning the icon while it is absent.
-            (right ? rightHandImu : leftHandImu).reset();
+        } else if (lastSeen != 0L && now - lastSeen > 5_000_000_000L) {
+            // Controller reports stalled. Reset only the ARM baseline (position geometry) —
+            // NEVER the IMU orientation. This kit's HID delivery is bursty and its gyro can
+            // repeat a payload for a few frames, which tripped imuFrozen and reset the whole
+            // quaternion to identity; the hand then snapped back instead of following rotation.
+            // A genuine clock restart is handled separately in updateHand() (forceIntegrate),
+            // so there is no need to throw away a perfectly good orientation here.
             if (right) rightArm.reset(); else leftArm.reset();
             (right ? rightOptical : leftOptical).reset();
             if (right) lastHandSeenNsRight = 0L; else lastHandSeenNsLeft = 0L;
@@ -1580,21 +1592,26 @@ public final class Cv10KitTrackingService extends Service
                 // VIO translation was tried here and always crept away (accel bias integrated
                 // twice), so it is deliberately NOT used as the base. Optical, when available,
                 // is handled by the opticalFixed branch above and never reaches this code.
-                float[] fallbackGrip = right ? gripAnchorRight : gripAnchorLeft;
-                double[] basePos = new double[] {
-                        fallbackGrip != null ? fallbackGrip[0] : wrist[0],
-                        fallbackGrip != null ? fallbackGrip[1] : wrist[1],
-                        fallbackGrip != null ? fallbackGrip[2] : wrist[2]};
+                // Head-anchored grip, recomputed every frame: a real 3DoF controller keeps its
+                // icon at a fixed offset IN FRONT OF THE HEAD, so turning the head carries the
+                // controller around with the view. The previously latched world anchor froze it
+                // in space and made it appear to drift away when the user turned. This is the
+                // same call the native HAND_IMU 3DoF fallback uses (syntheticGripPose).
+                Cv10KitReport.HmdPose gripPose = syntheticGripPose(right);
+                float[] fallbackGrip = new float[] {gripPose.x, gripPose.y, gripPose.z};
+                double[] basePos = new double[] {gripPose.x, gripPose.y, gripPose.z};
                 if (now - lastArmBaseLogNs > 2_000_000_000L) {
                     lastArmBaseLogNs = now;
+                    float[] hd = headPoseAt(now, now);
                     Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
-                            "vio=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f) p=(%.3f,%.3f,%.3f) anchor=(%.3f,%.3f,%.3f)",
+                            "vio=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f) p=(%.3f,%.3f,%.3f) anchor=(%.3f,%.3f,%.3f) headQ=(%.3f,%.3f,%.3f,%.3f)",
                             basePos[0], basePos[1], basePos[2], wrist[0], wrist[1], wrist[2],
                             ax, ay, az, dx, dy, dz,
                             p.x, p.y, p.z,
                             fallbackGrip != null ? fallbackGrip[0] : wrist[0],
                             fallbackGrip != null ? fallbackGrip[1] : wrist[1],
-                            fallbackGrip != null ? fallbackGrip[2] : wrist[2]));
+                            fallbackGrip != null ? fallbackGrip[2] : wrist[2],
+                            hd[3], hd[4], hd[5], hd[6]));
                 }
                 // Pure 3DoF mode: publish the FIXED grip anchor as position, with no arm-model
                 // delta. The arm model's "zero" was latched at an arbitrary startup posture, so
@@ -2337,9 +2354,11 @@ public final class Cv10KitTrackingService extends Service
             // when the stock SDK is skipped, so readHand() has a live, per-hand rotation source.
             if (handImuOrientationEnabled()) {
                 if (right) {
+                    rightHandImu.side = "R ";
                     rightHandImu.integrate(current);
                     rightImuNs = arrival;
                 } else {
+                    leftHandImu.side = "L ";
                     leftHandImu.integrate(current);
                     leftImuNs = arrival;
                 }
