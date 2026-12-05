@@ -1614,6 +1614,12 @@ public final class Cv10KitTrackingService extends Service
                     ax = clampWristDelta(wrist[0] - armZero[0], 0.35f, 0.15f);
                     ay = clampWristDelta(wrist[1] - armZero[1], 0.35f, 0.15f);
                     az = clampWristDelta(wrist[2] - armZero[2], 0.35f, 0.15f);
+                    if (!right) {
+                        // The left ring correction reverses the arm-model wrist vertically:
+                        // physically up read as down. Mirror the vertical delta so the icon
+                        // follows raising/lowering the hand.
+                        ay = -ay;
+                    }
                 }
                 // Low-pass the arm delta only enough to reject single-frame spikes. A long
                 // (150 ms) filter made deliberate hand motion feel laggy and muted compared to
