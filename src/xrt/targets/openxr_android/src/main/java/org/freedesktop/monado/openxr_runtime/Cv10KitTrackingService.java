@@ -787,6 +787,8 @@ public final class Cv10KitTrackingService extends Service
         float qw() { return w; }
         boolean initialized() { return lastNs != 0; }
         boolean imuFrozen() { return imuFrozen; }
+        /** Held still long enough (accel ~1 g, small gyro) to trust the pose as a calibration zero. */
+        boolean steady() { return steadyFrames >= 200; }
 
         void reset() {
             x = 0; y = 0; z = 0; w = 1f; lastNs = 0;
@@ -972,7 +974,7 @@ public final class Cv10KitTrackingService extends Service
         float align = right ? rightHandYawAlign : leftHandYawAlign;
         long now = System.nanoTime();
         boolean headReady = lastHeadQuatNs != 0 && now - lastHeadQuatNs <= STALE_NS;
-        if (!aligned && imu.initialized() && headReady) {
+        if (!aligned && imu.initialized() && imu.steady() && headReady) {
             float[] head = headPoseAt(now, now);
             float handYaw = yawOf(q);
             float headYaw = yawOf(new float[] {head[3], head[4], head[5], head[6]});
@@ -993,7 +995,7 @@ public final class Cv10KitTrackingService extends Service
                     q[0], q[1], q[2], q[3]);
         }
         boolean zeroed = right ? rightHandZeroed : leftHandZeroed;
-        if (!zeroed && imu.initialized() && headReady) {
+        if (!zeroed && imu.initialized() && imu.steady() && headReady) {
             float[] inv = new float[] {-q[0], -q[1], -q[2], q[3]};
             if (right) {
                 rightHandZeroInv = inv;
