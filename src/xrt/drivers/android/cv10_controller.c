@@ -657,10 +657,10 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_MENU].active = fresh;
 	xdev->inputs[CV10_MENU].timestamp = d->menu_ns;
 	xdev->inputs[CV10_MENU].value.boolean = fresh && d->menu;
-	// When a kit hand goes offline, keep the slot alive using the phone-style 3DoF arm
-	// model driven by the head pose. This is the runtime-level fallback to "phone + 3DoF"
-	// without having to recreate the device list mid-session.
-	bool fallback = d->kit && d->head != NULL;
+	// When a kit hand goes offline, keep the slot alive with the fixed home pose below. The kit
+	// controller is created without a head device, so the fallback must key off d->kit alone:
+	// gating on d->head left the pose invalid and hid the controller until the hand IMU warmed up.
+	bool fallback = d->kit;
 	bool tracked = (fresh && d->orientation_valid && report_is_fresh(d->pose_ns)) || fallback;
 	xdev->inputs[CV10_GRIP].active = tracked;
 	xdev->inputs[CV10_GRIP].timestamp = d->pose_ns;
@@ -828,13 +828,12 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 				                    &out->pose); // openxr_aim: -39.4 deg
 			}
 		}
-	} else if (d->kit && d->head != NULL) {
-		// Kit hand offline: keep a stable, world-fixed pose and place the wrist with the
-		// phone-style 3DoF arm model. Do NOT take the head orientation here: the kit head is
-		// a drifting 3DoF IMU, so following it makes the absent controller spin by itself.
-		// Phone-style arm model would put the wrist ~0.75 m below the local view (screen
-		// edge). Use the same symmetric home the Java tracker publishes so the absent
-		// controller stays visible and still instead of drifting off-screen.
+	} else if (d->kit) {
+		// Kit hand offline (still warming up, HID stall or USB re-enumeration): keep a stable,
+		// world-fixed pose so the controller stays visible instead of disappearing. Do NOT take
+		// the head orientation here: the kit head is a drifting 3DoF IMU, so following it makes
+		// the absent controller spin by itself. Use the same symmetric home the Java tracker
+		// publishes.
 		const struct xrt_quat identity = {0, 0, 0, 1};
 		const struct xrt_vec3 home = {d->right ? 0.22f : -0.22f, -0.25f, -0.35f};
 		out->pose.orientation = identity;
