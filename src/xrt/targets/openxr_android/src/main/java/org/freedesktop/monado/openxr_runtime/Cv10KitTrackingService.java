@@ -1559,49 +1559,19 @@ public final class Cv10KitTrackingService extends Service
                 // tracks physical translation. Using a fixed OpticalTrack last-fix here (the old
                 // behaviour) froze translation completely: dx/dy/dz below were computed but never
                 // applied to the published pose, so the wrist sat at the anchor + arm rotation.
-                Cv10KitVioFusion baseVio = right ? rightVio : leftVio;
+                // 3DoF-style stable position: anchor the hand at a FIXED world grip point and
+                // let the arm model (head + hand orientation -> geometric wrist) supply ALL
+                // translation. The arm model never integrates acceleration, so unlike VIO it
+                // cannot drift — it is the same reason 3DoF controllers feel rock-solid: the
+                // pose comes from gyro orientation + geometry, never from double-integrated IMU.
+                // VIO translation was tried here and always crept away (accel bias integrated
+                // twice), so it is deliberately NOT used as the base. Optical, when available,
+                // is handled by the opticalFixed branch above and never reaches this code.
                 float[] fallbackGrip = right ? gripAnchorRight : gripAnchorLeft;
-                double[] basePos = baseVio.isInitialized() ? baseVio.position()
-                        : new double[] {fallbackGrip != null ? fallbackGrip[0] : wrist[0],
-                                        fallbackGrip != null ? fallbackGrip[1] : wrist[1],
-                                        fallbackGrip != null ? fallbackGrip[2] : wrist[2]};
-                // IMU dead-reckoning accumulates bias: even with ZUPT stopping the velocity when
-                // the hand is still, the integrated position stays at whatever offset it drifted
-                // to, so every movement leaves the controller sitting a little further from its
-                // rest grip ("creeping drift"). With no optical fix to re-anchor it, gently pull
-                // the published base back toward the latch point while the hand is at rest.
-                // Only when VIO velocity is near zero, so real translation is never suppressed.
-                // Also hard-clamp to a ~0.8 m sphere so a bad accel spell can never park the
-                // controller behind the head. Both act on the published pos, not the VIO state,
-                // so the filter keeps its trajectory and recovers if an optical fix returns.
-                if (fallbackGrip != null) {
-                    double ox = basePos[0] - fallbackGrip[0];
-                    double oy = basePos[1] - fallbackGrip[1];
-                    double oz = basePos[2] - fallbackGrip[2];
-                    double off = Math.sqrt(ox * ox + oy * oy + oz * oz);
-                    double[] vel = baseVio.isInitialized() ? baseVio.velocity() : new double[] {0, 0, 0};
-                    double speed = Math.sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
-                    if (speed < 0.15 && off > 0.02) {
-                        // Rest: ease home with a 1.5 s time constant, so it settles back without
-                        // a visible snap. Frame rate here is ~readHand Hz; use wall time.
-                        long homeAt = right ? lastHomeEaseNsRight : lastHomeEaseNsLeft;
-                        double dtn = homeAt != 0L && now > homeAt ? (now - homeAt) * 1e-9 : 0;
-                        homeAt = now;
-                        if (right) lastHomeEaseNsRight = homeAt; else lastHomeEaseNsLeft = homeAt;
-                        float ease = (float) (1.0 - Math.exp(-dtn / 1.5));
-                        ox *= (1.0 - ease); oy *= (1.0 - ease); oz *= (1.0 - ease);
-                    } else {
-                        if (right) lastHomeEaseNsRight = now; else lastHomeEaseNsLeft = now;
-                    }
-                    final double MAX_HAND_REACH = 0.8;
-                    if (off > MAX_HAND_REACH) {
-                        double s = MAX_HAND_REACH / off;
-                        ox *= s; oy *= s; oz *= s;
-                    }
-                    basePos = new double[] {fallbackGrip[0] + ox,
-                                            fallbackGrip[1] + oy,
-                                            fallbackGrip[2] + oz};
-                }
+                double[] basePos = new double[] {
+                        fallbackGrip != null ? fallbackGrip[0] : wrist[0],
+                        fallbackGrip != null ? fallbackGrip[1] : wrist[1],
+                        fallbackGrip != null ? fallbackGrip[2] : wrist[2]};
                 if (now - lastArmBaseLogNs > 2_000_000_000L) {
                     lastArmBaseLogNs = now;
                     Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
@@ -1627,11 +1597,11 @@ public final class Cv10KitTrackingService extends Service
             double dt = PREDICT_NS * 1e-9;
             double dtPos = PREDICT_POS_NS * 1e-9;
             Cv10KitReport.HmdPose pose = sample.pose;
-            double[] velocity = (right ? rightVio : leftVio).velocity();
+            // No position extrapolation: VIO velocity is double-integrated IMU and would
+            // reintroduce the very drift this arm-model path avoids. Rotation is still
+            // extrapolated below from the gyro (3DoF-style, stable).
             RigOrientation poseImu = right ? rightHandImu : leftHandImu;
-            float px = pose.x + (float) (velocity[0] * dtPos);
-            float py = pose.y + (float) (velocity[1] * dtPos);
-            float pz = pose.z + (float) (velocity[2] * dtPos);
+            float px = pose.x, py = pose.y, pz = pose.z;
             float[] wHandle = handOmega(poseImu, right);
             float wx = wHandle[0], wy = wHandle[1], wz = wHandle[2];
             float omega = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
@@ -2093,8 +2063,40 @@ public final class Cv10KitTrackingService extends Service
                 // so the controllers track smoothly instead of jumping every ~2 seconds.
                 if (blobDetector != null && blobDetector.isAvailable() && --blobSampleCountdown <= 0) {
                     blobSampleCountdown = 1; // next frame
+                    // Diagnostics: dump the raw camera plane on demand (debug.cv10.dump_frames=N,
+                    // N>0 = dump every Nth detected frame) so we can see whether the hand LEDs
+                    // are actually in view or the detector only sees fixed room reflections.
+                    int dumpEvery = (int) property("debug.cv10.dump_frames", 0f);
                     java.util.List<Cv10KitBlobDetector.Blob> blobs =
                             blobDetector.detect(frame.camera0, 0.6f);
+                    // Dump only frames where the detector saw blobs, so we inspect the exact
+                    // image that produced them (the next raw frame may be a dark/exposure gap).
+                    if (dumpEvery > 0 && blobs != null && !blobs.isEmpty()
+                            && frame.frame.frameNumber % dumpEvery == 0) {
+                        try {
+                            java.io.File out = new java.io.File(getFilesDir(),
+                                    "cam_" + frame.frame.frameNumber + ".y8");
+                            try (java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
+                                os.write(frame.camera0, 0, Cv10KitReport.CAMERA_WIDTH * Cv10KitReport.CAMERA_HEIGHT);
+                            }
+                            Log.i("CV10_DUMP", "saved " + out.getName() + " blobs=" + blobs.size());
+                        } catch (Throwable ignored) { }
+                    }
+                    // Correlate detector output with the actual image brightness: a detector
+                    // emitting high-confidence blobs on an all-black frame is hallucinating
+                    // (model/input-preprocess bug), not seeing real LEDs or room reflections.
+                    if (blobs != null && !blobs.isEmpty() && (System.nanoTime() - lastBlobLogNs > 2_000_000_000L)) {
+                        int imMax = 0;
+                        long imSum = 0;
+                        for (int p = 0; p < frame.camera0.length; p++) {
+                            int v = frame.camera0[p] & 0xff;
+                            if (v > imMax) imMax = v;
+                            imSum += v;
+                        }
+                        Log.i("CV10_BLOB_INPUT", "frame=" + frame.frame.frameNumber
+                                + " imgMax=" + imMax + " imgMean=" + (imSum / frame.camera0.length)
+                                + " blobs=" + blobs.size());
+                    }
                     if (blobs != null && (System.nanoTime() - lastBlobLogNs > 2_000_000_000L)) {
                         lastBlobLogNs = System.nanoTime();
                         StringBuilder where = new StringBuilder();
