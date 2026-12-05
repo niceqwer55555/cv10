@@ -103,6 +103,7 @@ public final class Cv10KitTrackingService extends Service
     private static volatile float lastOpticalQualityLeft, lastOpticalQualityRight;
     private static long lastPosDiagNs;
     private static long lastDepthDiagNs;
+    private static long lastArmBaseLogNs;
     private static long lastImuAccelDiagNsL, lastImuAccelDiagNsR;
     private static long lastAccelRawDiagNs;
     private static long lastUpdateHandDiagL, lastUpdateHandDiagR;
@@ -1079,8 +1080,19 @@ public final class Cv10KitTrackingService extends Service
                     // Keep Z (forward/back) unchanged.
                     dx = -smooth[0]; dy = -smooth[1]; dz = smooth[2];
                 }
+                // 3DoF kit/phone controllers in OpenXR use the absolute arm-model position
+                // recomputed from the head pose every frame (cv10_arm_model_apply in native).
+                // Use the same base for the 6DoF kit path and add only the optical translation
+                // on top. The previous home + armDelta base used a different frame and made
+                // the wrists sit somewhere other than the 3DoF design.
+                if (now - lastArmBaseLogNs > 2_000_000_000L) {
+                    lastArmBaseLogNs = now;
+                    Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
+                            "wrist=(%.3f,%.3f,%.3f) delta=(%.3f,%.3f,%.3f)",
+                            wrist[0], wrist[1], wrist[2], dx, dy, dz));
+                }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        homeX + ax + dx, homeY + ay + dy, homeZ + az + dz,
+                        wrist[0] + dx, wrist[1] + dy, wrist[2] + dz,
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
                 source = source + "+ARM" + String.format(java.util.Locale.ROOT,
                         "(%.2f,%.2f,%.2f)", dx, dy, dz);
