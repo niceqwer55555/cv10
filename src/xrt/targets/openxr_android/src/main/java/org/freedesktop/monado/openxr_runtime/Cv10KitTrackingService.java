@@ -1074,7 +1074,10 @@ public final class Cv10KitTrackingService extends Service
                         smooth[2] += alpha * (rz - smooth[2]);
                     }
                     if (right) smoothedDeltaAtNsRight = now; else smoothedDeltaAtNsLeft = now;
-                    dx = smooth[0]; dy = smooth[1]; dz = smooth[2];
+                    // The locator camera's X/Y axes are mirrored relative to the HMD on this
+                    // kit: physical left/right and up/down produced reversed optical deltas.
+                    // Keep Z (forward/back) unchanged.
+                    dx = -smooth[0]; dy = -smooth[1]; dz = smooth[2];
                 }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         homeX + ax + dx, homeY + ay + dy, homeZ + az + dz,
