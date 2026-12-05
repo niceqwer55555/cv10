@@ -1,0 +1,6 @@
+id=cv10_camera_uvc
+name=CV10 Camera UVC Access
+version=v1
+versionCode=1
+author=WorkBuddy
+description=Allow the Monado CV10 runtime to open the 6DoF locator UVC camera under Enforcing SELinux.
