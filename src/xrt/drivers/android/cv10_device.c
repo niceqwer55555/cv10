@@ -135,12 +135,29 @@ cv10_kit_worker(void *ptr)
 	jclass cls = cv10_load_java_class(env, context, CV10_KIT_TRACKING_SERVICE);
 	if (jni_error(env) || !cls) goto done;
 	jmethodID read = (*env)->GetStaticMethodID(env, cls, "readPose", "([F)J");
-	if (!read) goto done;
+	if (jni_error(env) || !read) goto done;
+	// The tracking service places the controllers with the head orientation the app is
+	// rendered with. Without head SLAM that relation only exists here, in the USB-IMU
+	// history, so forward every new sample to it.
+	jmethodID head_orientation = (*env)->GetStaticMethodID(env, cls, "setHeadOrientation", "(FFFF)V");
+	jni_error(env);
 	jfloatArray buffer = (*env)->NewFloatArray(env, 7);
 	if (!buffer) goto done;
 
-	int64_t previous = 0;
+	int64_t previous = 0, last_head = 0;
 	while (os_thread_helper_is_running(&d->kit_worker)) {
+		if (head_orientation && d->history) {
+			int64_t head_ns = 0;
+			struct xrt_space_relation head;
+			memset(&head, 0, sizeof(head));
+			if (m_relation_history_get_latest(d->history, &head_ns, &head) && head_ns != last_head) {
+				const struct xrt_quat *q = &head.pose.orientation;
+				(*env)->CallStaticVoidMethod(env, cls, head_orientation, (jfloat)q->x, (jfloat)q->y,
+				                             (jfloat)q->z, (jfloat)q->w);
+				if (jni_error(env)) head_orientation = NULL;
+				last_head = head_ns;
+			}
+		}
 		int64_t time_ns = (*env)->CallStaticLongMethod(env, cls, read, buffer);
 		if (jni_error(env)) break;
 		if (time_ns > previous) {

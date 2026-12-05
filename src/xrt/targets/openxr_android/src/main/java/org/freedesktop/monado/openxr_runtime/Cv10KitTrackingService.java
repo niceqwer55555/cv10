@@ -98,6 +98,9 @@ public final class Cv10KitTrackingService extends Service
     // posture and place both hands at a symmetric, visible grip afterwards.
     private static volatile float[] armWristZeroLeft, armWristZeroRight;
     private static long armWristZeroAtNsLeft, armWristZeroAtNsRight;
+    // Last time each arm zero was eased toward the current wrist. Re-centering the zero while
+    // the hand rests keeps the published pose from parking at a startup-posture offset.
+    private static long armZeroEaseNsLeft, armZeroEaseNsRight;
     // Fast, lightly smoothed optical translation. The VIO filter is deliberately conservative
     // and adds visible lag; for the arm-model wrist we use the raw optical solve directly with
     // only a 50 ms low-pass, which keeps motion responsive without letting noise jump.
@@ -1488,7 +1491,23 @@ public final class Cv10KitTrackingService extends Service
                     if (armZero == null) {
                         armZero = wrist.clone();
                         if (right) armWristZeroRight = armZero; else armWristZeroLeft = armZero;
+                    } else {
+                        // Slowly re-center the arm zero toward the current wrist. The arm model
+                        // starts from each hand's first IMU posture, so a latched zero bakes in a
+                        // constant offset: with the hand at rest the controller sat ~0.4 m away
+                        // from the grip ("drifted"). With an 8 s time constant the zero cannot
+                        // follow deliberate movement (so raising/lowering/side-to-side still
+                        // moves the controller), but a resting hand slowly returns to the grip
+                        // point instead of parking at an arbitrary startup offset. Never resets
+                        // orientation — that path is handled separately on genuine offline.
+                        long easeAt = right ? armZeroEaseNsRight : armZeroEaseNsLeft;
+                        double dtn = easeAt > 0L && now > easeAt ? (now - easeAt) * 1e-9 : 0;
+                        float ease = (float) (1.0 - Math.exp(-dtn / 8.0));
+                        armZero[0] += ease * (wrist[0] - armZero[0]);
+                        armZero[1] += ease * (wrist[1] - armZero[1]);
+                        armZero[2] += ease * (wrist[2] - armZero[2]);
                     }
+                    if (right) armZeroEaseNsRight = now; else armZeroEaseNsLeft = now;
                     // Arm-model wrist geometry is NOT a linear displacement: pointing swings
                     // the geometric wrist on an arc that can reach +/-0.8 m even when the hand
                     // barely translated. Using it 1:1 pushed armDelta into the clamp, parking
@@ -1613,18 +1632,18 @@ public final class Cv10KitTrackingService extends Service
                             fallbackGrip != null ? fallbackGrip[2] : wrist[2],
                             hd[3], hd[4], hd[5], hd[6]));
                 }
-                // Pure 3DoF mode: publish the FIXED grip anchor as position, with no arm-model
-                // delta. The arm model's "zero" was latched at an arbitrary startup posture, so
-                // ax/ay/az carry a constant offset that parks the hand far from the body and
-                // reads as drift; even when still, the hand sat ~0.4 m in front of the anchor.
-                // A fixed position is exactly what a native 3DoF controller does: orientation
-                // follows the gyro 1:1 (below, with dynamic extrapolation), position never
-                // moves — rock solid, zero drift. Optical fixes (when available) still take
+                // Head-anchored grip + arm-model delta: the grip point tracks the head (so the
+                // controller stays in front of the view), while the arm geometry supplies real
+                // up/down/left/right response as the hand moves — the "3DoF-style" feel the user
+                // expects, where the icon follows the hand instead of sitting frozen. The arm
+                // zero now slowly re-centers (see above), so this motion never accumulates into
+                // the permanent offset that previously read as drift. Rotation still follows the
+                // gyro 1:1 with dynamic extrapolation below. Optical fixes, when available, take
                 // the separate opticalFixed branch above.
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        (float) basePos[0], (float) basePos[1], (float) basePos[2],
+                        (float) (basePos[0] + ax), (float) (basePos[1] + ay), (float) (basePos[2] + az),
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
-                source = source + "+GRIP";
+                source = source + "+ARM";
             }
         }
         if (tracked) {
@@ -1734,6 +1753,7 @@ public final class Cv10KitTrackingService extends Service
                 gripAnchorLeft = gripAnchorRight = null;
                 armWristZeroLeft = armWristZeroRight = null;
                 armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
+                armZeroEaseNsLeft = armZeroEaseNsRight = 0L;
                 smoothedDeltaLeft = smoothedDeltaRight = null;
                 smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
                 smoothedArmLeft = smoothedArmRight = null;
