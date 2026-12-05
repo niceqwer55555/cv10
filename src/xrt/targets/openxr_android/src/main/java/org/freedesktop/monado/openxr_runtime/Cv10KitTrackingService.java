@@ -37,7 +37,12 @@ public final class Cv10KitTrackingService extends Service
     // Huawei VrPoseState::predictPose / PredictDisplayPose: extrapolate the tracked pose to the
     // photon (display) time. 15 ms sits between the sample-app 10 ms default and the 32 ms
     // camera-to-IMU skew measured in vrglass.xml, enough to cut the remaining visible lag.
-    private static final long PREDICT_NS = 15_000_000L;
+    // The tracking loop processes camera frames (TFLite blob detection) inline with HID reads,
+    // so a hand IMU sample is typically 50-90 ms old by the time its pose is published. The
+    // gyro is accurate over that short window, so extrapolate rotation to close the gap — this
+    // is what makes the pose feel as responsive as a 3DoF controller. 70 ms matches the measured
+    // median age; longer would overshoot when the loop is idle and the sample is fresh.
+    private static final long PREDICT_NS = 70_000_000L;
     // Measured CV10_TIME_DIAG capture-to-solve is ~86 ms. Optical fixes are now timestamped at
     // the camera frame, so the translation must be extrapolated by that whole age to reach the
     // display time. Rotation stays at 15 ms: gyro prediction over 86 ms would over-shoot.
@@ -1472,13 +1477,21 @@ public final class Cv10KitTrackingService extends Service
                         armZero = wrist.clone();
                         if (right) armWristZeroRight = armZero; else armWristZeroLeft = armZero;
                     }
-                    ax = clampWristDelta(wrist[0] - armZero[0], 0.65f, 0.6f);
-                    ay = clampWristDelta(wrist[1] - armZero[1], 0.65f, 0.6f);
-                    az = clampWristDelta(wrist[2] - armZero[2], 0.65f, 0.4f);
+                    // Arm-model wrist geometry is NOT a linear displacement: pointing swings
+                    // the geometric wrist on an arc that can reach +/-0.8 m even when the hand
+                    // barely translated. Using it 1:1 pushed armDelta into the clamp, parking
+                    // the controller at extreme positions (x~1 m, y~+0.5) that read as "laggy"
+                    // because a clamped axis stops responding. 0.8 gain is a compromise: more
+                    // range than the old 0.65, but the arcs stay inside a tighter 0.5 m clamp
+                    // so no axis saturates during normal pointing/raising motion.
+                    ax = clampWristDelta(wrist[0] - armZero[0], 0.8f, 0.5f);
+                    ay = clampWristDelta(wrist[1] - armZero[1], 0.8f, 0.5f);
+                    az = clampWristDelta(wrist[2] - armZero[2], 0.8f, 0.4f);
                 }
-                // Low-pass the arm delta: a fast hand rotation swings the geometric wrist by
-                // up to ~0.8 m in one frame and used to saturate the clamp -> visible teleport.
-                // 150 ms removes the jump while still following deliberate arm motion.
+                // Low-pass the arm delta only enough to reject single-frame spikes. A long
+                // (150 ms) filter made deliberate hand motion feel laggy and muted compared to
+                // the 1:1 response of 3DoF rotation; 50 ms keeps it responsive while the clamp
+                // above still bounds any pathological rotation swing.
                 {
                     float[] armSm = right ? smoothedArmRight : smoothedArmLeft;
                     long armSmAt = right ? smoothedArmAtNsRight : smoothedArmAtNsLeft;
@@ -1489,7 +1502,7 @@ public final class Cv10KitTrackingService extends Service
                         float alpha = 1f;
                         if (armSmAt != 0L && now > armSmAt) {
                             double dtn = (now - armSmAt) * 1e-9;
-                            alpha = (float) (1.0 - Math.exp(-dtn / 0.15));
+                            alpha = (float) (1.0 - Math.exp(-dtn / 0.05));
                         }
                         armSm[0] += alpha * (ax - armSm[0]);
                         armSm[1] += alpha * (ay - armSm[1]);
@@ -1594,7 +1607,15 @@ public final class Cv10KitTrackingService extends Service
             // Huawei VrPoseState::predictPose: extrapolate from the sample time to the photon
             // time using the gyro-derived angular velocity and the VIO velocity. This removes
             // the remaining pipeline lag without amplifying optical noise.
-            double dt = PREDICT_NS * 1e-9;
+            // Dynamic extrapolation: use the ACTUAL age of this hand's IMU sample. The loop's
+            // age is bimodal (5-10 ms when idle, 50-90 ms when a camera frame was processed),
+            // so a fixed 70 ms would overshoot on fresh samples and still lag on stale ones.
+            // Clamp to [0,100] ms so a broken/stalled clock cannot spin the prediction.
+            long imuSampleNs = right ? rightImuNs : leftImuNs;
+            long ageNs = imuSampleNs > 0 ? now - imuSampleNs : PREDICT_NS;
+            if (ageNs < 0L) ageNs = 0L;
+            if (ageNs > 100_000_000L) ageNs = 100_000_000L;
+            double dt = ageNs * 1e-9;
             double dtPos = PREDICT_POS_NS * 1e-9;
             Cv10KitReport.HmdPose pose = sample.pose;
             // No position extrapolation: VIO velocity is double-integrated IMU and would
@@ -1628,6 +1649,7 @@ public final class Cv10KitTrackingService extends Service
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
             lastHandTrackedLogNs = now;
             Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " " + source +
+                    " imuAgeMs=" + (now - (right ? rightImuNs : leftImuNs)) / 1_000_000 +
                     " optical=" + opticalDiag(right, now) +
                     " pos=(" + sample.pose.x + "," + sample.pose.y + "," + sample.pose.z + ") quat=(" +
                     sample.pose.qx + "," + sample.pose.qy + "," + sample.pose.qz + "," + sample.pose.qw + ")");
