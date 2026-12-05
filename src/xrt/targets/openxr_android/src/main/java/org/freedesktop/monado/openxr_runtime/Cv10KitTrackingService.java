@@ -1080,19 +1080,25 @@ public final class Cv10KitTrackingService extends Service
                     // Keep Z (forward/back) unchanged.
                     dx = -smooth[0]; dy = -smooth[1]; dz = smooth[2];
                 }
-                // 3DoF kit/phone controllers in OpenXR use the absolute arm-model position
-                // recomputed from the head pose every frame (cv10_arm_model_apply in native).
-                // Use the same base for the 6DoF kit path and add only the optical translation
-                // on top. The previous home + armDelta base used a different frame and made
-                // the wrists sit somewhere other than the 3DoF design.
+                // Use the fused VIO position as the world-anchored base: it already contains
+                // the optical delta relative to gripAnchor. Adding the raw optical delta again
+                // double-counts it and mixes the grip frame with the arm-model wrist frame.
+                // The arm model only contributes its change from the latched first posture.
+                Cv10KitVioFusion baseVio = right ? rightVio : leftVio;
+                float[] fallbackGrip = right ? gripAnchorRight : gripAnchorLeft;
+                double[] basePos = baseVio.isInitialized() ? baseVio.position()
+                        : new double[] {fallbackGrip != null ? fallbackGrip[0] : wrist[0],
+                                        fallbackGrip != null ? fallbackGrip[1] : wrist[1],
+                                        fallbackGrip != null ? fallbackGrip[2] : wrist[2]};
                 if (now - lastArmBaseLogNs > 2_000_000_000L) {
                     lastArmBaseLogNs = now;
                     Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
-                            "wrist=(%.3f,%.3f,%.3f) delta=(%.3f,%.3f,%.3f)",
-                            wrist[0], wrist[1], wrist[2], dx, dy, dz));
+                            "vio=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f)",
+                            basePos[0], basePos[1], basePos[2], wrist[0], wrist[1], wrist[2],
+                            ax, ay, az, dx, dy, dz));
                 }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        wrist[0] + dx, wrist[1] + dy, wrist[2] + dz,
+                        (float) (basePos[0] + ax), (float) (basePos[1] + ay), (float) (basePos[2] + az),
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
                 source = source + "+ARM" + String.format(java.util.Locale.ROOT,
                         "(%.2f,%.2f,%.2f)", dx, dy, dz);
