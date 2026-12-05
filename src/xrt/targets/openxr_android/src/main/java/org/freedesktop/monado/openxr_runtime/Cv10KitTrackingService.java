@@ -198,11 +198,10 @@ public final class Cv10KitTrackingService extends Service
     private static volatile int headHistoryNext;
     // Blob heatmap is 40x30 cells of 16 px.
     private static final int CELL_W = 40, CELL_H = 30;
-    // LED-ring cells are linked when they are at most this far apart (in cells). The detector
-    // heatmap is 16 px/cell and neighbouring LEDs of one ring are ~2 cells apart. A larger
-    // radius merged the left and right rings into one cluster whenever the controllers were
-    // held close together, which produced a single false ring at half the true depth.
-    private static final float LINK_CELLS = 3.0f;
+    // LED-ring cells are linked when they are at most this far apart (in cells). The heatmap is
+    // 16 px/cell; a single ring's dots can be 3-4 cells apart at close range, while two separate
+    // rings that merge are rejected by the circle-fit residual in ringFix().
+    private static final float LINK_CELLS = 4.0f;
 
     /** Runtime-tunable parameters, reloaded every second from the debug.cv10.* properties. */
     private static final class Tunables {
@@ -211,7 +210,7 @@ public final class Cv10KitTrackingService extends Service
         // Y8 dumps. The old 180 default mirrored the optical position left/right and up/down,
         // which also swapped the hands and made the controllers flicker between mirrored spots.
         int camRoll = 0;           // image rotation against the head frame
-        float minConf = 0.85f;     // LED cells below this confidence are ignored
+        float minConf = 0.8f;      // LED cells below this confidence are ignored
         float ringRadius = 0.049f; // controller LED ring radius, metres
         int holdMs = 400;          // keep the last optical fix this long before 3DoF fallback
         float depthScale = 1.0f;   // manual correction of the ring-size depth
@@ -280,11 +279,6 @@ public final class Cv10KitTrackingService extends Service
         private long lastMeasureNs;
         private boolean valid;
         private int cells;
-        // Candidate ring used to (re)acquire a hand. A single frame's fit can still be a
-        // reflection cluster, so require the same position in several consecutive fixes.
-        private float candX, candY, candZ;
-        private int candFrames;
-        private long candAtNs;
 
         /** A recent fix (not just the hold after the ring was lost). */
         boolean valid(long now) {
@@ -301,27 +295,15 @@ public final class Cv10KitTrackingService extends Service
             valid = false;
             lastMeasureNs = 0;
             vx = vy = vz = 0;
-            candFrames = 0;
-            candAtNs = 0;
         }
 
         void measure(float x, float y, float z, long atNs, int cellCount) {
             boolean continuing = valid && atNs > lastMeasureNs && atNs - lastMeasureNs <= 300_000_000L;
             if (!continuing) {
-                float jump = candFrames > 0
-                        ? (float) Math.sqrt((x - candX) * (x - candX) + (y - candY) * (y - candY)
-                                + (z - candZ) * (z - candZ))
-                        : Float.MAX_VALUE;
-                if (candFrames > 0 && jump <= 0.15f && atNs - candAtNs <= 600_000_000L) {
-                    candFrames++;
-                } else {
-                    candX = x;
-                    candY = y;
-                    candZ = z;
-                    candFrames = 1;
-                }
-                candAtNs = atNs;
-                if (candFrames < 2) return;
+                // The circle fit already rejected scattered screen clusters, and fixes are sparse
+                // (the firmware auto exposure only shows the LEDs in some frames), so requiring
+                // two consecutive fixes made the hand never acquire at all. Accept the first
+                // validated ring and rely on the innovation gate and position smoothing below.
                 px = x;
                 py = y;
                 pz = z;
@@ -1297,8 +1279,8 @@ public final class Cv10KitTrackingService extends Service
         double[] pixels = new double[2 * blobs.size()];
         for (int i = 0; i < blobs.size(); i++) {
             Cv10KitBlobDetector.Blob b = blobs.get(i);
-            pixels[2 * i] = b.sourceX();
-            pixels[2 * i + 1] = b.sourceY();
+            pixels[2 * i] = b.pixelX();
+            pixels[2 * i + 1] = b.pixelY();
         }
         // The locator IMU gives the head orientation; with the grip held in front this is a good
         // stand-in for the hand's camera-frame orientation and anchors the weak rotation axis.
