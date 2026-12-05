@@ -1047,7 +1047,7 @@ public final class Cv10KitTrackingService extends Service
                     // The camera alternates between real LED clusters and ~20 false blobs from
                     // screen reflections. A low-quality solve must not yank the wrist; hold the
                     // last good translation until a confident PnP fix arrives.
-                    boolean useOptical = fresh(optical, now) && opticalQuality >= 0.15f;
+                    boolean useOptical = fresh(optical, now) && opticalQuality >= 0.05f;
                     Cv10KitReport.HmdPose sourcePose = useOptical ? optical.pose : p;
                     float rx = clampWristDelta(sourcePose.x - anchor[0], 2.0f, 0.4f);
                     float ry = clampWristDelta(sourcePose.y - anchor[1], 2.0f, 0.4f);
@@ -1342,6 +1342,19 @@ public final class Cv10KitTrackingService extends Service
                     Log.w("CV10_PNP", "hand calibration unavailable: " + failure.getMessage());
                     if (!noStockSdk) throw failure;
                 }
+                // This kit does not expose HID hand calibration, but the locator camera
+                // calibration is available. Without a rig/intrinsics solveSoftwarePnp() returns
+                // null immediately, so optical translation is exactly zero and the controller
+                // only follows the arm model. Install a synthetic LED rig + camera intrinsics.
+                if (leftLedRig == null) leftLedRig = syntheticLedRig(false);
+                if (rightLedRig == null) rightLedRig = syntheticLedRig(true);
+                if (pnpIntrinsics == null && cameras.length > 0) {
+                    Cv10KitCalibration.CameraCalibration cam0 = cameras[0];
+                    pnpIntrinsics = new Cv10KitPnp.Intrinsics(
+                            cam0.intrinsics[0], cam0.intrinsics[1], cam0.intrinsics[2], cam0.intrinsics[3]);
+                }
+                Log.i("CV10_PNP", "fallback rig installed: L=" + (leftLedRig != null) +
+                        " R=" + (rightLedRig != null) + " intrinsics=" + (pnpIntrinsics != null));
             }
             Cv10KitSlam slam = null;
             String slamFailure = null;
@@ -1555,7 +1568,7 @@ public final class Cv10KitTrackingService extends Service
                 if (blobDetector != null && blobDetector.isAvailable() && --blobSampleCountdown <= 0) {
                     blobSampleCountdown = 1; // next frame
                     java.util.List<Cv10KitBlobDetector.Blob> blobs =
-                            blobDetector.detect(frame.camera0, 0.35f);
+                            blobDetector.detect(frame.camera0, 0.6f);
                     if (blobs != null && (System.nanoTime() - lastBlobLogNs > 2_000_000_000L)) {
                         lastBlobLogNs = System.nanoTime();
                         StringBuilder where = new StringBuilder();
@@ -1593,7 +1606,7 @@ public final class Cv10KitTrackingService extends Service
                         java.util.List<Cv10KitBlobDetector.Blob> blobs1 = null;
                         boolean tryStereo = stereoPnpEnabled() && stereoRel != null;
                         if (tryStereo) {
-                            blobs1 = blobDetector.detect(frame.camera1, 0.35f);
+                            blobs1 = blobDetector.detect(frame.camera1, 0.6f);
                             tryStereo = blobs1 != null && blobs1.size() >= 5;
                             long cam1DiagNs = System.nanoTime();
                             if (cam1DiagNs - lastCam1DiagNs > 2_000_000_000L) {
