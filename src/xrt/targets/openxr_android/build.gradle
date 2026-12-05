@@ -204,6 +204,14 @@ android {
     }
 
     def cv10Abi = project.findProperty('cv10Abi')
+    // The recovered 6DoF kit and CF20 interaction models ship in vendor/cv10-models. Embed them
+    // by default when present so every build exposes the real controller render models instead
+    // of leaving apps on their placeholder; an explicit -P property still overrides the path.
+    def vendorModels = rootProject.file('vendor/cv10-models')
+    def cv10ControllerModelFile = project.findProperty('cv10ControllerModel') ?
+        rootProject.file(project.property('cv10ControllerModel')) : new File(vendorModels, 'cf20.glb')
+    def cv10KitModelDir = project.findProperty('cv10KitControllerModelDir') ?
+        rootProject.file(project.property('cv10KitControllerModelDir')) : vendorModels
     defaultConfig {
         applicationId cv10ApplicationId
         ndk {
@@ -216,8 +224,8 @@ android {
         minSdkVersion project.sharedMinSdk
         targetSdkVersion project.sharedTargetSdk
 
-        versionCode = 145
-        versionName = '0.1.4-rc.42'
+        versionCode = 147
+        versionName = '0.1.4-rc.44'
 
         println versionName
         println versionCode
@@ -232,15 +240,18 @@ android {
                     "-DANDROID_PLATFORM=${project.sharedMinSdk}",
                     "-DANDROID_STL=${project.stl}",
                     "-DANDROID_ARM_NEON=TRUE",
-                    "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
-                        rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
-                    "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (project.findProperty('cv10KitControllerModelDir') ?
-                        rootProject.file(project.property('cv10KitControllerModelDir')).absolutePath.replace('\\', '/') : '')
+                    "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (cv10ControllerModelFile.exists() ?
+                        cv10ControllerModelFile.absolutePath.replace('\\', '/') : ''),
+                    "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (cv10KitModelDir.exists() ?
+                        cv10KitModelDir.absolutePath.replace('\\', '/') : '')
 
             }
             if (project.pythonBinary != null) {
                 println "Path to Python 3 explicitly specified: ${project.pythonBinary}"
                 cmake.arguments "-DPYTHON_EXECUTABLE=${project.pythonBinary}"
+                // FindPython3 (CMake >= 3.12) only honours Python3_EXECUTABLE; keep both so the
+                // generated model/extension headers build in either configuration.
+                cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
             }
         }
 

@@ -753,6 +753,33 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 	}
 }
 
+// The kit's tracked pose is the LED-ring (render-model) origin. The PC driver's render
+// model (huawei_controller_right.json) defines the OpenXR grip and aim as component-local
+// transforms of that origin: the grip sits ~10 cm back along the handle and pitched 20.6
+// degrees, the aim sits at the front tip pitched -39.4 degrees. Publishing the tracked
+// origin directly left the hand ~10 cm in front of the handle, so compose the OEM offsets
+// here. Model space keeps the tracked origin because the imported GLB is authored in the
+// render-model frame.
+static void
+kit_apply_component(const struct xrt_pose *device, bool right, float x, float y, float z, float pitch,
+                    struct xrt_pose *out)
+{
+	const struct xrt_vec3 local_x = {1, 0, 0};
+	struct xrt_quat pitch_q;
+	math_quat_from_angle_vector(pitch, &local_x, &pitch_q);
+	const struct xrt_vec3 offset = {
+	    .x = right ? -x : x,
+	    .y = y,
+	    .z = z,
+	};
+	struct xrt_vec3 rotated;
+	math_quat_rotate_vec3(&device->orientation, &offset, &rotated);
+	out->position.x = device->position.x + rotated.x;
+	out->position.y = device->position.y + rotated.y;
+	out->position.z = device->position.z + rotated.z;
+	math_quat_rotate(&device->orientation, &pitch_q, &out->orientation);
+}
+
 static xrt_result_t
 controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns, struct xrt_space_relation *out)
 {
@@ -769,6 +796,13 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		struct cv10_hand_pose pose = {.grip = *out, .aim_orientation = {0, 0, 0, 1}};
 		get_hand_pose_locked(d, at_ns, &pose);
 		*out = pose.grip;
+		if (!model && !alvr_grip && d->kit && name == XRT_INPUT_SIMPLE_GRIP_POSE) {
+			// Model space stays at the tracked LED-ring origin; only the grip moves back
+			// into the hand.
+			const struct xrt_pose device = out->pose;
+			kit_apply_component(&device, d->right, 0.007f, -0.00182941f, 0.1019482f, 0.3595380f,
+			                    &out->pose); // openxr_grip: 20.6 deg
+		}
 		if (alvr_grip) {
 			// Invert the Quest 2 render model's SteamVR tip pitch, measured as -37.4 degrees.
 			const struct xrt_vec3 x = {1, 0, 0};
@@ -786,13 +820,12 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 			if (!d->kit) {
 				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
 			} else {
-				// The kit paddle's aim ray needs the same +90 deg local-X rotation the phone
-				// uses to point along its top edge, otherwise the ray is 90 deg off the grip.
-				const struct xrt_vec3 local_x = {1, 0, 0};
-				struct xrt_quat forward_to_top;
-				math_quat_from_angle_vector(1.57079632679f, &local_x, &forward_to_top);
-				struct xrt_quat base = out->pose.orientation;
-				math_quat_rotate(&base, &forward_to_top, &out->pose.orientation);
+				// Same idea as the grip: the OEM render model's "openxr_aim" component puts the
+				// ray at the controller tip (7 mm below centre, 39.4 deg down) instead of at the
+				// LED-ring origin with an arbitrary +90 deg top-edge correction.
+				const struct xrt_pose device = out->pose;
+				kit_apply_component(&device, d->right, 0.007f, -0.03894766f, 0.00949694f, -0.6876595f,
+				                    &out->pose); // openxr_aim: -39.4 deg
 			}
 		}
 	} else if (d->kit && d->head != NULL) {
