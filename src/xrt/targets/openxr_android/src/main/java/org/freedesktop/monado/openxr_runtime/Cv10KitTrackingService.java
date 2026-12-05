@@ -1034,7 +1034,7 @@ public final class Cv10KitTrackingService extends Service
         };
     }
 
-    /** Head-anchored grip: slightly out to each side, below and in front of the head. */
+    /** Head-anchored grip: to each side, a little below the eyes and comfortably in front. */
     private static Cv10KitReport.HmdPose syntheticGripPose(boolean right) {
         long now = System.nanoTime();
         // Use headPoseAt(), which falls back to the native head quaternion fed from
@@ -1044,7 +1044,9 @@ public final class Cv10KitTrackingService extends Service
         float[] head = headPoseAt(now, now);
         float hx = head[0], hy = head[1], hz = head[2];
         float qx = head[3], qy = head[4], qz = head[5], qw = head[6];
-        float lx = right ? 0.22f : -0.22f, ly = -0.30f, lz = -0.28f;
+        // 28 cm in front was so close it read as "behind the view"; push the standard pose out
+        // to 45 cm and lift it so both icons sit inside the lens instead of the bottom edge.
+        float lx = right ? 0.20f : -0.20f, ly = -0.22f, lz = -0.45f;
         float[] world = rotateByQuat(qx, qy, qz, qw, lx, ly, lz);
         return Cv10KitReport.HmdPose.synthetic(
                 hx + world[0], hy + world[1], hz + world[2],
@@ -1570,12 +1572,11 @@ public final class Cv10KitTrackingService extends Service
                     // geometric wrist on an arc that reaches well past half a metre even when the
                     // hand barely translated. At 0.8 gain / 0.5 m clamp that parked the controller
                     // far from the symmetric grip and out of the view as soon as the user moved.
-                    // The resting pose already sits near the bottom of the 95 deg field of view,
-                    // so keep the excursion tiny: the icon starts from the standard position and
-                    // only nudges with deliberate motion, never leaving the visible area.
-                    ax = clampWristDelta(wrist[0] - armZero[0], 0.25f, 0.08f);
-                    ay = clampWristDelta(wrist[1] - armZero[1], 0.25f, 0.08f);
-                    az = clampWristDelta(wrist[2] - armZero[2], 0.25f, 0.08f);
+                    // With the standard pose now 45 cm out, a 15 cm cap still keeps both icons
+                    // inside the lens while letting deliberate motion read.
+                    ax = clampWristDelta(wrist[0] - armZero[0], 0.35f, 0.15f);
+                    ay = clampWristDelta(wrist[1] - armZero[1], 0.35f, 0.15f);
+                    az = clampWristDelta(wrist[2] - armZero[2], 0.35f, 0.15f);
                 }
                 // Low-pass the arm delta only enough to reject single-frame spikes. A long
                 // (150 ms) filter made deliberate hand motion feel laggy and muted compared to

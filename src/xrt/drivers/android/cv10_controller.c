@@ -835,7 +835,9 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		// the absent controller spin by itself. Use the same symmetric home the Java tracker
 		// publishes.
 		const struct xrt_quat identity = {0, 0, 0, 1};
-		const struct xrt_vec3 home = {d->right ? 0.22f : -0.22f, -0.25f, -0.35f};
+		// Match the Java tracker's head-anchored standard pose (0.20 m out, 0.22 m below,
+		// 0.45 m in front) so the controller does not jump when hand data arrives.
+		const struct xrt_vec3 home = {d->right ? 0.20f : -0.20f, -0.22f, -0.45f};
 		out->pose.orientation = identity;
 		out->pose.position = home;
 		out->relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
