@@ -1853,12 +1853,12 @@ public final class Cv10KitTrackingService extends Service
                 Cv10KitReport.HmdPose gripPose = syntheticGripPose(right);
                 float[] fallbackGrip = new float[] {gripPose.x, gripPose.y, gripPose.z};
                 float[] opticalBase = right ? opticalBaseRight : opticalBaseLeft;
-                long opticalBaseNs = right ? opticalBaseAtNsRight : opticalBaseAtNsLeft;
                 double[] basePos;
-                if (opticalBase != null && now - opticalBaseNs <= 5_000_000_000L) {
+                if (opticalBase != null) {
                     // The ring dropped out of view: keep the controller where the last optical
-                    // fix placed it instead of snapping back to the head-anchored grip, which is
-                    // tens of centimetres away and made the model flicker between two spots.
+                    // fix placed it. The previous 5-second expiry snapped it back to the
+                    // head-anchored grip (tens of centimetres away), which looked like the
+                    // controller teleporting on its own. The base is cleared on hand offline.
                     basePos = new double[] {opticalBase[0], opticalBase[1], opticalBase[2]};
                 } else {
                     basePos = new double[] {gripPose.x, gripPose.y, gripPose.z};
