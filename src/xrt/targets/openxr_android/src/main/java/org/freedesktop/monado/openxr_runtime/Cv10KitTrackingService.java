@@ -150,6 +150,10 @@ public final class Cv10KitTrackingService extends Service
     // the same recenter a 3DoF controller applies at startup.
     private static float leftHandYawAlign, rightHandYawAlign;
     private static boolean leftHandYawAligned, rightHandYawAligned;
+    // The render model's pointing end (the LED ring) is local -Z, but the kit's raw IMU/handle
+    // frame is reversed relative to it, so the drawn controller faced backwards. Bias the
+    // published yaw by 180 deg; this also feeds the arm model, which shares the same frame.
+    private static final float HAND_YAW_BIAS = (float) Math.PI;
     // The native device only starts forwarding the rendered head orientation once the session
     // runs; latching the yaw alignment before that used an identity head and did nothing.
     private static volatile long lastHeadQuatNs;
@@ -962,23 +966,24 @@ public final class Cv10KitTrackingService extends Service
         float len = (float) Math.sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
         if (len > 1e-6f) { q[0] /= len; q[1] /= len; q[2] /= len; q[3] /= len; }
         boolean aligned = right ? rightHandYawAligned : leftHandYawAligned;
-        float align = right ? rightHandYawAlign : leftHandYawAlign;
+        float align = (right ? rightHandYawAlign : leftHandYawAlign) + HAND_YAW_BIAS;
         long now = System.nanoTime();
         boolean headReady = lastHeadQuatNs != 0 && now - lastHeadQuatNs <= STALE_NS;
         if (!aligned && imu.initialized() && headReady) {
             float[] head = headPoseAt(now, now);
             float handYaw = yawOf(q);
             float headYaw = yawOf(new float[] {head[3], head[4], head[5], head[6]});
-            align = (float) Math.IEEEremainder(headYaw - handYaw, 2 * Math.PI);
+            float latched = (float) Math.IEEEremainder(headYaw - handYaw, 2 * Math.PI);
             if (right) {
-                rightHandYawAlign = align;
+                rightHandYawAlign = latched;
                 rightHandYawAligned = true;
             } else {
-                leftHandYawAlign = align;
+                leftHandYawAlign = latched;
                 leftHandYawAligned = true;
             }
+            align = latched + HAND_YAW_BIAS;
             Log.i("CV10_HAND_YAW", (right ? "R" : "L") + String.format(java.util.Locale.ROOT,
-                    " handYaw=%.1f headYaw=%.1f align=%.1f",
+                    " handYaw=%.1f headYaw=%.1f align=%.1f bias=180",
                     Math.toDegrees(handYaw), Math.toDegrees(headYaw), Math.toDegrees(align)));
         }
         if (Math.abs(align) > 1e-4f) {
@@ -996,7 +1001,7 @@ public final class Cv10KitTrackingService extends Service
      */
     private static float[] handOmega(RigOrientation imu, boolean right) {
         float[] w = new float[] {imu.wxWorld(), imu.wyWorld(), imu.wzWorld()};
-        float align = right ? rightHandYawAlign : leftHandYawAlign;
+        float align = (right ? rightHandYawAlign : leftHandYawAlign) + HAND_YAW_BIAS;
         if (Math.abs(align) > 1e-4f) {
             return rotateByQuat(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
                     w[0], w[1], w[2]);
