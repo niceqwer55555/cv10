@@ -103,6 +103,8 @@ public final class Cv10KitTrackingService extends Service
     // wrist teleports. Low-pass it (150 ms) before adding to the world base.
     private static volatile float[] smoothedArmLeft, smoothedArmRight;
     private static long smoothedArmAtNsLeft, smoothedArmAtNsRight;
+    // Last time the VIO base was eased back toward the grip anchor while the hand was at rest.
+    private static long lastHomeEaseNsLeft, lastHomeEaseNsRight;
     // Latest PnP quality per hand. Low-quality solves (often false blobs from screen
     // reflections) must not drag the wrist translation away from the last good fix.
     private static volatile float lastOpticalQualityLeft, lastOpticalQualityRight;
@@ -1563,6 +1565,43 @@ public final class Cv10KitTrackingService extends Service
                         : new double[] {fallbackGrip != null ? fallbackGrip[0] : wrist[0],
                                         fallbackGrip != null ? fallbackGrip[1] : wrist[1],
                                         fallbackGrip != null ? fallbackGrip[2] : wrist[2]};
+                // IMU dead-reckoning accumulates bias: even with ZUPT stopping the velocity when
+                // the hand is still, the integrated position stays at whatever offset it drifted
+                // to, so every movement leaves the controller sitting a little further from its
+                // rest grip ("creeping drift"). With no optical fix to re-anchor it, gently pull
+                // the published base back toward the latch point while the hand is at rest.
+                // Only when VIO velocity is near zero, so real translation is never suppressed.
+                // Also hard-clamp to a ~0.8 m sphere so a bad accel spell can never park the
+                // controller behind the head. Both act on the published pos, not the VIO state,
+                // so the filter keeps its trajectory and recovers if an optical fix returns.
+                if (fallbackGrip != null) {
+                    double ox = basePos[0] - fallbackGrip[0];
+                    double oy = basePos[1] - fallbackGrip[1];
+                    double oz = basePos[2] - fallbackGrip[2];
+                    double off = Math.sqrt(ox * ox + oy * oy + oz * oz);
+                    double[] vel = baseVio.isInitialized() ? baseVio.velocity() : new double[] {0, 0, 0};
+                    double speed = Math.sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+                    if (speed < 0.15 && off > 0.02) {
+                        // Rest: ease home with a 1.5 s time constant, so it settles back without
+                        // a visible snap. Frame rate here is ~readHand Hz; use wall time.
+                        long homeAt = right ? lastHomeEaseNsRight : lastHomeEaseNsLeft;
+                        double dtn = homeAt != 0L && now > homeAt ? (now - homeAt) * 1e-9 : 0;
+                        homeAt = now;
+                        if (right) lastHomeEaseNsRight = homeAt; else lastHomeEaseNsLeft = homeAt;
+                        float ease = (float) (1.0 - Math.exp(-dtn / 1.5));
+                        ox *= (1.0 - ease); oy *= (1.0 - ease); oz *= (1.0 - ease);
+                    } else {
+                        if (right) lastHomeEaseNsRight = now; else lastHomeEaseNsLeft = now;
+                    }
+                    final double MAX_HAND_REACH = 0.8;
+                    if (off > MAX_HAND_REACH) {
+                        double s = MAX_HAND_REACH / off;
+                        ox *= s; oy *= s; oz *= s;
+                    }
+                    basePos = new double[] {fallbackGrip[0] + ox,
+                                            fallbackGrip[1] + oy,
+                                            fallbackGrip[2] + oz};
+                }
                 if (now - lastArmBaseLogNs > 2_000_000_000L) {
                     lastArmBaseLogNs = now;
                     Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
@@ -1683,6 +1722,7 @@ public final class Cv10KitTrackingService extends Service
                 smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
                 smoothedArmLeft = smoothedArmRight = null;
                 smoothedArmAtNsLeft = smoothedArmAtNsRight = 0L;
+                lastHomeEaseNsLeft = lastHomeEaseNsRight = 0L;
                 lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
                 lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
                 lastHeadYaw = Float.NaN;
