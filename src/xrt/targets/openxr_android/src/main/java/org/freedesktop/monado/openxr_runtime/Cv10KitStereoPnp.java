@@ -104,7 +104,7 @@ final class Cv10KitStereoPnp {
      * backwards. Two calibrated rays intersect at the true depth instead.
      *
      * @return camera0 XYZ in metres, or null when the rays are degenerate or the depth is
-     *         outside the physical hand range (0.15-1.0 m)
+     *         outside the physical hand range (0.10-1.0 m)
      */
     static double[] triangulatePoint(double u0, double v0, double u1, double v1,
                                      Cv10KitPnp.Intrinsics k, RelativePose rel) {
@@ -124,7 +124,7 @@ final class Cv10KitStereoPnp {
         double[] ray1c1 = pixelRay(u1, v1, k1);
         double[] ray1c0 = Cv10KitPnp.rotate(rel.q, ray1c1[0], ray1c1[1], ray1c1[2]);
         double[] point = triangulate(ray0, new double[] {0, 0, 0}, ray1c0, rel.t);
-        if (point == null || point[2] < 0.15 || point[2] > 1.0) return null;
+        if (point == null || point[2] < 0.10 || point[2] > 1.0) return null;
         return point;
     }
 

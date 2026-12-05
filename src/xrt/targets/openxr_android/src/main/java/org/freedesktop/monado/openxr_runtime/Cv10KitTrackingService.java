@@ -334,12 +334,14 @@ public final class Cv10KitTrackingService extends Service
             {
                 float dt = (atNs - lastMeasureNs) * 1e-9f;
                 float ix = x - (px + vx * dt), iy = y - (py + vy * dt), iz = z - (pz + vz * dt);
-                // Reject a ring fix that teleported to a different blob cluster. A hand cannot
-                // move >0.35 m between two consecutive fixes; a bigger innovation is a false
-                // ring fitted to reflections/environment light. Ignore it instead of yanking
-                // the track.
                 float jump = (float) Math.sqrt(ix * ix + iy * iy + iz * iz);
-                if (jump > 0.35f) return;
+                // Reject a ring fix that teleported to a different blob cluster. The gate scales
+                // with the fix interval: a hand cannot move faster than ~1.2 m/s, so a 30 ms fix
+                // may only move ~4 cm. The old flat 0.35 m gate let a ring whose apparent radius
+                // (and therefore depth) changed between exposures jump tens of centimetres while
+                // the controller was only rotating in place.
+                float maxJump = 0.04f + 1.2f * dt;
+                if (jump > maxJump) return;
                 float a = 1f - (float) Math.exp(-dt / SMOOTH_SECONDS);
                 float b = a * a / (2f - a);
                 px += vx * dt + a * ix;
@@ -533,9 +535,11 @@ public final class Cv10KitTrackingService extends Service
         float radiusPx = (float) fittedR;
         double focal = 0.5 * (k.fx + k.fy);
         float z = (float) (focal * t.ringRadius * t.depthScale / radiusPx);
-        // A controller held in the hand cannot be closer than ~18 cm to the locator cameras.
+        // A controller held in the hand cannot be closer than ~10 cm to the locator cameras.
         // Anything nearer is a large false cluster (screen/reflection) read as a giant ring.
-        if (z < 0.18f || z > 1.0f) return null;
+        // The old 18 cm floor rejected the real ring when the user held the controller right in
+        // front of the glasses (measured 13-15 cm), which dropped optical tracking entirely.
+        if (z < 0.10f || z > 1.0f) return null;
         float x = (float) ((u - k.cx) / k.fx) * z;
         float y = (float) ((v - k.cy) / k.fy) * z;
         double roll = Math.toRadians(t.camRoll);
@@ -551,6 +555,21 @@ public final class Cv10KitTrackingService extends Service
     private static float distance(float[] a, float[] b) {
         float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
         return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * Coarse mean of one Y8 plane. The CV10 locator alternates a short (LED) exposure with a
+     * long (room) exposure; the short one is nearly black apart from the controller LEDs.
+     */
+    private static int frameMean(byte[] y8) {
+        if (y8 == null || y8.length == 0) return 0;
+        long sum = 0;
+        int n = 0;
+        for (int i = 0; i < y8.length; i += 16) {
+            sum += y8[i] & 0xff;
+            n++;
+        }
+        return (int) (sum / n);
     }
 
     /**
@@ -603,23 +622,32 @@ public final class Cv10KitTrackingService extends Service
      */
     private static void measureOpticalHands(java.util.List<Cv10KitBlobDetector.Blob> blobs,
                                             java.util.List<Cv10KitBlobDetector.Blob> blobs1,
-                                            long atNs) {
+                                            long atNs, boolean spotFrame) {
         long now = System.nanoTime();
         if (now - lastTuneNs > 1_000_000_000L) {
             lastTuneNs = now;
             tune = loadTunables();
         }
         Tunables t = tune;
-        staticMask.update(blobs, t.minConf);
+        // The static mask removes fixed room reflections from the long-exposure frames. On the
+        // LED (short-exposure) frames the only bright spots are the controller LEDs, so masking
+        // them would hide a controller held still: after ~1.6 s its own LEDs score as "static"
+        // and optical tracking drops out, which is what made a resting hand fall back to the
+        // arm model and then jump when a new fix arrived.
+        if (!spotFrame) staticMask.update(blobs, t.minConf);
         Cv10KitPnp.Intrinsics k = pnpIntrinsics;
         if (blobs == null || k == null) return;
 
-        java.util.ArrayList<RingFix> fixes = collectRings(blobs, k, t, staticMask);
+        // LED spots of a large/close ring are up to ~90 px apart (above the 64 px heatmap
+        // link), so they need a wider cluster link. Two controllers' rings stay >110 px apart.
+        float linkCells = spotFrame ? 6.5f : LINK_CELLS;
+        StaticMask mask = spotFrame ? null : staticMask;
+        java.util.ArrayList<RingFix> fixes = collectRings(blobs, k, t, mask, linkCells);
         int stereoFixes = 0;
         Cv10KitStereoPnp.RelativePose rel = stereoRel;
         if (blobs1 != null && rel != null && stereoPnpEnabled()) {
             Cv10KitPnp.Intrinsics k1 = pnpIntrinsics1 != null ? pnpIntrinsics1 : k;
-            java.util.ArrayList<RingFix> fixes1 = collectRings(blobs1, k1, t, staticMask);
+            java.util.ArrayList<RingFix> fixes1 = collectRings(blobs1, k1, t, mask, linkCells);
             stereoFixes = applyStereoDepth(fixes, fixes1, k, k1, rel, t);
             long diagNs = System.nanoTime();
             if (!fixes.isEmpty() && diagNs - lastStereoDepthDiagNs > 1_000_000_000L) {
@@ -723,7 +751,7 @@ public final class Cv10KitTrackingService extends Service
      */
     private static java.util.ArrayList<RingFix> collectRings(
             java.util.List<Cv10KitBlobDetector.Blob> blobs, Cv10KitPnp.Intrinsics k, Tunables t,
-            StaticMask mask) {
+            StaticMask mask, float linkCells) {
         java.util.ArrayList<RingFix> fixes = new java.util.ArrayList<>();
         if (blobs == null || k == null) return fixes;
         java.util.ArrayList<Cv10KitBlobDetector.Blob> points = new java.util.ArrayList<>();
@@ -751,7 +779,7 @@ public final class Cv10KitTrackingService extends Service
                     if (label[m] >= 0) continue;
                     Cv10KitBlobDetector.Blob c = points.get(m);
                     float dx = a.x - c.x, dy = a.y - c.y;
-                    if (dx * dx + dy * dy <= LINK_CELLS * LINK_CELLS) {
+                    if (dx * dx + dy * dy <= linkCells * linkCells) {
                         label[m] = clusters;
                         stack[top++] = m;
                     }
@@ -812,17 +840,21 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /**
-     * A hand that is not currently tracking must see the same ring twice within 600 ms and
-     * 0.15 m before the absolute tracker acquires it. A screen reflection fitted as a "ring"
-     * rarely repeats at the same 3D point, so this stops it from capturing a hand and
-     * teleporting the controller across the view. Hands with a live track bypass the gate and
-     * keep the existing innovation filter instead.
+     * A hand that is not currently tracking must see the same ring twice within 1.5 s and
+     * 0.15 m before the absolute tracker acquires it. On the LED frames only controller LEDs
+     * are bright, so a repeat cannot come from room reflections; the window is wide because a
+     * ring can be fitted on only one of several short-exposure frames (blink/exposure gaps).
+     * Hands with a live track bypass the gate and keep the innovation filter instead.
      */
     private static boolean confirmFix(boolean right, float[] world, long atNs, long now) {
-        if ((right ? rightOptical : leftOptical).recent(now)) return true;
+        // Only a fix that continues a LIVE track may update without confirmation. A ring that
+        // has been out of view for more than 150 ms (LED blink, hand edge-on, exposure gap) has
+        // to be seen twice at the same place before it may move the hand. Using the 2 s
+        // assignment window here let a false ring re-capture the hand after every blink.
+        if ((right ? rightOptical : leftOptical).live(now)) return true;
         PendingFix pending = right ? pendingRightFix : pendingLeftFix;
         long gap = atNs - pending.atNs;
-        if (pending.valid && gap > 0 && gap <= 600_000_000L) {
+        if (pending.valid && gap > 0 && gap <= 1_500_000_000L) {
             float dx = world[0] - pending.x, dy = world[1] - pending.y, dz = world[2] - pending.z;
             if (dx * dx + dy * dy + dz * dz <= 0.15f * 0.15f) {
                 pending.valid = false;
@@ -1897,13 +1929,12 @@ public final class Cv10KitTrackingService extends Service
                     if (right) armZeroEaseNsRight = now; else armZeroEaseNsLeft = now;
                     // Arm-model wrist geometry is NOT a linear displacement: pointing swings the
                     // geometric wrist on an arc that reaches well past half a metre even when the
-                    // hand barely translated. At 0.8 gain / 0.5 m clamp that parked the controller
-                    // far from the symmetric grip and out of the view as soon as the user moved.
-                    // With the standard pose now 45 cm out, a 15 cm cap still keeps both icons
-                    // inside the lens while letting deliberate motion read.
-                    ax = clampWristDelta(wrist[0] - armZero[0], 0.35f, 0.15f);
-                    ay = clampWristDelta(wrist[1] - armZero[1], 0.35f, 0.15f);
-                    az = clampWristDelta(wrist[2] - armZero[2], 0.35f, 0.15f);
+                    // hand barely translated. Keep a small cap (6 cm): this path only runs when
+                    // the ring was never optically acquired, and a large cap made rotating the
+                    // controller in place look like the hand teleporting.
+                    ax = clampWristDelta(wrist[0] - armZero[0], 0.25f, 0.06f);
+                    ay = clampWristDelta(wrist[1] - armZero[1], 0.25f, 0.06f);
+                    az = clampWristDelta(wrist[2] - armZero[2], 0.25f, 0.06f);
                     if (!right) {
                         // The left ring correction reverses the arm-model wrist vertically:
                         // physically up read as down. Mirror the vertical delta so the icon
@@ -2582,15 +2613,31 @@ public final class Cv10KitTrackingService extends Service
                 lastStereoArrival = arrival;
                 // AI blob detection feeds software-PnP hand pose: run on every camera frame
                 // so the controllers track smoothly instead of jumping every ~2 seconds.
-                if (blobDetector != null && blobDetector.isAvailable() && --blobSampleCountdown <= 0) {
+                if (--blobSampleCountdown <= 0
+                        && (tune.absolute || (blobDetector != null && blobDetector.isAvailable()))) {
                     blobSampleCountdown = 1; // next frame
                     // Diagnostics: dump the raw camera plane on demand (debug.cv10.dump_frames=N,
                     // N>0 = dump every Nth detected frame) so we can see whether the hand LEDs
                     // are actually in view or the detector only sees fixed room reflections.
                     int dumpEvery = (int) property("debug.cv10.dump_frames", 0f);
-                    java.util.List<Cv10KitBlobDetector.Blob> blobs =
-                            blobDetector.detect(frame.camera0, 0.6f);
-                    Cv10KitBlobDetector.refine(frame.camera0, blobs);
+                    // The locator alternates short (LED) and long (room) exposures. Only the
+                    // short-exposure frame is useful for hand LEDs: the room is black and every
+                    // LED is a compact saturated spot. On bright frames the LED heatmap model
+                    // finds room reflections instead, which is what used to fit "rings" onto
+                    // paper/lamps and teleport the controllers.
+                    int mean = frameMean(frame.camera0);
+                    boolean ledFrame = mean <= 15;
+                    java.util.List<Cv10KitBlobDetector.Blob> blobs = null;
+                    String blobSource = "spot";
+                    if (ledFrame) {
+                        // Raw-pixel spots: the 16 px heatmap merges 4-6 neighbouring LEDs into
+                        // one cell, leaving too few points to fit the ring radius reliably.
+                        blobs = Cv10KitBlobDetector.detectSpots(frame.camera0, 60);
+                    } else if (!tune.absolute && blobDetector != null && blobDetector.isAvailable()) {
+                        blobSource = "heatmap";
+                        blobs = blobDetector.detect(frame.camera0, 0.6f);
+                        Cv10KitBlobDetector.refine(frame.camera0, blobs);
+                    }
                     // Dump only frames where the detector saw blobs, so we inspect the exact
                     // image that produced them (the next raw frame may be a dark/exposure gap).
                     if (dumpEvery > 0 && blobs != null && !blobs.isEmpty()
@@ -2613,15 +2660,8 @@ public final class Cv10KitTrackingService extends Service
                     // emitting high-confidence blobs on an all-black frame is hallucinating
                     // (model/input-preprocess bug), not seeing real LEDs or room reflections.
                     if (blobs != null && !blobs.isEmpty() && (System.nanoTime() - lastBlobLogNs > 2_000_000_000L)) {
-                        int imMax = 0;
-                        long imSum = 0;
-                        for (int p = 0; p < frame.camera0.length; p++) {
-                            int v = frame.camera0[p] & 0xff;
-                            if (v > imMax) imMax = v;
-                            imSum += v;
-                        }
                         Log.i("CV10_BLOB_INPUT", "frame=" + frame.frame.frameNumber
-                                + " imgMax=" + imMax + " imgMean=" + (imSum / frame.camera0.length)
+                                + " imgMean=" + mean
                                 + " blobs=" + blobs.size());
                     }
                     if (blobs != null && (System.nanoTime() - lastBlobLogNs > 2_000_000_000L)) {
@@ -2633,7 +2673,8 @@ public final class Cv10KitTrackingService extends Service
                                     .append(":").append(String.format("%.2f", b.confidence)).append(')');
                         }
                         Log.i("CV10_BLOB_DETECT", "frame=" + frame.frame.frameNumber
-                                + " blobs=" + blobs.size() + (blobs.isEmpty() ? " [NO LED IN VIEW]" : " " + where));
+                                + " src=" + blobSource + " blobs=" + blobs.size()
+                                + (blobs.isEmpty() ? " [NO LED IN VIEW]" : " " + where));
                     }
                     // Software PnP: turn the detected blobs into a real hand translation. This is
                     // the pure-software replacement for the NPU-only hand SDK and does NOT need
@@ -2648,11 +2689,11 @@ public final class Cv10KitTrackingService extends Service
                     if (blobs != null && tune.absolute) {
                         // Detect the same frame in camera1 so each ring's depth can come from
                         // disparity triangulation instead of its apparent (foreshortened) size.
+                        // Only the LED frames are meaningful for this (same raw-spot detector).
                         java.util.List<Cv10KitBlobDetector.Blob> blobs1 = null;
                         if (stereoPnpEnabled() && stereoRel != null) {
-                            blobs1 = blobDetector.detect(frame.camera1, 0.6f);
-                            Cv10KitBlobDetector.refine(frame.camera1, blobs1);
-                            if (blobs1 != null && blobs1.size() < 4) blobs1 = null;
+                            blobs1 = Cv10KitBlobDetector.detectSpots(frame.camera1, 60);
+                            if (blobs1.size() < 4) blobs1 = null;
                             long cam1DiagNs = System.nanoTime();
                             if (cam1DiagNs - lastCam1DiagNs > 2_000_000_000L) {
                                 lastCam1DiagNs = cam1DiagNs;
@@ -2660,7 +2701,7 @@ public final class Cv10KitTrackingService extends Service
                                         + " cam1=" + (blobs1 == null ? -1 : blobs1.size()));
                             }
                         }
-                        measureOpticalHands(blobs, blobs1, frame.frame.deviceNs + offset);
+                        measureOpticalHands(blobs, blobs1, frame.frame.deviceNs + offset, ledFrame);
                     } else if (softwarePnpEnabled() && blobs != null && blobs.size() >= 5) {
                         // Timestamp the optical fix at the CAMERA frame time, not at the end of
                         // blob detection + PnP. Huawei's ImuPreProc::CompensateImu does the same:

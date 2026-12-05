@@ -169,6 +169,98 @@ final class Cv10KitBlobDetector implements AutoCloseable {
     }
 
     /**
+     * Raw-pixel LED spot detector for the locator's short-exposure (LED) frames.
+     *
+     * <p>The 16 px heatmap cannot resolve individual controller LEDs at arm's length: four to
+     * six LEDs land in one cell, so a real LED ring appears as only 3-5 blobs and the circle fit
+     * (radius -> depth) is ill-conditioned. On the dark LED frames the raw plane contains each
+     * LED as a compact saturated spot on an almost black background, so a local-maximum scan
+     * recovers every visible LED at full resolution.
+     *
+     * <p>Only call this on dark frames (mean intensity below ~15). A bright room frame contains
+     * many specular highlights, so the caller keeps using the heatmap model there.
+     *
+     * @param threshold raw grey level a spot must reach
+     * @return LED spots with pixel-accurate centres, possibly empty
+     */
+    static List<Blob> detectSpots(byte[] y8, int threshold) {
+        List<Blob> out = new ArrayList<>();
+        if (y8 == null || y8.length < SRC_W * SRC_H) return out;
+        final int radius = 3;       // 7x7 local maximum
+        final int suppressSq = 100; // merge lobes of the same saturated LED (10 px)
+        // x, y, peak value of accepted spots.
+        List<float[]> peaks = new ArrayList<>();
+        for (int y = radius; y < SRC_H - radius; y++) {
+            int row = y * SRC_W;
+            for (int x = radius; x < SRC_W - radius; x++) {
+                int v = y8[row + x] & 0xff;
+                if (v < threshold) continue;
+                boolean peak = true;
+                for (int dy = -radius; dy <= radius && peak; dy++) {
+                    int base = row + dy * SRC_W;
+                    for (int dx = -radius; dx <= radius; dx++) {
+                        if (dx == 0 && dy == 0) continue;
+                        if ((y8[base + x + dx] & 0xff) > v) {
+                            peak = false;
+                            break;
+                        }
+                    }
+                }
+                if (!peak) continue;
+                boolean merged = false;
+                for (int i = 0; i < peaks.size(); i++) {
+                    float[] p = peaks.get(i);
+                    float dx = p[0] - x, dy = p[1] - y;
+                    if (dx * dx + dy * dy < suppressSq) {
+                        if (v > p[2]) {
+                            p[0] = x;
+                            p[1] = y;
+                            p[2] = v;
+                        }
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) peaks.add(new float[] {x, y, v});
+            }
+        }
+        for (float[] p : peaks) {
+            int x = (int) p[0], y = (int) p[1];
+            // Reject large saturated areas (lamps, paper, screens): a controller LED core is
+            // only a few pixels across. Count the compact core above the threshold.
+            int coreCount = 0;
+            for (int dy = -2; dy <= 2; dy++) {
+                int base = (y + dy) * SRC_W;
+                for (int dx = -2; dx <= 2; dx++) {
+                    if ((y8[base + x + dx] & 0xff) >= 240) coreCount++;
+                }
+            }
+            if (coreCount > 40) continue;
+            // Intensity-weighted centroid of the core: the LED bloom is symmetric, and the
+            // raw-pixel centre is what keeps the ring radius (and depth) stable.
+            double sx = 0, sy = 0, sw = 0;
+            for (int dy = -2; dy <= 2; dy++) {
+                int base = (y + dy) * SRC_W;
+                for (int dx = -2; dx <= 2; dx++) {
+                    int v = y8[base + x + dx] & 0xff;
+                    if (v < threshold) continue;
+                    double w = v - threshold + 1;
+                    sx += w * (x + dx);
+                    sy += w * (y + dy);
+                    sw += w;
+                }
+            }
+            if (sw <= 0) continue;
+            Blob blob = new Blob(1f, Math.round((float) (sx / sw)) / (SRC_W / OUT_W),
+                    Math.round((float) (sy / sw)) / (SRC_H / OUT_H));
+            blob.ux = (float) (sx / sw);
+            blob.uy = (float) (sy / sw);
+            out.add(blob);
+        }
+        return out;
+    }
+
+    /**
      * Detect bright blobs in one camera plane. Best-effort; never throws.
      *
      * @param y8 unsigned grayscale plane, at least SRC_W*SRC_H bytes (640x480)
