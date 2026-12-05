@@ -97,6 +97,50 @@ final class Cv10KitStereoPnp {
     }
 
     /**
+     * Triangulate one LED observation seen in both cameras into camera0 coordinates.
+     *
+     * <p>Used by the ring-geometry tracker: the ring's apparent size only bounds depth from a
+     * single view, so a partially visible / foreshortened ring made the hand jump forwards and
+     * backwards. Two calibrated rays intersect at the true depth instead.
+     *
+     * @return camera0 XYZ in metres, or null when the rays are degenerate or the depth is
+     *         outside the physical hand range (0.15-1.0 m)
+     */
+    static double[] triangulatePoint(double u0, double v0, double u1, double v1,
+                                     Cv10KitPnp.Intrinsics k, RelativePose rel) {
+        return triangulatePoint(u0, v0, u1, v1, k, k, rel);
+    }
+
+    /**
+     * Same as {@link #triangulatePoint(double, double, double, double, Cv10KitPnp.Intrinsics,
+     * RelativePose)} with the two cameras' own intrinsics. The CV10 modules are not guaranteed
+     * to share a focal length, and a 1 % error is ~6 px at the edge of the image.
+     */
+    static double[] triangulatePoint(double u0, double v0, double u1, double v1,
+                                     Cv10KitPnp.Intrinsics k0, Cv10KitPnp.Intrinsics k1,
+                                     RelativePose rel) {
+        if (k0 == null || k1 == null || rel == null) return null;
+        double[] ray0 = pixelRay(u0, v0, k0);
+        double[] ray1c1 = pixelRay(u1, v1, k1);
+        double[] ray1c0 = Cv10KitPnp.rotate(rel.q, ray1c1[0], ray1c1[1], ray1c1[2]);
+        double[] point = triangulate(ray0, new double[] {0, 0, 0}, ray1c0, rel.t);
+        if (point == null || point[2] < 0.15 || point[2] > 1.0) return null;
+        return point;
+    }
+
+    /** Pixel distance between a triangulated camera0 point reprojected into camera1 and a blob. */
+    static double reprojectionError(double[] point0, double u1, double v1,
+                                    Cv10KitPnp.Intrinsics k1, RelativePose rel) {
+        if (k1 == null || rel == null) return Double.POSITIVE_INFINITY;
+        double dx = point0[0] - rel.t[0], dy = point0[1] - rel.t[1], dz = point0[2] - rel.t[2];
+        double[] p1 = Cv10KitPnp.rotate(Cv10KitPnp.conj(rel.q), dx, dy, dz);
+        if (p1[2] <= 1e-6) return Double.POSITIVE_INFINITY;
+        double u = k1.fx * p1[0] / p1[2] + k1.cx;
+        double v = k1.fy * p1[1] / p1[2] + k1.cy;
+        return Math.hypot(u - u1, v - v1);
+    }
+
+    /**
      * Solve a stereo hand pose by PURE STEREO GEOMETRY — no rotation/pose prior is needed to
      * establish the LED<->blob association. This mirrors the OEM {@code P3PSolver::CalcPose}
      * "geometry first" philosophy and fixes the real-device failure where a world-frame IMU

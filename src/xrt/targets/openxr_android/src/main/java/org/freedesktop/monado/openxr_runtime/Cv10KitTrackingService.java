@@ -72,6 +72,9 @@ public final class Cv10KitTrackingService extends Service
     // Calibration data needed by the software PnP, captured once the kit is opened.
     private static volatile double[][] leftLedRig, rightLedRig;
     private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics;
+    // Camera1's own intrinsics for stereo triangulation; both CV10 modules are not guaranteed
+    // to share a focal length, and ring depth is sensitive to a 1 % focal error.
+    private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics1;
     // Stereo geometry (camera1 relative to camera0) from the two cameras' Tbc. Enables genuine
     // stereo depth for hand translation instead of the monocular scale guess.
     private static volatile Cv10KitStereoPnp.RelativePose stereoRel;
@@ -189,6 +192,16 @@ public final class Cv10KitTrackingService extends Service
     private static volatile Tunables tune = new Tunables();
     private static long lastTuneNs;
     private static long lastOpticalDiagNs;
+    private static long lastStereoDepthDiagNs;
+
+    /** First sighting of a ring for a hand that is not tracking yet; needs one repeat to acquire. */
+    private static final class PendingFix {
+        boolean valid;
+        float x, y, z;
+        long atNs;
+    }
+    private static final PendingFix pendingLeftFix = new PendingFix();
+    private static final PendingFix pendingRightFix = new PendingFix();
     // Head orientation history pushed by the native device: the very relation the app is
     // rendered with. Camera-frame measurements are rotated into world space with the entry
     // nearest to their exposure time.
@@ -415,16 +428,30 @@ public final class Cv10KitTrackingService extends Service
 
     /** One LED-ring observation, in the camera frame (OpenCV axes, metres). */
     private static final class RingFix {
-        final float x, y, z, uprightX, radiusPx;
+        final float x, y, z, u, v, uprightX, radiusPx;
         final int cells;
+        // Depth came from the camera0/camera1 disparity instead of the ring's apparent size.
+        final boolean stereo;
 
-        RingFix(float x, float y, float z, float uprightX, float radiusPx, int cells) {
+        RingFix(float x, float y, float z, float u, float v, float uprightX, float radiusPx,
+                int cells, boolean stereo) {
             this.x = x;
             this.y = y;
             this.z = z;
+            this.u = u;
+            this.v = v;
             this.uprightX = uprightX;
             this.radiusPx = radiusPx;
             this.cells = cells;
+            this.stereo = stereo;
+        }
+
+        /** Same ring, with the position replaced by a disparity-triangulated one. */
+        RingFix withPosition(double nx, double ny, double nz, double camRoll) {
+            double roll = Math.toRadians(camRoll);
+            float upright = (float) (nx * Math.cos(roll) + ny * Math.sin(roll));
+            return new RingFix((float) nx, (float) ny, (float) nz, u, v, upright, radiusPx,
+                    cells, true);
         }
     }
 
@@ -513,7 +540,7 @@ public final class Cv10KitTrackingService extends Service
         float y = (float) ((v - k.cy) / k.fy) * z;
         double roll = Math.toRadians(t.camRoll);
         float uprightX = (float) (x * Math.cos(roll) + y * Math.sin(roll));
-        return new RingFix(x, y, z, uprightX, radiusPx, n);
+        return new RingFix(x, y, z, u, v, uprightX, radiusPx, n, false);
     }
 
     private static boolean handOnline(boolean right, long now) {
@@ -569,8 +596,14 @@ public final class Cv10KitTrackingService extends Service
      * Turn one frame's LED blobs into per-hand world positions: drop static reflections, split
      * the rest into compact clusters, solve each cluster's ring, rotate it from the camera into
      * the head frame, and hand it to the controller it belongs to.
+     *
+     * <p>{@code blobs1} are the same frame's camera1 detections. When present, each camera0 ring
+     * is matched to its camera1 counterpart and the position is replaced by the triangulated
+     * one, giving a true disparity depth instead of the monocular ring-size guess.
      */
-    private static void measureOpticalHands(java.util.List<Cv10KitBlobDetector.Blob> blobs, long atNs) {
+    private static void measureOpticalHands(java.util.List<Cv10KitBlobDetector.Blob> blobs,
+                                            java.util.List<Cv10KitBlobDetector.Blob> blobs1,
+                                            long atNs) {
         long now = System.nanoTime();
         if (now - lastTuneNs > 1_000_000_000L) {
             lastTuneNs = now;
@@ -581,44 +614,32 @@ public final class Cv10KitTrackingService extends Service
         Cv10KitPnp.Intrinsics k = pnpIntrinsics;
         if (blobs == null || k == null) return;
 
-        java.util.ArrayList<Cv10KitBlobDetector.Blob> points = new java.util.ArrayList<>();
-        int qualified = 0, masked = 0;
-        for (Cv10KitBlobDetector.Blob b : blobs) {
-            if (b.confidence < t.minConf) continue;
-            qualified++;
-            if (staticMask.isStatic(b)) { masked++; continue; }
-            points.add(b);
-        }
-        int n = points.size();
-        java.util.ArrayList<RingFix> fixes = new java.util.ArrayList<>();
-        int[] label = new int[n];
-        int[] stack = new int[n];
-        java.util.Arrays.fill(label, -1);
-        int clusters = 0;
-        for (int i = 0; i < n; i++) {
-            if (label[i] >= 0) continue;
-            java.util.ArrayList<Cv10KitBlobDetector.Blob> group = new java.util.ArrayList<>();
-            int top = 0;
-            label[i] = clusters;
-            stack[top++] = i;
-            while (top > 0) {
-                int j = stack[--top];
-                group.add(points.get(j));
-                Cv10KitBlobDetector.Blob a = points.get(j);
-                for (int m = 0; m < n; m++) {
-                    if (label[m] >= 0) continue;
-                    Cv10KitBlobDetector.Blob c = points.get(m);
-                    float dx = a.x - c.x, dy = a.y - c.y;
-                    if (dx * dx + dy * dy <= LINK_CELLS * LINK_CELLS) {
-                        label[m] = clusters;
-                        stack[top++] = m;
-                    }
+        java.util.ArrayList<RingFix> fixes = collectRings(blobs, k, t, staticMask);
+        int stereoFixes = 0;
+        Cv10KitStereoPnp.RelativePose rel = stereoRel;
+        if (blobs1 != null && rel != null && stereoPnpEnabled()) {
+            Cv10KitPnp.Intrinsics k1 = pnpIntrinsics1 != null ? pnpIntrinsics1 : k;
+            java.util.ArrayList<RingFix> fixes1 = collectRings(blobs1, k1, t, staticMask);
+            stereoFixes = applyStereoDepth(fixes, fixes1, k, k1, rel, t);
+            long diagNs = System.nanoTime();
+            if (!fixes.isEmpty() && diagNs - lastStereoDepthDiagNs > 1_000_000_000L) {
+                lastStereoDepthDiagNs = diagNs;
+                StringBuilder text = new StringBuilder();
+                for (int i = 0; i < fixes1.size(); i++) {
+                    RingFix f = fixes1.get(i);
+                    text.append(String.format(java.util.Locale.ROOT,
+                            " [cells=%d r=%.0fpx uv=(%.0f,%.0f)]", f.cells, f.radiusPx, f.u, f.v));
                 }
+                for (int i = 0; i < blobs1.size() && i < 12; i++) {
+                    Cv10KitBlobDetector.Blob b = blobs1.get(i);
+                    text.append(String.format(java.util.Locale.ROOT,
+                            " b1=(%.0f,%.0f)", b.pixelX(), b.pixelY()));
+                }
+                Log.i("CV10_STEREO", "blobs1=" + blobs1.size() + " rings0=" + fixes.size()
+                        + " rings1=" + fixes1.size() + " stereo=" + stereoFixes + text);
             }
-            clusters++;
-            RingFix fix = ringFix(group, k, t);
-            if (fix != null) fixes.add(fix);
         }
+        int n = blobs.size();
 
         boolean leftOnline = handOnline(false, now), rightOnline = handOnline(true, now);
         if (fixes.isEmpty() || (!leftOnline && !rightOnline)) return;
@@ -657,7 +678,9 @@ public final class Cv10KitTrackingService extends Service
             if (best >= 0) {
                 taken[best] = true;
                 float[] w = world.get(best);
-                track.measure(w[0], w[1], w[2], atNs, fixes.get(best).cells);
+                if (confirmFix(right, w, atNs, now)) {
+                    track.measure(w[0], w[1], w[2], atNs, fixes.get(best).cells);
+                }
             }
         }
         // Rings without a live track go to the hand on their side of the view (left of centre
@@ -670,7 +693,9 @@ public final class Cv10KitTrackingService extends Service
             if (!(left ? leftOnline : rightOnline)) continue;
             OpticalTrack track = left ? leftOptical : rightOptical;
             float[] w = world.get(i);
-            track.measure(w[0], w[1], w[2], atNs, fixes.get(i).cells);
+            if (confirmFix(left, w, atNs, now)) {
+                track.measure(w[0], w[1], w[2], atNs, fixes.get(i).cells);
+            }
             taken[i] = true;
         }
 
@@ -681,13 +706,135 @@ public final class Cv10KitTrackingService extends Service
                 RingFix f = fixes.get(i);
                 float[] w = world.get(i);
                 text.append(String.format(java.util.Locale.ROOT,
-                        " [cells=%d r=%.0fpx cam=(%.2f,%.2f,%.2f) world=(%.2f,%.2f,%.2f)%s]",
-                        f.cells, f.radiusPx, f.x, f.y, f.z, w[0], w[1], w[2], taken[i] ? "" : " unassigned"));
+                        " [cells=%d r=%.0fpx cam=(%.2f,%.2f,%.2f) world=(%.2f,%.2f,%.2f)%s%s]",
+                        f.cells, f.radiusPx, f.x, f.y, f.z, w[0], w[1], w[2],
+                        f.stereo ? " ST" : "", taken[i] ? "" : " unassigned"));
             }
-            Log.i("CV10_OPTICAL", "rings=" + fixes.size() + " roll=" + t.camRoll + " points=" + n
-                    + " qualified=" + qualified + " static=" + masked + text
+            Log.i("CV10_OPTICAL", "rings=" + fixes.size() + " stereo=" + stereoFixes
+                    + " roll=" + t.camRoll + " points=" + n + text
                     + " L=" + opticalDiag(false, now) + " R=" + opticalDiag(true, now));
         }
+    }
+
+    /**
+     * Cluster one camera's LED blobs into ring fits. The static-reflection mask is built from
+     * camera0 and shared with camera1 (both planes see the same room), but only camera0 updates
+     * it.
+     */
+    private static java.util.ArrayList<RingFix> collectRings(
+            java.util.List<Cv10KitBlobDetector.Blob> blobs, Cv10KitPnp.Intrinsics k, Tunables t,
+            StaticMask mask) {
+        java.util.ArrayList<RingFix> fixes = new java.util.ArrayList<>();
+        if (blobs == null || k == null) return fixes;
+        java.util.ArrayList<Cv10KitBlobDetector.Blob> points = new java.util.ArrayList<>();
+        for (Cv10KitBlobDetector.Blob b : blobs) {
+            if (b.confidence < t.minConf) continue;
+            if (mask != null && mask.isStatic(b)) continue;
+            points.add(b);
+        }
+        int n = points.size();
+        int[] label = new int[n];
+        int[] stack = new int[n];
+        java.util.Arrays.fill(label, -1);
+        int clusters = 0;
+        for (int i = 0; i < n; i++) {
+            if (label[i] >= 0) continue;
+            java.util.ArrayList<Cv10KitBlobDetector.Blob> group = new java.util.ArrayList<>();
+            int top = 0;
+            label[i] = clusters;
+            stack[top++] = i;
+            while (top > 0) {
+                int j = stack[--top];
+                group.add(points.get(j));
+                Cv10KitBlobDetector.Blob a = points.get(j);
+                for (int m = 0; m < n; m++) {
+                    if (label[m] >= 0) continue;
+                    Cv10KitBlobDetector.Blob c = points.get(m);
+                    float dx = a.x - c.x, dy = a.y - c.y;
+                    if (dx * dx + dy * dy <= LINK_CELLS * LINK_CELLS) {
+                        label[m] = clusters;
+                        stack[top++] = m;
+                    }
+                }
+            }
+            clusters++;
+            RingFix fix = ringFix(group, k, t);
+            if (fix != null) fixes.add(fix);
+        }
+        return fixes;
+    }
+
+    /**
+     * Replace each camera0 ring's monocular depth with a disparity-triangulated position.
+     *
+     * <p>A true same-ring pair must intersect at a physical hand distance (0.15-1.0 m) and its
+     * triangulated point must reproject onto the camera1 ring centre; the apparent radius ratio
+     * is a second, view-angle-tolerant gate (the kit cameras are twisted ~45 deg, so they are
+     * not rectified). Matching is greedy one-to-one by score, so two hands' rings cannot claim
+     * the same camera1 ring.
+     */
+    private static int applyStereoDepth(java.util.ArrayList<RingFix> fixes0,
+                                        java.util.ArrayList<RingFix> fixes1,
+                                        Cv10KitPnp.Intrinsics k0, Cv10KitPnp.Intrinsics k1,
+                                        Cv10KitStereoPnp.RelativePose rel, Tunables t) {
+        if (fixes0.isEmpty() || fixes1.isEmpty()) return 0;
+        boolean[] used1 = new boolean[fixes1.size()];
+        int matched = 0;
+        for (int i = 0; i < fixes0.size(); i++) {
+            RingFix f0 = fixes0.get(i);
+            int best = -1;
+            double bestScore = Double.MAX_VALUE;
+            double[] bestPoint = null;
+            for (int j = 0; j < fixes1.size(); j++) {
+                if (used1[j]) continue;
+                RingFix f1 = fixes1.get(j);
+                double[] point = Cv10KitStereoPnp.triangulatePoint(
+                        f0.u, f0.v, f1.u, f1.v, k0, k1, rel);
+                if (point == null) continue;
+                double error = Cv10KitStereoPnp.reprojectionError(point, f1.u, f1.v, k1, rel);
+                if (!(error <= 16.0)) continue;
+                double ratio = f1.radiusPx / f0.radiusPx;
+                if (ratio < 0.4 || ratio > 2.0) continue;
+                double score = error + 20.0 * Math.abs(Math.log(ratio));
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = j;
+                    bestPoint = point;
+                }
+            }
+            if (best >= 0) {
+                used1[best] = true;
+                fixes0.set(i, f0.withPosition(bestPoint[0], bestPoint[1], bestPoint[2], t.camRoll));
+                matched++;
+            }
+        }
+        return matched;
+    }
+
+    /**
+     * A hand that is not currently tracking must see the same ring twice within 600 ms and
+     * 0.15 m before the absolute tracker acquires it. A screen reflection fitted as a "ring"
+     * rarely repeats at the same 3D point, so this stops it from capturing a hand and
+     * teleporting the controller across the view. Hands with a live track bypass the gate and
+     * keep the existing innovation filter instead.
+     */
+    private static boolean confirmFix(boolean right, float[] world, long atNs, long now) {
+        if ((right ? rightOptical : leftOptical).recent(now)) return true;
+        PendingFix pending = right ? pendingRightFix : pendingLeftFix;
+        long gap = atNs - pending.atNs;
+        if (pending.valid && gap > 0 && gap <= 600_000_000L) {
+            float dx = world[0] - pending.x, dy = world[1] - pending.y, dz = world[2] - pending.z;
+            if (dx * dx + dy * dy + dz * dz <= 0.15f * 0.15f) {
+                pending.valid = false;
+                return true;
+            }
+        }
+        pending.valid = true;
+        pending.x = world[0];
+        pending.y = world[1];
+        pending.z = world[2];
+        pending.atNs = atNs;
+        return false;
     }
 
     /** Published optical state of one hand, for the periodic diagnostic log. */
@@ -2166,6 +2313,10 @@ public final class Cv10KitTrackingService extends Service
                         Cv10KitCalibration.CameraCalibration cam0 = cameras[0];
                         pnpIntrinsics = new Cv10KitPnp.Intrinsics(
                                 cam0.intrinsics[0], cam0.intrinsics[1], cam0.intrinsics[2], cam0.intrinsics[3]);
+                        pnpIntrinsics1 = cameras.length >= 2
+                                ? new Cv10KitPnp.Intrinsics(cameras[1].intrinsics[0], cameras[1].intrinsics[1],
+                                        cameras[1].intrinsics[2], cameras[1].intrinsics[3])
+                                : pnpIntrinsics;
                         // Both cameras' Tbc (camera -> locator IMU) give the stereo baseline:
                         // camera1-in-camera0 relative pose. Only use it if the translation is a
                         // plausible baseline (a few cm); a zero/invalid Tbc disables stereo PnP.
@@ -2450,6 +2601,11 @@ public final class Cv10KitTrackingService extends Service
                             try (java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
                                 os.write(frame.camera0, 0, Cv10KitReport.CAMERA_WIDTH * Cv10KitReport.CAMERA_HEIGHT);
                             }
+                            java.io.File out1 = new java.io.File(getFilesDir(),
+                                    "cam1_" + frame.frame.frameNumber + ".y8");
+                            try (java.io.FileOutputStream os = new java.io.FileOutputStream(out1)) {
+                                os.write(frame.camera1, 0, Cv10KitReport.CAMERA_WIDTH * Cv10KitReport.CAMERA_HEIGHT);
+                            }
                             Log.i("CV10_DUMP", "saved " + out.getName() + " blobs=" + blobs.size());
                         } catch (Throwable ignored) { }
                     }
@@ -2490,7 +2646,21 @@ public final class Cv10KitTrackingService extends Service
                     // actually is. It needs a single blob (to keep the static mask current), so
                     // it replaces the relative PnP/VIO path, which only runs when disabled.
                     if (blobs != null && tune.absolute) {
-                        measureOpticalHands(blobs, frame.frame.deviceNs + offset);
+                        // Detect the same frame in camera1 so each ring's depth can come from
+                        // disparity triangulation instead of its apparent (foreshortened) size.
+                        java.util.List<Cv10KitBlobDetector.Blob> blobs1 = null;
+                        if (stereoPnpEnabled() && stereoRel != null) {
+                            blobs1 = blobDetector.detect(frame.camera1, 0.6f);
+                            Cv10KitBlobDetector.refine(frame.camera1, blobs1);
+                            if (blobs1 != null && blobs1.size() < 4) blobs1 = null;
+                            long cam1DiagNs = System.nanoTime();
+                            if (cam1DiagNs - lastCam1DiagNs > 2_000_000_000L) {
+                                lastCam1DiagNs = cam1DiagNs;
+                                Log.i("CV10_CAM1_DIAG", "cam0=" + blobs.size()
+                                        + " cam1=" + (blobs1 == null ? -1 : blobs1.size()));
+                            }
+                        }
+                        measureOpticalHands(blobs, blobs1, frame.frame.deviceNs + offset);
                     } else if (softwarePnpEnabled() && blobs != null && blobs.size() >= 5) {
                         // Timestamp the optical fix at the CAMERA frame time, not at the end of
                         // blob detection + PnP. Huawei's ImuPreProc::CompensateImu does the same:

@@ -272,6 +272,32 @@ public final class StereoPnpSelfTest {
             check("real-geometry triangulated inliers", solved9.inliers >= 4);
         }
 
+        // Per-ring triangulation used by the absolute ring tracker: two pixels -> one camera0
+        // point, with camera1 using its OWN intrinsics (a shared focal is not guaranteed).
+        System.out.println("\nT10 per-ring triangulatePoint with distinct per-camera intrinsics");
+        Cv10KitPnp.Intrinsics k1 = new Cv10KitPnp.Intrinsics(241.7, 239.2, 315.0, 247.3);
+        double[] pTrue = {0.25, 0.02, 0.50};
+        double u0 = K.fx * pTrue[0] / pTrue[2] + K.cx;
+        double v0 = K.fy * pTrue[1] / pTrue[2] + K.cy;
+        double[] shifted = {pTrue[0] - relReal.t[0], pTrue[1] - relReal.t[1], pTrue[2] - relReal.t[2]};
+        double[] p1 = Cv10KitPnp.rotate(Cv10KitPnp.conj(relReal.q), shifted[0], shifted[1], shifted[2]);
+        check("test point visible in camera1", p1[2] > 0.05);
+        double u1 = k1.fx * p1[0] / p1[2] + k1.cx;
+        double v1 = k1.fy * p1[1] / p1[2] + k1.cy;
+        double[] tri = Cv10KitStereoPnp.triangulatePoint(u0, v0, u1, v1, K, k1, relReal);
+        check("triangulatePoint returns a point", tri != null);
+        if (tri != null) {
+            double err = Math.sqrt((tri[0]-pTrue[0])*(tri[0]-pTrue[0])
+                    + (tri[1]-pTrue[1])*(tri[1]-pTrue[1])
+                    + (tri[2]-pTrue[2])*(tri[2]-pTrue[2]));
+            double reproj = Cv10KitStereoPnp.reprojectionError(tri, u1, v1, k1, relReal);
+            System.out.println(String.format("     err=%.6f m reproj=%.4f px", err, reproj));
+            check("triangulated point < 1 mm", err < 0.001);
+            check("reprojection < 0.01 px", reproj < 0.01);
+        }
+        check("depth-out-of-range rejected", Cv10KitStereoPnp.triangulatePoint(
+                K.cx, K.cy, k1.cx, k1.cy, K, k1, relReal) == null);
+
         System.out.println("\n=== RESULT: passed=" + passed + " failed=" + failed + " ===");
         if (failed > 0) System.exit(1);
     }
