@@ -1596,11 +1596,18 @@ public final class Cv10KitTrackingService extends Service
                             fallbackGrip != null ? fallbackGrip[1] : wrist[1],
                             fallbackGrip != null ? fallbackGrip[2] : wrist[2]));
                 }
+                // Pure 3DoF mode: publish the FIXED grip anchor as position, with no arm-model
+                // delta. The arm model's "zero" was latched at an arbitrary startup posture, so
+                // ax/ay/az carry a constant offset that parks the hand far from the body and
+                // reads as drift; even when still, the hand sat ~0.4 m in front of the anchor.
+                // A fixed position is exactly what a native 3DoF controller does: orientation
+                // follows the gyro 1:1 (below, with dynamic extrapolation), position never
+                // moves — rock solid, zero drift. Optical fixes (when available) still take
+                // the separate opticalFixed branch above.
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        (float) (basePos[0] + ax), (float) (basePos[1] + ay), (float) (basePos[2] + az),
+                        (float) basePos[0], (float) basePos[1], (float) basePos[2],
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
-                source = source + "+ARM" + String.format(java.util.Locale.ROOT,
-                        "(%.2f,%.2f,%.2f)", dx, dy, dz);
+                source = source + "+GRIP";
             }
         }
         if (tracked) {
