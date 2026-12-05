@@ -1566,16 +1566,16 @@ public final class Cv10KitTrackingService extends Service
                         armZero[2] += ease * (wrist[2] - armZero[2]);
                     }
                     if (right) armZeroEaseNsRight = now; else armZeroEaseNsLeft = now;
-                    // Arm-model wrist geometry is NOT a linear displacement: pointing swings
-                    // the geometric wrist on an arc that can reach +/-0.8 m even when the hand
-                    // barely translated. Using it 1:1 pushed armDelta into the clamp, parking
-                    // the controller at extreme positions (x~1 m, y~+0.5) that read as "laggy"
-                    // because a clamped axis stops responding. 0.8 gain is a compromise: more
-                    // range than the old 0.65, but the arcs stay inside a tighter 0.5 m clamp
-                    // so no axis saturates during normal pointing/raising motion.
-                    ax = clampWristDelta(wrist[0] - armZero[0], 0.8f, 0.5f);
-                    ay = clampWristDelta(wrist[1] - armZero[1], 0.8f, 0.5f);
-                    az = clampWristDelta(wrist[2] - armZero[2], 0.8f, 0.4f);
+                    // Arm-model wrist geometry is NOT a linear displacement: pointing swings the
+                    // geometric wrist on an arc that reaches well past half a metre even when the
+                    // hand barely translated. At 0.8 gain / 0.5 m clamp that parked the controller
+                    // far from the symmetric grip and out of the view as soon as the user moved.
+                    // The resting pose already sits near the bottom of the 95 deg field of view,
+                    // so keep the excursion tiny: the icon starts from the standard position and
+                    // only nudges with deliberate motion, never leaving the visible area.
+                    ax = clampWristDelta(wrist[0] - armZero[0], 0.25f, 0.08f);
+                    ay = clampWristDelta(wrist[1] - armZero[1], 0.25f, 0.08f);
+                    az = clampWristDelta(wrist[2] - armZero[2], 0.25f, 0.08f);
                 }
                 // Low-pass the arm delta only enough to reject single-frame spikes. A long
                 // (150 ms) filter made deliberate hand motion feel laggy and muted compared to
