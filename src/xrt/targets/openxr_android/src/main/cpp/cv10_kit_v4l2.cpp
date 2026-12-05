@@ -26,6 +26,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 #include <linux/videodev2.h>
@@ -241,6 +242,34 @@ Java_org_freedesktop_monado_openxr_1runtime_Cv10KitV4l2_nativeStart(JNIEnv *env,
 		LOGI("locator camera gain set to %d", gain.value);
 	} else {
 		LOGI("could not set locator camera gain (%s), using default", strerror(errno));
+	}
+
+	// Auto exposure alternates between a dark frame where the LED rings stand out and a bright
+	// room frame where they are washed out, so the blob detector loses the rings every other
+	// sample. Pin a short exposure so every frame sees the LEDs, as the OEM runtime does.
+	struct v4l2_control manual;
+	memset(&manual, 0, sizeof(manual));
+	manual.id = V4L2_CID_EXPOSURE_AUTO;
+	manual.value = V4L2_EXPOSURE_MANUAL;
+	if (ioctl(fd, VIDIOC_S_CTRL, &manual) == 0) {
+		LOGI("locator camera auto exposure disabled");
+	} else {
+		LOGI("could not disable locator auto exposure (%s)", strerror(errno));
+	}
+
+	struct v4l2_control exposure;
+	memset(&exposure, 0, sizeof(exposure));
+	exposure.id = V4L2_CID_EXPOSURE_ABSOLUTE;
+	exposure.value = 50; // UVC unit is 100 us, i.e. 5 ms.
+	char exposure_prop[PROP_VALUE_MAX] = {0};
+	if (__system_property_get("debug.cv10.exposure", exposure_prop) > 0) {
+		int requested = atoi(exposure_prop);
+		if (requested > 0) exposure.value = requested;
+	}
+	if (ioctl(fd, VIDIOC_S_CTRL, &exposure) == 0) {
+		LOGI("locator camera exposure set to %d", exposure.value);
+	} else {
+		LOGI("could not set locator exposure (%s), keeping the firmware value", strerror(errno));
 	}
 
 	struct v4l2_format format;

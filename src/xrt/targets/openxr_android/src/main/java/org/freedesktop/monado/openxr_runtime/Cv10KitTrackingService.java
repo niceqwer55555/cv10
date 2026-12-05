@@ -280,6 +280,11 @@ public final class Cv10KitTrackingService extends Service
         private long lastMeasureNs;
         private boolean valid;
         private int cells;
+        // Candidate ring used to (re)acquire a hand. A single frame's fit can still be a
+        // reflection cluster, so require the same position in several consecutive fixes.
+        private float candX, candY, candZ;
+        private int candFrames;
+        private long candAtNs;
 
         /** A recent fix (not just the hold after the ring was lost). */
         boolean valid(long now) {
@@ -296,21 +301,43 @@ public final class Cv10KitTrackingService extends Service
             valid = false;
             lastMeasureNs = 0;
             vx = vy = vz = 0;
+            candFrames = 0;
+            candAtNs = 0;
         }
 
         void measure(float x, float y, float z, long atNs, int cellCount) {
-            if (!valid || atNs <= lastMeasureNs || atNs - lastMeasureNs > 300_000_000L) {
+            boolean continuing = valid && atNs > lastMeasureNs && atNs - lastMeasureNs <= 300_000_000L;
+            if (!continuing) {
+                float jump = candFrames > 0
+                        ? (float) Math.sqrt((x - candX) * (x - candX) + (y - candY) * (y - candY)
+                                + (z - candZ) * (z - candZ))
+                        : Float.MAX_VALUE;
+                if (candFrames > 0 && jump <= 0.15f && atNs - candAtNs <= 600_000_000L) {
+                    candFrames++;
+                } else {
+                    candX = x;
+                    candY = y;
+                    candZ = z;
+                    candFrames = 1;
+                }
+                candAtNs = atNs;
+                if (candFrames < 2) return;
                 px = x;
                 py = y;
                 pz = z;
                 vx = vy = vz = 0;
-            } else {
+                lastMeasureNs = atNs;
+                valid = true;
+                cells = cellCount;
+                return;
+            }
+            {
                 float dt = (atNs - lastMeasureNs) * 1e-9f;
                 float ix = x - (px + vx * dt), iy = y - (py + vy * dt), iz = z - (pz + vz * dt);
-                // Reject a ring fix that teleported to a different blob cluster. With ~2 s
-                // between AI detections a hand cannot move >0.35 m; a bigger innovation is a
-                // false ring fitted to reflections/environment light (seen as speed 2.4 m/s
-                // and a wrist 0.6 m behind the head). Ignore it instead of yanking the track.
+                // Reject a ring fix that teleported to a different blob cluster. A hand cannot
+                // move >0.35 m between two consecutive fixes; a bigger innovation is a false
+                // ring fitted to reflections/environment light. Ignore it instead of yanking
+                // the track.
                 float jump = (float) Math.sqrt(ix * ix + iy * iy + iz * iz);
                 if (jump > 0.35f) return;
                 float a = 1f - (float) Math.exp(-dt / SMOOTH_SECONDS);
@@ -417,34 +444,75 @@ public final class Cv10KitTrackingService extends Service
     /**
      * Metric position of one controller from its LED ring. The ring is a known-radius circle, so
      * its apparent size gives the depth (no fragile blob-to-LED correspondence, no synthetic
-     * scale) and its centroid gives the direction. Only the longer pairwise span is trusted for
-     * the radius, because a partially visible arc pulls the RMS radius toward the centroid.
+     * scale) and its centre gives the direction. A least-squares circle fit rejects screen and
+     * reflection clusters: their dots scatter across the image instead of lying on one circle,
+     * which previously produced "rings" that teleported the hand around the room.
      */
     private static RingFix ringFix(java.util.List<Cv10KitBlobDetector.Blob> group,
                                    Cv10KitPnp.Intrinsics k, Tunables t) {
         int n = group.size();
         if (n < 4) return null;
-        float u = 0, v = 0;
+        float mu = 0, mv = 0;
         for (Cv10KitBlobDetector.Blob b : group) {
-            u += b.sourceX();
-            v += b.sourceY();
+            mu += b.sourceX();
+            mv += b.sourceY();
         }
-        u /= n;
-        v /= n;
-        float longest = 0, sum = 0;
+        mu /= n;
+        mv /= n;
+        float longest = 0;
         for (int i = 0; i < n; i++) {
             float ui = group.get(i).sourceX(), vi = group.get(i).sourceY();
-            sum += (ui - u) * (ui - u) + (vi - v) * (vi - v);
             for (int j = 0; j < i; j++) {
                 float du = ui - group.get(j).sourceX(), dv = vi - group.get(j).sourceY();
                 longest = Math.max(longest, (float) Math.sqrt(du * du + dv * dv));
             }
         }
-        // Blob positions are heatmap cell centres (16 px grid). Taking the longest span over
-        // quantised cells systematically overshoots the true extremes by about a quarter cell
-        // on each side, which reads as a larger ring and hence a hand that is too close.
-        float radiusPx = Math.max(longest * 0.5f, (float) Math.sqrt(sum / n)) - 4f;
-        if (radiusPx < 12f) return null;
+        // Kasa least-squares circle fit in centroid-relative coordinates.
+        double sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0;
+        double sx3 = 0, sy3 = 0, sxy2 = 0, sx2y = 0, sx2y2 = 0;
+        for (Cv10KitBlobDetector.Blob b : group) {
+            double x = b.sourceX() - mu, y = b.sourceY() - mv;
+            sxx += x * x; sxy += x * y; syy += y * y;
+            sx += x; sy += y;
+            sx3 += x * x * x; sy3 += y * y * y;
+            sxy2 += x * y * y; sx2y += x * x * y;
+            sx2y2 += x * x + y * y;
+        }
+        double a11 = sxx, a12 = sxy, a13 = sx;
+        double a21 = sxy, a22 = syy, a23 = sy;
+        double a31 = sx,  a32 = sy,  a33 = n;
+        double b1 = -(sx3 + sxy2), b2 = -(sx2y + sy3), b3 = -sx2y2;
+        double det = a11 * (a22 * a33 - a23 * a32) - a12 * (a21 * a33 - a23 * a31)
+                + a13 * (a21 * a32 - a22 * a31);
+        if (Math.abs(det) < 1e-6) return null;
+        double d = (b1 * (a22 * a33 - a23 * a32) - a12 * (b2 * a33 - a23 * b3)
+                + a13 * (b2 * a32 - a22 * b3)) / det;
+        double e = (a11 * (b2 * a33 - a23 * b3) - b1 * (a21 * a33 - a23 * a31)
+                + a13 * (a21 * b3 - b2 * a31)) / det;
+        double f = (a11 * (a22 * b3 - b2 * a32) - a12 * (a21 * b3 - b2 * a31)
+                + b1 * (a21 * a32 - a22 * a31)) / det;
+        double cx = -d * 0.5, cy = -e * 0.5;
+        double r2 = cx * cx + cy * cy - f;
+        if (r2 <= 0) return null;
+        double fittedR = Math.sqrt(r2);
+        double residual = 0;
+        for (Cv10KitBlobDetector.Blob b : group) {
+            double x = b.sourceX() - mu, y = b.sourceY() - mv;
+            double dr = Math.hypot(x - cx, y - cy) - fittedR;
+            residual += dr * dr;
+        }
+        residual = Math.sqrt(residual / n);
+        float u = (float) (mu + cx), v = (float) (mv + cy);
+        float spanRadius = longest * 0.5f;
+        // A short, nearly straight arc has no well-defined circle: the fit wanders far from the
+        // observed span. Keep only fits consistent with the actual dot extent, and require the
+        // dots to sit on the circle within the 16 px heatmap quantisation.
+        if (fittedR < 12 || fittedR < 0.55 * spanRadius || fittedR > 1.8 * spanRadius) return null;
+        if (residual > Math.max(4.0, 0.22 * fittedR)) return null;
+        if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8 || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) {
+            return null;
+        }
+        float radiusPx = (float) fittedR;
         double focal = 0.5 * (k.fx + k.fy);
         float z = (float) (focal * t.ringRadius * t.depthScale / radiusPx);
         // A controller held in the hand cannot be closer than ~18 cm to the locator cameras.
