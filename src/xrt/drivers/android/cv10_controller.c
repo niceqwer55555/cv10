@@ -819,14 +819,10 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 			out->pose.orientation = pose.aim_orientation;
 			if (!d->kit) {
 				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
-			} else {
-				// Same idea as the grip: the OEM render model's "openxr_aim" component puts the
-				// ray at the controller tip (7 mm below centre, 39.4 deg down) instead of at the
-				// LED-ring origin with an arbitrary +90 deg top-edge correction.
-				const struct xrt_pose device = out->pose;
-				kit_apply_component(&device, d->right, 0.007f, -0.03894766f, 0.00949694f, -0.6876595f,
-				                    &out->pose); // openxr_aim: -39.4 deg
 			}
+			// Kit hands: leave the aim at the tracked LED-ring origin along the handle axis.
+			// The launcher standard wants the ray to leave the centre of the ring, not the OEM
+			// "openxr_aim" component (7 mm below centre, 39.4 deg down) at the controller tip.
 		}
 	} else if (d->kit) {
 		// Kit hand offline (still warming up, HID stall or USB re-enumeration): keep a stable,
