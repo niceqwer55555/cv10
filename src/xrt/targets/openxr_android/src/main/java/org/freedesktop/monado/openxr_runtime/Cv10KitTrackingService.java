@@ -238,6 +238,10 @@ public final class Cv10KitTrackingService extends Service
         float ringRadius = 0.087f;
         int holdMs = 400;          // keep the last optical fix this long before 3DoF fallback
         float depthScale = 1.0f;   // manual correction of the ring-size depth
+        // The locator IMU sits on top of the glasses frame, above the eye origin used by the
+        // compositor. Without this the optical hands render ~10-14 cm too high ("floats over
+        // the head"). Tune with debug.cv10.hand_y_offset.
+        float handYOffset = -0.10f;
     }
 
     /** Reads a system property; empty when unavailable (JVM self-test, no override set). */
@@ -279,6 +283,7 @@ public final class Cv10KitTrackingService extends Service
             t.ringRadius = property("debug.cv10.ring_radius", t.ringRadius);
             t.holdMs = (int) property("debug.cv10.hold_ms", t.holdMs);
             t.depthScale = property("debug.cv10.depth_scale", t.depthScale);
+            t.handYOffset = property("debug.cv10.hand_y_offset", t.handYOffset);
         } catch (Throwable ignored) {
             // keep defaults
         }
@@ -303,6 +308,14 @@ public final class Cv10KitTrackingService extends Service
         private long lastMeasureNs;
         private boolean valid;
         private int cells;
+        // Monocular depth is derived from the fitted ring radius, which alternates between
+        // different visible LED subsets (measured 72 vs 94 px frame to frame = ~8 cm depth).
+        // Filter depth much more slowly than the lateral direction; otherwise the controller
+        // visibly grows/shrinks and bobs up and down while the hand is still.
+        private float depthSmooth;
+        private int depthSamples;
+        private long lastDepthNs;
+        private final float[] depthBuf = new float[5];
 
         /** A recent fix (not just the hold after the ring was lost). */
         boolean valid(long now) {
@@ -324,9 +337,36 @@ public final class Cv10KitTrackingService extends Service
             valid = false;
             lastMeasureNs = 0;
             vx = vy = vz = 0;
+            depthSamples = 0;
+            lastDepthNs = 0;
         }
 
-        void measure(float x, float y, float z, long atNs, int cellCount) {
+        void measure(float x, float y, float z, long atNs, int cellCount, boolean stereoDepth) {
+            // The monocular ring radius alternates between visible-LED subsets (59..96 px on
+            // device = 0.21..0.35 m), so it cannot define distance frame to frame. Hold the
+            // depth fixed and let only a stereo-triangulated fix change it; the ring centre
+            // still drives the lateral direction, so the hand follows sideways motion.
+            if (depthSamples < depthBuf.length) {
+                // Seed from the median of the first few fixes: the radius alternates between
+                // 59 and 96 px as different LEDs are visible, so a single first fix can be 30 %
+                // off and would then lock the model at the wrong size.
+                depthBuf[depthSamples++] = z;
+                float[] copy = java.util.Arrays.copyOf(depthBuf, depthSamples);
+                java.util.Arrays.sort(copy);
+                depthSmooth = copy[depthSamples / 2];
+            } else if (stereoDepth) {
+                float dtD = lastDepthNs > 0 && atNs > lastDepthNs
+                        ? (atNs - lastDepthNs) * 1e-9f : 0.03f;
+                float alphaD = 1f - (float) Math.exp(-dtD / 0.15f);
+                depthSmooth += alphaD * (z - depthSmooth);
+            }
+            lastDepthNs = atNs;
+            if (z > 1e-4f) {
+                float scale = depthSmooth / z;
+                x *= scale;
+                y *= scale;
+                z = depthSmooth;
+            }
             boolean continuing = valid && atNs > lastMeasureNs && atNs - lastMeasureNs <= 300_000_000L;
             if (!continuing) {
                 // The circle fit already rejected scattered screen clusters, and fixes are sparse
@@ -728,7 +768,8 @@ public final class Cv10KitTrackingService extends Service
                 taken[best] = true;
                 float[] w = world.get(best);
                 if (confirmFix(right, w, atNs, now)) {
-                    track.measure(w[0], w[1], w[2], atNs, fixes.get(best).cells);
+                    track.measure(w[0], w[1], w[2], atNs, fixes.get(best).cells,
+                            fixes.get(best).stereo);
                 }
             }
         }
@@ -743,7 +784,7 @@ public final class Cv10KitTrackingService extends Service
             OpticalTrack track = left ? leftOptical : rightOptical;
             float[] w = world.get(i);
             if (confirmFix(left, w, atNs, now)) {
-                track.measure(w[0], w[1], w[2], atNs, fixes.get(i).cells);
+                track.measure(w[0], w[1], w[2], atNs, fixes.get(i).cells, fixes.get(i).stereo);
             }
             taken[i] = true;
         }
@@ -1551,7 +1592,7 @@ public final class Cv10KitTrackingService extends Service
             side = cx;
         }
         float[] w = rotateByQuat(head[3], head[4], head[5], head[6],
-                (float) hx, (float) hy, (float) hz);
+                (float) hx, (float) (hy + tune.handYOffset), (float) hz);
         return new float[] {head[0] + w[0], head[1] + w[1], head[2] + w[2], side};
     }
 
