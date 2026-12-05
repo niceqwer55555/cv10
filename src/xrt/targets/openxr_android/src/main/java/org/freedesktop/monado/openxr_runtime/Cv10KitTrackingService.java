@@ -289,6 +289,11 @@ public final class Cv10KitTrackingService extends Service
             return valid && now - lastMeasureNs <= 150_000_000L;
         }
 
+        /** Seen within the last two seconds; keeps a hand assigned across sparse fix gaps. */
+        boolean recent(long now) {
+            return valid && now - lastMeasureNs <= 2_000_000_000L;
+        }
+
         int cells() { return cells; }
 
         void reset() {
@@ -489,8 +494,12 @@ public final class Cv10KitTrackingService extends Service
         // A short, nearly straight arc has no well-defined circle: the fit wanders far from the
         // observed span. Keep only fits consistent with the actual dot extent, and require the
         // dots to sit on the circle within the 16 px heatmap quantisation.
-        if (fittedR < 12 || fittedR < 0.55 * spanRadius || fittedR > 1.8 * spanRadius) return null;
-        if (residual > Math.max(4.0, 0.22 * fittedR)) return null;
+        // A short arc has an ill-conditioned circle: its fitted radius (which sets the depth)
+        // swings with the visible LEDs, making the hand jump forwards and backwards. Require the
+        // dots to span at least ~53 % of the diameter (>= ~106 deg of arc) and, now that the
+        // blob centres are refined on the raw image, keep the residual tight.
+        if (fittedR < 12 || fittedR < 0.55 * spanRadius || fittedR > 1.25 * spanRadius) return null;
+        if (residual > Math.max(3.0, 0.12 * fittedR)) return null;
         if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8 || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) {
             return null;
         }
@@ -627,14 +636,16 @@ public final class Cv10KitTrackingService extends Service
         }
 
         boolean[] taken = new boolean[fixes.size()];
-        // A live track keeps the ring it is following, whichever side of the view it is on now.
+        // A hand keeps the ring it was following for a couple of seconds, even across the sparse
+        // fix gaps. The old 150 ms window expired between fixes, so assignment fell back to the
+        // image side and could swap the two rings - both controllers then teleported.
         for (int hand = 0; hand < 2; hand++) {
             boolean right = hand == 1;
             OpticalTrack track = right ? rightOptical : leftOptical;
-            if (!(right ? rightOnline : leftOnline) || !track.live(now)) continue;
+            if (!(right ? rightOnline : leftOnline) || !track.recent(now)) continue;
             float[] here = track.position(now);
             int best = -1;
-            float bestDistance = 0.35f;
+            float bestDistance = 0.5f;
             for (int i = 0; i < fixes.size(); i++) {
                 if (taken[i]) continue;
                 float d = distance(world.get(i), here);
@@ -655,7 +666,7 @@ public final class Cv10KitTrackingService extends Service
             if (taken[i]) continue;
             boolean onLeft = fixes.get(i).uprightX < 0;
             OpticalTrack preferred = onLeft ? leftOptical : rightOptical;
-            boolean left = preferred.live(now) ? !onLeft : onLeft;
+            boolean left = preferred.recent(now) ? !onLeft : onLeft;
             if (!(left ? leftOnline : rightOnline)) continue;
             OpticalTrack track = left ? leftOptical : rightOptical;
             float[] w = world.get(i);
@@ -1948,7 +1959,7 @@ public final class Cv10KitTrackingService extends Service
                 float alpha = 1f;
                 if (smoothAt != 0L && now > smoothAt) {
                     double dtn = (now - smoothAt) * 1e-9;
-                    alpha = (float) (1.0 - Math.exp(-dtn / 0.08));
+                    alpha = (float) (1.0 - Math.exp(-dtn / 0.15));
                 }
                 smooth[0] += alpha * (target[0] - smooth[0]);
                 smooth[1] += alpha * (target[1] - smooth[1]);
