@@ -638,16 +638,19 @@ public final class Cv10KitTrackingService extends Service
         Cv10KitPnp.Intrinsics k = pnpIntrinsics;
         if (blobs == null || k == null) return;
 
-        // LED spots of a large/close ring are up to ~90 px apart (above the 64 px heatmap
-        // link), so they need a wider cluster link. Two controllers' rings stay >110 px apart.
-        float linkCells = spotFrame ? 6.5f : LINK_CELLS;
+        // LED spots of a close ring are 60-120 px apart, so distance-based clustering can chain
+        // two controllers' rings into one blob. On spot frames fit circles directly instead.
         StaticMask mask = spotFrame ? null : staticMask;
-        java.util.ArrayList<RingFix> fixes = collectRings(blobs, k, t, mask, linkCells);
+        java.util.ArrayList<RingFix> fixes = spotFrame
+                ? findSpotRings(blobs, k, t)
+                : collectRings(blobs, k, t, mask, LINK_CELLS);
         int stereoFixes = 0;
         Cv10KitStereoPnp.RelativePose rel = stereoRel;
         if (blobs1 != null && rel != null && stereoPnpEnabled()) {
             Cv10KitPnp.Intrinsics k1 = pnpIntrinsics1 != null ? pnpIntrinsics1 : k;
-            java.util.ArrayList<RingFix> fixes1 = collectRings(blobs1, k1, t, mask, linkCells);
+            java.util.ArrayList<RingFix> fixes1 = spotFrame
+                    ? findSpotRings(blobs1, k1, t)
+                    : collectRings(blobs1, k1, t, mask, LINK_CELLS);
             stereoFixes = applyStereoDepth(fixes, fixes1, k, k1, rel, t);
             long diagNs = System.nanoTime();
             if (!fixes.isEmpty() && diagNs - lastStereoDepthDiagNs > 1_000_000_000L) {
@@ -790,6 +793,191 @@ public final class Cv10KitTrackingService extends Service
             if (fix != null) fixes.add(fix);
         }
         return fixes;
+    }
+
+    /** One circle hypothesis on a raw-spot frame. */
+    private static final class CircleFit {
+        final double cx, cy, r, residual;
+        final int count;
+        final boolean[] inliers;
+
+        CircleFit(double cx, double cy, double r, double residual, int count, boolean[] inliers) {
+            this.cx = cx;
+            this.cy = cy;
+            this.r = r;
+            this.residual = residual;
+            this.count = count;
+            this.inliers = inliers;
+        }
+    }
+
+    /**
+     * Fit controller LED rings directly to the raw spots, several circles per frame.
+     *
+     * <p>Distance clustering cannot separate two rings whose dots happen to be close (the hands
+     * often overlap in the image); single-linkage chains them into one cluster and neither ring
+     * fits any more. Enumerating point triples (n is ~10-16, so a few hundred circles) and
+     * scoring inliers is robust to that, and it also recovers a ring from a partial arc.
+     */
+    private static java.util.ArrayList<RingFix> findSpotRings(
+            java.util.List<Cv10KitBlobDetector.Blob> blobs, Cv10KitPnp.Intrinsics k, Tunables t) {
+        java.util.ArrayList<RingFix> fixes = new java.util.ArrayList<>();
+        if (blobs == null || k == null) return fixes;
+        int n = blobs.size();
+        boolean[] used = new boolean[n];
+        double focus = 0.5 * (k.fx + k.fy);
+        for (int round = 0; round < 4; round++) {
+            int remaining = 0;
+            for (int i = 0; i < n; i++) {
+                if (!used[i] && blobs.get(i).confidence >= t.minConf) remaining++;
+            }
+            if (remaining < 5) break;
+            CircleFit best = bestCircle(blobs, used);
+            if (best == null) break;
+            for (int i = 0; i < n; i++) if (best.inliers[i]) used[i] = true;
+            if (best.r < 12 || best.count < 5) continue;
+            float z = (float) (focus * t.ringRadius * t.depthScale / best.r);
+            if (z < 0.10f || z > 1.0f) continue;
+            float u = (float) best.cx, v = (float) best.cy;
+            if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8
+                    || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) continue;
+            float x = (float) ((u - k.cx) / k.fx) * z;
+            float y = (float) ((v - k.cy) / k.fy) * z;
+            double roll = Math.toRadians(t.camRoll);
+            float uprightX = (float) (x * Math.cos(roll) + y * Math.sin(roll));
+            fixes.add(new RingFix(x, y, z, u, v, uprightX, (float) best.r, best.count, false));
+        }
+        // A ring seen almost edge-on projects to a line of LEDs with no usable circle fit.
+        // Its extent is still the projected diameter (f*2R/z), so the midpoint of the segment
+        // gives the direction and the half-length gives the depth. Without this the controller
+        // whose ring is turned sideways loses optical tracking entirely and falls back to the
+        // head-anchored arm model.
+        RingFix edgeOn = findEdgeOnRing(blobs, used, k, t);
+        if (edgeOn != null) fixes.add(edgeOn);
+        return fixes;
+    }
+
+    /** Ring whose LED ellipse has collapsed to a line; see {@link #findSpotRings}. */
+    private static RingFix findEdgeOnRing(java.util.List<Cv10KitBlobDetector.Blob> blobs,
+                                          boolean[] used, Cv10KitPnp.Intrinsics k, Tunables t) {
+        int n = blobs.size();
+        int count = 0;
+        double mx = 0, my = 0;
+        for (int i = 0; i < n; i++) {
+            if (used[i] || blobs.get(i).confidence < t.minConf) continue;
+            mx += blobs.get(i).pixelX();
+            my += blobs.get(i).pixelY();
+            count++;
+        }
+        if (count < 5) return null;
+        mx /= count;
+        my /= count;
+        double sxx = 0, sxy = 0, syy = 0;
+        for (int i = 0; i < n; i++) {
+            if (used[i] || blobs.get(i).confidence < t.minConf) continue;
+            double dx = blobs.get(i).pixelX() - mx, dy = blobs.get(i).pixelY() - my;
+            sxx += dx * dx;
+            sxy += dx * dy;
+            syy += dy * dy;
+        }
+        double theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+        double ux = Math.cos(theta), uy = Math.sin(theta);
+        double minT = 1e9, maxT = -1e9, maxPerp = 0;
+        for (int i = 0; i < n; i++) {
+            if (used[i] || blobs.get(i).confidence < t.minConf) continue;
+            double dx = blobs.get(i).pixelX() - mx, dy = blobs.get(i).pixelY() - my;
+            double along = dx * ux + dy * uy;
+            minT = Math.min(minT, along);
+            maxT = Math.max(maxT, along);
+            maxPerp = Math.max(maxPerp, Math.abs(-dx * uy + dy * ux));
+        }
+        double extent = maxT - minT;
+        if (extent < 50.0) return null;
+        // A ring seen at an angle is an ellipse: its LEDs still follow the major axis, with
+        // curvature along the minor one. Allow up to 22 % of the major length of bow; a random
+        // scatter is not this collinear. The segment midpoint is the ring centre and the half
+        // length is the projected diameter, so the depth is tilt-invariant.
+        if (maxPerp > Math.max(6.0, 0.22 * extent)) return null;
+        double centerT = 0.5 * (minT + maxT);
+        float u = (float) (mx + ux * centerT);
+        float v = (float) (my + uy * centerT);
+        double focus = 0.5 * (k.fx + k.fy);
+        float radiusPx = (float) (extent * 0.5);
+        float z = (float) (focus * t.ringRadius * t.depthScale / radiusPx);
+        if (z < 0.10f || z > 1.0f) return null;
+        if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8
+                || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) return null;
+        float x = (float) ((u - k.cx) / k.fx) * z;
+        float y = (float) ((v - k.cy) / k.fy) * z;
+        double roll = Math.toRadians(t.camRoll);
+        float uprightX = (float) (x * Math.cos(roll) + y * Math.sin(roll));
+        return new RingFix(x, y, z, u, v, uprightX, radiusPx, count, false);
+    }
+
+    /** Best-supported circle through the unused spots; requires >=106 deg of arc coverage. */
+    private static CircleFit bestCircle(java.util.List<Cv10KitBlobDetector.Blob> blobs,
+                                        boolean[] used) {
+        int n = blobs.size();
+        CircleFit best = null;
+        java.util.ArrayList<Double> angles = new java.util.ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            if (used[i]) continue;
+            Cv10KitBlobDetector.Blob a = blobs.get(i);
+            double ax = a.pixelX(), ay = a.pixelY();
+            for (int j = i + 1; j < n; j++) {
+                if (used[j]) continue;
+                Cv10KitBlobDetector.Blob b = blobs.get(j);
+                double bx = b.pixelX(), by = b.pixelY();
+                for (int l = j + 1; l < n; l++) {
+                    if (used[l]) continue;
+                    Cv10KitBlobDetector.Blob c = blobs.get(l);
+                    double cx = c.pixelX(), cy = c.pixelY();
+                    double d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+                    if (Math.abs(d) < 1e-3) continue;
+                    double a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+                    double ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+                    double uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+                    double r = Math.hypot(ax - ux, ay - uy);
+                    if (r < 12 || r > 240) continue;
+                    double tol = Math.max(2.0, 0.04 * r);
+                    boolean[] in = new boolean[n];
+                    int count = 0;
+                    double sum = 0;
+                    for (int m = 0; m < n; m++) {
+                        if (used[m]) continue;
+                        Cv10KitBlobDetector.Blob p = blobs.get(m);
+                        double dr = Math.abs(Math.hypot(p.pixelX() - ux, p.pixelY() - uy) - r);
+                        if (dr <= tol) {
+                            in[m] = true;
+                            count++;
+                            sum += dr * dr;
+                        }
+                    }
+                    if (count < 5) continue;
+                    double rms = Math.sqrt(sum / count);
+                    if (rms > Math.max(2.5, 0.10 * r)) continue;
+                    angles.clear();
+                    for (int m = 0; m < n; m++) {
+                        if (!in[m]) continue;
+                        Cv10KitBlobDetector.Blob p = blobs.get(m);
+                        angles.add(Math.atan2(p.pixelY() - uy, p.pixelX() - ux));
+                    }
+                    java.util.Collections.sort(angles);
+                    double largestGap = 0;
+                    for (int m = 0; m < angles.size(); m++) {
+                        double cur = angles.get(m);
+                        double next = m + 1 < angles.size() ? angles.get(m + 1) : angles.get(0) + 2 * Math.PI;
+                        largestGap = Math.max(largestGap, next - cur);
+                    }
+                    if (2 * Math.PI - largestGap < Math.toRadians(106)) continue;
+                    if (best == null || count > best.count
+                            || (count == best.count && rms < best.residual)) {
+                        best = new CircleFit(ux, uy, r, rms, count, in);
+                    }
+                }
+            }
+        }
+        return best;
     }
 
     /**
