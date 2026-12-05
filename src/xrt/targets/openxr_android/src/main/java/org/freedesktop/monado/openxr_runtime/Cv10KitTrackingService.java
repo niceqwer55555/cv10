@@ -188,7 +188,10 @@ public final class Cv10KitTrackingService extends Service
     private static volatile int headHistoryNext;
     // Blob heatmap is 40x30 cells of 16 px.
     private static final int CELL_W = 40, CELL_H = 30;
-    // LED-ring cells are linked when they are at most this far apart (in cells).
+    // LED-ring cells are linked when they are at most this far apart (in cells). The detector
+    // heatmap is 16 px/cell and neighbouring LEDs of one ring are ~2 cells apart. A larger
+    // radius merged the left and right rings into one cluster whenever the controllers were
+    // held close together, which produced a single false ring at half the true depth.
     private static final float LINK_CELLS = 3.0f;
 
     /** Runtime-tunable parameters, reloaded every second from the debug.cv10.* properties. */
@@ -253,7 +256,13 @@ public final class Cv10KitTrackingService extends Service
      * published position can be extrapolated from the exposure time to the display time.
      */
     private static final class OpticalTrack {
-        private static final float SPEED_LIMIT = 3.0f;
+        // The ring geometry is computed from 16 px heatmap cells, so consecutive fixes carry a
+        // few centimetres of noise. A 3 m/s velocity cap turned that noise into ~0.5 m of
+        // extrapolated overshoot; cap at a realistic hand speed and extrapolate only briefly.
+        private static final float SPEED_LIMIT = 1.0f;
+        private static final float SMOOTH_SECONDS = 0.12f;
+        private static final long MAX_EXTRAPOLATE_NS = 80_000_000L;
+        private static final float MAX_EXTRAPOLATE_METERS = 0.10f;
         private float px, py, pz, vx, vy, vz;
         private long lastMeasureNs;
         private boolean valid;
@@ -291,7 +300,7 @@ public final class Cv10KitTrackingService extends Service
                 // and a wrist 0.6 m behind the head). Ignore it instead of yanking the track.
                 float jump = (float) Math.sqrt(ix * ix + iy * iy + iz * iz);
                 if (jump > 0.35f) return;
-                float a = 1f - (float) Math.exp(-dt / 0.03f);
+                float a = 1f - (float) Math.exp(-dt / SMOOTH_SECONDS);
                 float b = a * a / (2f - a);
                 px += vx * dt + a * ix;
                 py += vy * dt + a * iy;
@@ -313,8 +322,16 @@ public final class Cv10KitTrackingService extends Service
 
         /** Position at {@code now}: the last fix propagated with the estimated velocity. */
         float[] position(long now) {
-            float ahead = Math.max(0f, Math.min(now - lastMeasureNs, 200_000_000L)) * 1e-9f;
-            return new float[] {px + vx * ahead, py + vy * ahead, pz + vz * ahead};
+            float ahead = Math.max(0f, Math.min(now - lastMeasureNs, MAX_EXTRAPOLATE_NS)) * 1e-9f;
+            float dx = vx * ahead, dy = vy * ahead, dz = vz * ahead;
+            float distance = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (distance > MAX_EXTRAPOLATE_METERS) {
+                float scale = MAX_EXTRAPOLATE_METERS / distance;
+                dx *= scale;
+                dy *= scale;
+                dz *= scale;
+            }
+            return new float[] {px + dx, py + dy, pz + dz};
         }
 
         float speed() {
@@ -324,28 +341,42 @@ public final class Cv10KitTrackingService extends Service
 
     /**
      * Blobs that stay in the same cell are room lights or screen reflections, not controller
-     * LEDs: the controllers move, so their LEDs only occupy a cell for a frame or two. Count
-     * cumulative hits per cell and mask a cell once it has been seen WINDOW times. Critically,
-     * an empty detection frame must NOT reset the counters: detection here is ~2 s per frame
-     * and roughly half the frames contain no blobs at all, so a consecutive-frame rule never
-     * reaches its threshold and every static reflection leaks through as a fake ring.
+     * LEDs. The detector runs on every camera frame (~45 fps), so counting every frame masked a
+     * real LED cell after only ~0.18 s of the controller lingering, after which optical fixes
+     * became rare and the hand fell back to drifting IMU dead reckoning. Update the counters at
+     * ~10 Hz instead, and forget one hit per update: a fixed reflection is hit on every update
+     * and stays masked, while a cell unmasks ~1.6 s after the controller leaves it.
      */
     private static final class StaticMask {
-        private static final int WINDOW = 8;
+        private static final int WINDOW = 16;
+        private static final long UPDATE_NS = 100_000_000L;
 
         private final int[] hits = new int[CELL_W * CELL_H];
+        private final boolean[] seen = new boolean[CELL_W * CELL_H];
+        private long lastUpdateNs;
 
         void reset() {
             java.util.Arrays.fill(hits, 0);
+            lastUpdateNs = 0;
         }
 
         void update(java.util.List<Cv10KitBlobDetector.Blob> blobs, float minConf) {
             if (blobs == null) return;
+            long now = System.nanoTime();
+            if (lastUpdateNs != 0L && now - lastUpdateNs < UPDATE_NS) return;
+            lastUpdateNs = now;
+            java.util.Arrays.fill(seen, false);
             for (Cv10KitBlobDetector.Blob b : blobs) {
                 int index = b.y * CELL_W + b.x;
                 if (b.confidence >= minConf && index >= 0 && index < hits.length) {
                     hits[index] = Math.min(hits[index] + 1, WINDOW);
+                    seen[index] = true;
                 }
+            }
+            // Forget cells that were not hit this update so a controller that moved away can be
+            // seen again; a fixed reflection is hit every update and stays masked.
+            for (int i = 0; i < hits.length; i++) {
+                if (!seen[i] && hits[i] > 0) hits[i]--;
             }
         }
 
@@ -403,7 +434,9 @@ public final class Cv10KitTrackingService extends Service
         if (radiusPx < 12f) return null;
         double focal = 0.5 * (k.fx + k.fy);
         float z = (float) (focal * t.ringRadius * t.depthScale / radiusPx);
-        if (z < 0.08f || z > 1.2f) return null;
+        // A controller held in the hand cannot be closer than ~18 cm to the locator cameras.
+        // Anything nearer is a large false cluster (screen/reflection) read as a giant ring.
+        if (z < 0.18f || z > 1.0f) return null;
         float x = (float) ((u - k.cx) / k.fx) * z;
         float y = (float) ((v - k.cy) / k.fy) * z;
         double roll = Math.toRadians(t.camRoll);
@@ -477,8 +510,12 @@ public final class Cv10KitTrackingService extends Service
         if (blobs == null || k == null) return;
 
         java.util.ArrayList<Cv10KitBlobDetector.Blob> points = new java.util.ArrayList<>();
+        int qualified = 0, masked = 0;
         for (Cv10KitBlobDetector.Blob b : blobs) {
-            if (b.confidence >= t.minConf && !staticMask.isStatic(b)) points.add(b);
+            if (b.confidence < t.minConf) continue;
+            qualified++;
+            if (staticMask.isStatic(b)) { masked++; continue; }
+            points.add(b);
         }
         int n = points.size();
         java.util.ArrayList<RingFix> fixes = new java.util.ArrayList<>();
@@ -573,7 +610,8 @@ public final class Cv10KitTrackingService extends Service
                         " [cells=%d r=%.0fpx cam=(%.2f,%.2f,%.2f) world=(%.2f,%.2f,%.2f)%s]",
                         f.cells, f.radiusPx, f.x, f.y, f.z, w[0], w[1], w[2], taken[i] ? "" : " unassigned"));
             }
-            Log.i("CV10_OPTICAL", "rings=" + fixes.size() + " roll=" + t.camRoll + " points=" + n + text
+            Log.i("CV10_OPTICAL", "rings=" + fixes.size() + " roll=" + t.camRoll + " points=" + n
+                    + " qualified=" + qualified + " static=" + masked + text
                     + " L=" + opticalDiag(false, now) + " R=" + opticalDiag(true, now));
         }
     }
