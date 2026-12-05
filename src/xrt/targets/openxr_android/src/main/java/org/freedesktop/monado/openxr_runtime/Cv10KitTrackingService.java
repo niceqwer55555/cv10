@@ -111,6 +111,16 @@ public final class Cv10KitTrackingService extends Service
     // wrist teleports. Low-pass it (150 ms) before adding to the world base.
     private static volatile float[] smoothedArmLeft, smoothedArmRight;
     private static long smoothedArmAtNsLeft, smoothedArmAtNsRight;
+    // Last optical position per hand, used as the world anchor while the ring is briefly out of
+    // view. Without it the published pose snapped back to the head-anchored grip (about 25 cm
+    // away) whenever a fix expired, which the user saw as the controller flickering between two
+    // places.
+    private static volatile float[] opticalBaseLeft, opticalBaseRight;
+    private static long opticalBaseAtNsLeft, opticalBaseAtNsRight;
+    // Final position low-pass shared by the optical and fallback paths, so switching anchors is a
+    // short glide instead of a teleport.
+    private static volatile float[] publishedPosLeft, publishedPosRight;
+    private static long publishedPosAtNsLeft, publishedPosAtNsRight;
     // Last time the VIO base was eased back toward the grip anchor while the hand was at rest.
     private static long lastHomeEaseNsLeft, lastHomeEaseNsRight;
     // Latest PnP quality per hand. Low-quality solves (often false blobs from screen
@@ -197,7 +207,10 @@ public final class Cv10KitTrackingService extends Service
     /** Runtime-tunable parameters, reloaded every second from the debug.cv10.* properties. */
     private static final class Tunables {
         boolean absolute = true;   // debug.cv10.absolute=0 restores the old relative path
-        int camRoll = 180;         // image rotation against the head frame
+        // The locator image is upright: text on the desk and monitor reads normally in the raw
+        // Y8 dumps. The old 180 default mirrored the optical position left/right and up/down,
+        // which also swapped the hands and made the controllers flicker between mirrored spots.
+        int camRoll = 0;           // image rotation against the head frame
         float minConf = 0.85f;     // LED cells below this confidence are ignored
         float ringRadius = 0.049f; // controller LED ring radius, metres
         int holdMs = 400;          // keep the last optical fix this long before 3DoF fallback
@@ -665,6 +678,8 @@ public final class Cv10KitTrackingService extends Service
         private float lastRawAx, lastRawAy, lastRawAz, lastRawGx, lastRawGy, lastRawGz;
         private int frozenImuSamples;
         private boolean imuFrozen;
+        // Last sample had a plausible accelerometer magnitude (not a stream of zeros).
+        private volatile boolean signalValid;
         // Bias-corrected body angular velocity in world frame, for display-time prediction.
         private volatile float wxWorld, wyWorld, wzWorld;
 
@@ -700,6 +715,7 @@ public final class Cv10KitTrackingService extends Service
         private void integrate(long deviceNs, float ax, float ay, float az,
                                float gx, float gy, float gz) {
             float norm = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+            signalValid = norm > 3f;
             long dtNs = deviceNs - lastNs;
             if (lastNs == 0) {
                 if (norm > 5f) alignUp(ax / norm, ay / norm, az / norm);
@@ -825,6 +841,12 @@ public final class Cv10KitTrackingService extends Service
         float qw() { return w; }
         boolean initialized() { return lastNs != 0; }
         boolean imuFrozen() { return imuFrozen; }
+        /**
+         * The last IMU sample carried a plausible accelerometer magnitude. A powered-off
+         * controller can keep streaming zeros; that must release tracking, while a repeated
+         * payload at rest must not (the firmware commonly repeats values when nothing moves).
+         */
+        boolean hasSignal() { return signalValid; }
         /** Held still long enough (accel ~1 g, small gyro) to trust the pose as a calibration zero. */
         boolean steady() { return steadyFrames >= 200; }
 
@@ -838,6 +860,7 @@ public final class Cv10KitTrackingService extends Service
             lastRawAx = lastRawAy = lastRawAz = lastRawGx = lastRawGy = lastRawGz = 0f;
             frozenImuSamples = 0;
             imuFrozen = false;
+            signalValid = false;
         }
 
         /**
@@ -1491,8 +1514,11 @@ public final class Cv10KitTrackingService extends Service
                     " handImuOn=" + handImuOrientationEnabled());
         }
         long lastSeen = right ? lastHandSeenNsRight : lastHandSeenNsLeft;
-        boolean imuDead = (right ? rightHandImu : leftHandImu).imuFrozen();
-        boolean handUsable = inputFresh && !imuDead;
+        // A repeated IMU payload is normal when the controller rests (this firmware sends the
+        // same values until it moves), and the old `!imuFrozen` gate untracked the hand in that
+        // state, which the user saw as the controller flickering. Only a zero/implausible
+        // accelerometer stream means the controller actually stopped reporting.
+        boolean handUsable = inputFresh && (right ? rightHandImu : leftHandImu).hasSignal();
         if (handUsable) {
             if (right) lastHandSeenNsRight = now; else lastHandSeenNsLeft = now;
         } else if (lastSeen != 0L && now - lastSeen > 5_000_000_000L) {
@@ -1504,6 +1530,17 @@ public final class Cv10KitTrackingService extends Service
             // so there is no need to throw away a perfectly good orientation here.
             if (right) rightArm.reset(); else leftArm.reset();
             (right ? rightOptical : leftOptical).reset();
+            if (right) {
+                opticalBaseRight = null;
+                opticalBaseAtNsRight = 0L;
+                publishedPosRight = null;
+                publishedPosAtNsRight = 0L;
+            } else {
+                opticalBaseLeft = null;
+                opticalBaseAtNsLeft = 0L;
+                publishedPosLeft = null;
+                publishedPosAtNsLeft = 0L;
+            }
             if (right) lastHandSeenNsRight = 0L; else lastHandSeenNsLeft = 0L;
             Log.i("CV10_HAND_OFFLINE", (right ? "R" : "L") + " controller offline; hand 3DoF released");
         }
@@ -1573,6 +1610,13 @@ public final class Cv10KitTrackingService extends Service
                 float[] pos = track.position(now);
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         pos[0], pos[1], pos[2], handQuat(imu, right)));
+                if (right) {
+                    opticalBaseRight = pos;
+                    opticalBaseAtNsRight = now;
+                } else {
+                    opticalBaseLeft = pos;
+                    opticalBaseAtNsLeft = now;
+                }
                 source = source + "+OPTICAL";
                 opticalFixed = true;
             }
@@ -1758,7 +1802,17 @@ public final class Cv10KitTrackingService extends Service
                 // same call the native HAND_IMU 3DoF fallback uses (syntheticGripPose).
                 Cv10KitReport.HmdPose gripPose = syntheticGripPose(right);
                 float[] fallbackGrip = new float[] {gripPose.x, gripPose.y, gripPose.z};
-                double[] basePos = new double[] {gripPose.x, gripPose.y, gripPose.z};
+                float[] opticalBase = right ? opticalBaseRight : opticalBaseLeft;
+                long opticalBaseNs = right ? opticalBaseAtNsRight : opticalBaseAtNsLeft;
+                double[] basePos;
+                if (opticalBase != null && now - opticalBaseNs <= 5_000_000_000L) {
+                    // The ring dropped out of view: keep the controller where the last optical
+                    // fix placed it instead of snapping back to the head-anchored grip, which is
+                    // tens of centimetres away and made the model flicker between two spots.
+                    basePos = new double[] {opticalBase[0], opticalBase[1], opticalBase[2]};
+                } else {
+                    basePos = new double[] {gripPose.x, gripPose.y, gripPose.z};
+                }
                 if (now - lastArmBaseLogNs > 2_000_000_000L) {
                     lastArmBaseLogNs = now;
                     float[] hd = headPoseAt(now, now);
@@ -1829,6 +1883,32 @@ public final class Cv10KitTrackingService extends Service
             sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                     px, py, pz, new float[] {qx, qy, qz, qw}));
         }
+        // Glide the published position: the optical position and the fallback anchor differ by
+        // tens of centimetres and the ring can drop out for several frames, so a hard switch
+        // made the controller teleport back and forth ("flickering"). An 80 ms low-pass turns
+        // every anchor change into a short slide and adds only a little lag to real motion.
+        if (tracked) {
+            float[] target = new float[] {sample.pose.x, sample.pose.y, sample.pose.z};
+            float[] smooth = right ? publishedPosRight : publishedPosLeft;
+            long smoothAt = right ? publishedPosAtNsRight : publishedPosAtNsLeft;
+            if (smooth == null) {
+                smooth = target;
+                if (right) publishedPosRight = smooth; else publishedPosLeft = smooth;
+            } else {
+                float alpha = 1f;
+                if (smoothAt != 0L && now > smoothAt) {
+                    double dtn = (now - smoothAt) * 1e-9;
+                    alpha = (float) (1.0 - Math.exp(-dtn / 0.08));
+                }
+                smooth[0] += alpha * (target[0] - smooth[0]);
+                smooth[1] += alpha * (target[1] - smooth[1]);
+                smooth[2] += alpha * (target[2] - smooth[2]);
+            }
+            if (right) publishedPosAtNsRight = now; else publishedPosAtNsLeft = now;
+            sample = new TimedPose(sample.timeNs, Cv10KitReport.HmdPose.synthetic(
+                    smooth[0], smooth[1], smooth[2],
+                    new float[] {sample.pose.qx, sample.pose.qy, sample.pose.qz, sample.pose.qw}));
+        }
         if (tracked && now - lastHandTrackedLogNs > 2_000_000_000L) {
             lastHandTrackedLogNs = now;
             Log.i("CV10_HAND_POSE", (right ? "R" : "L") + " " + source +
@@ -1898,6 +1978,10 @@ public final class Cv10KitTrackingService extends Service
                 smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
                 smoothedArmLeft = smoothedArmRight = null;
                 smoothedArmAtNsLeft = smoothedArmAtNsRight = 0L;
+                opticalBaseLeft = opticalBaseRight = null;
+                opticalBaseAtNsLeft = opticalBaseAtNsRight = 0L;
+                publishedPosLeft = publishedPosRight = null;
+                publishedPosAtNsLeft = publishedPosAtNsRight = 0L;
                 lastHomeEaseNsLeft = lastHomeEaseNsRight = 0L;
                 lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
                 lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
@@ -2649,6 +2733,10 @@ public final class Cv10KitTrackingService extends Service
         armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
         smoothedDeltaLeft = smoothedDeltaRight = null;
         smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
+        opticalBaseLeft = opticalBaseRight = null;
+        opticalBaseAtNsLeft = opticalBaseAtNsRight = 0L;
+        publishedPosLeft = publishedPosRight = null;
+        publishedPosAtNsLeft = publishedPosAtNsRight = 0L;
         lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
         lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
         lastHeadYaw = Float.NaN;
