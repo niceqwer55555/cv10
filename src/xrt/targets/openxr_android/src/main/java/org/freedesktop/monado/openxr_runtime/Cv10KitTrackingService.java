@@ -243,10 +243,10 @@ public final class Cv10KitTrackingService extends Service
         // tools/cv10-capture/autotune.py from real captures.
         int depthWindow = 5;
         int trackGapMs = 300;
-        // The locator IMU sits on top of the glasses frame, above the eye origin used by the
-        // compositor. Without this the optical hands render ~10-14 cm too high ("floats over
-        // the head"). Tune with debug.cv10.hand_y_offset.
-        float handYOffset = -0.16f;
+        // Vertical zero: the locator IMU sits above the eye origin by a few cm, but the previous
+        // -16 cm was compensating for an inverted camera Y. With the correct vertical the
+        // physical offset is small; tune with debug.cv10.hand_y_offset if needed.
+        float handYOffset = 0.0f;
     }
 
     /** Reads a system property; empty when unavailable (JVM self-test, no override set). */
@@ -1652,7 +1652,11 @@ public final class Cv10KitTrackingService extends Service
         double[] t = cameraToBodyT;
         double[][] r = bodyToHeadR;
         if (q != null && t != null && r != null) {
-            double[] p = Cv10KitPnp.rotate(q, cx, cy, cz);
+            // The ring pixel was converted with OpenCV's +Y DOWN, but the locator Tbc uses
+            // +Y UP in the camera frame. Flip Y BEFORE rotating into the IMU body; flipping
+            // after the rotation mirrored the published hand vertically (lifting the
+            // controller moved it down).
+            double[] p = Cv10KitPnp.rotate(q, cx, -cy, cz);
             p[0] += t[0];
             p[1] += t[1];
             p[2] += t[2];

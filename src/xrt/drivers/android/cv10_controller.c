@@ -817,15 +817,15 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		}
 		if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
 			if (d->kit) {
-				// OEM aim component from the Huawei PC render model
-				// (huawei_controller_right.json -> "openxr_aim"):
-				//   origin [-7, -38.94766, +9.49694] mm, rotate_xyz [-39.4, 0, 0].
-				// The render model is the LED-ring origin, and the x offset is mirrored for
-				// the right controller (kit_apply_component handles that). Leaving the aim
-				// on the handle axis made the launcher laser point ~39 deg too high.
+				// Aim from the hand, not from the LED-ring tip: the launcher draws the
+				// pointing ray from this pose, and a tip origin plus the PC render model's
+				// -39.4 deg openxr_aim pitch made the ray leave ~10 cm in front of and below
+				// the controller, so the user had to bend the arm to aim. Keep the tracked
+				// handle orientation (no extra pitch) and use the same grip offset that puts
+				// the pose in the hand.
 				struct xrt_pose device = pose.grip.pose;
-				kit_apply_component(&device, d->right, 0.007f, -0.03894766f, 0.00949694f,
-				                    -0.6876595f, &out->pose); // -39.4 deg
+				kit_apply_component(&device, d->right, 0.007f, -0.00182941f, 0.1019482f,
+				                    0.0f, &out->pose);
 			} else {
 				out->pose.orientation = pose.aim_orientation;
 				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
