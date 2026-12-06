@@ -32,6 +32,9 @@
 // 32: per-source aim pitch in degrees.
 #define CV10_AIM_PITCH_REPORT_INDEX 32
 #define CV10_CONTROLLER_REPORT_FLOATS (CV10_AIM_PITCH_REPORT_INDEX + 1)
+// 6DoF kit readHand() extension: 0..9 as before, 10 trigger, 11 grip, 12/13 stick, 14 buttons,
+// 15 touches.
+#define CV10_KIT_REPORT_FLOATS 16
 #define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
 #define CV10_CF20_CLOCK_ALLOWANCE_NS (12 * U_TIME_1MS_IN_NS)
@@ -48,6 +51,53 @@ enum cv10_controller_input
 	CV10_HOME, CV10_BACK, CV10_VOLUME_UP, CV10_VOLUME_DOWN, CV10_TRIGGER, CV10_TRIGGER_VALUE,
 	CV10_INPUT_COUNT,
 };
+
+// 6DoF kit hands are still XRT_DEVICE_SIMPLE_CONTROLLER for the launcher's Simple profile, but
+// their HID reports carry a trigger, grip sensor, thumbstick and four buttons. ALVR suggests the
+// Oculus Touch profile, so expose those physical controls under the Touch input names; otherwise
+// every trigger/stick/face-button binding is rejected and SteamVR only sees the two Simple clicks.
+// These slots start right after CV10_MODEL, reusing the indices the CF20/phone layouts do not use
+// on a kit device.
+enum cv10_kit_input
+{
+	CV10_KIT_TRIGGER_VALUE = CV10_MODEL + 1,
+	CV10_KIT_TRIGGER_TOUCH,
+	CV10_KIT_SQUEEZE_VALUE,
+	CV10_KIT_THUMBSTICK,
+	CV10_KIT_THUMBSTICK_CLICK,
+	CV10_KIT_THUMBSTICK_TOUCH,
+	CV10_KIT_A_CLICK,
+	CV10_KIT_A_TOUCH,
+	CV10_KIT_B_CLICK,
+	CV10_KIT_B_TOUCH,
+	CV10_KIT_X_CLICK,
+	CV10_KIT_X_TOUCH,
+	CV10_KIT_Y_CLICK,
+	CV10_KIT_Y_TOUCH,
+	CV10_KIT_MENU_CLICK,
+	CV10_KIT_SYSTEM_CLICK,
+	CV10_KIT_THUMBREST_TOUCH,
+	CV10_KIT_INPUT_COUNT,
+};
+
+// Kit HID button bits, see Cv10KitReport.Hand.
+#define CV10_KIT_BUTTON_HOME 0x02u
+#define CV10_KIT_BUTTON_STICK_CLICK 0x08u
+#define CV10_KIT_BUTTON_BACK 0x10u
+#define CV10_KIT_BUTTON_CONFIRM 0x20u
+// Touch sensor bits from the same record (0x21), see Cv10KitReport.Hand.touches.
+#define CV10_KIT_TOUCH_BACK 0x01u
+#define CV10_KIT_TOUCH_STICK 0x04u
+#define CV10_KIT_TOUCH_TRIGGER 0x10u
+#define CV10_KIT_TOUCH_CONFIRM 0x40u
+// Trigger and grip arrive normalized to 0..1 by Cv10KitTrackingService.kitAnalog(), which also
+// removes the resting noise measured in the calibration captures (trigger 0..75, grip 0..100 in
+// 25 * sample units). ALVR forwards the scalar straight to SteamVR, so a 0..1 value is needed.
+// The stick rests slightly below the SDK's calibrated center (about -0.08 in the -1..1 range),
+// and ALVR forwards the axes without filtering. A radial deadzone keeps that offset from
+// drifting games while the rescale keeps the remaining travel linear up to full deflection.
+#define CV10_KIT_STICK_DEADZONE 0.15f
+
 
 enum cv10_phone_huawei_input
 {
@@ -90,6 +140,32 @@ enum cv10_touch_sample
 _Static_assert(ARRAY_SIZE(touch_inputs) == CV10_TOTAL_INPUT_COUNT - CV10_PHONE_INPUT_COUNT,
                "Touch profile input declarations and samples must match");
 
+// Input names for the 6DoF kit layout, indexed from CV10_KIT_TRIGGER_VALUE. The kit hardware has
+// one confirm/back pair per hand, so both A/B (right) and X/Y (left) Touch names are exposed with
+// the same physical buttons; ALVR's Quest profile only binds the pair that matches the hand.
+static const enum xrt_input_name kit_inputs[] = {
+    XRT_INPUT_TOUCH_TRIGGER_VALUE,
+    XRT_INPUT_TOUCH_TRIGGER_TOUCH,
+    XRT_INPUT_TOUCH_SQUEEZE_VALUE,
+    XRT_INPUT_TOUCH_THUMBSTICK,
+    XRT_INPUT_TOUCH_THUMBSTICK_CLICK,
+    XRT_INPUT_TOUCH_THUMBSTICK_TOUCH,
+    XRT_INPUT_TOUCH_A_CLICK,
+    XRT_INPUT_TOUCH_A_TOUCH,
+    XRT_INPUT_TOUCH_B_CLICK,
+    XRT_INPUT_TOUCH_B_TOUCH,
+    XRT_INPUT_TOUCH_X_CLICK,
+    XRT_INPUT_TOUCH_X_TOUCH,
+    XRT_INPUT_TOUCH_Y_CLICK,
+    XRT_INPUT_TOUCH_Y_TOUCH,
+    XRT_INPUT_TOUCH_MENU_CLICK,
+    XRT_INPUT_TOUCH_SYSTEM_CLICK,
+    XRT_INPUT_TOUCH_THUMBREST_TOUCH,
+};
+
+_Static_assert(ARRAY_SIZE(kit_inputs) == CV10_KIT_INPUT_COUNT - (CV10_MODEL + 1),
+               "Kit input declarations must match the enum layout");
+
 struct cv10_controller
 {
 	struct xrt_device base;
@@ -112,6 +188,11 @@ struct cv10_controller
 	bool orientation_valid;
 	bool phone;
 	bool phone_aims_from_top_edge;
+	// Latest 6DoF kit HID controls. Trigger/grip arrive normalized to 0..1 by the Java tracker
+	// (kitAnalog), the stick is still the vendor SDK's 0..1 value.
+	float kit_trigger, kit_grip, kit_stick_x, kit_stick_y;
+	uint32_t kit_buttons;
+	uint32_t kit_touches;
 	int battery_percent;
 	struct xrt_input samples[CV10_TOTAL_INPUT_COUNT];
 	int mode;
@@ -340,6 +421,80 @@ push_cf20_pose_locked(struct cv10_controller *d, const float *quaternion, int64_
 	d->pose_ns = pose_ns;
 }
 
+// Publish the 6DoF kit's Touch-profile controls. Called from both the HID report path and
+// update_inputs(): the out-of-process OpenXR state tracker does not call update_inputs() for
+// controllers, so the report path must keep these inputs in sync itself. ALVR's Quest bindings
+// read these names; the launcher keeps using the Simple select/menu inputs.
+static void
+kit_update_inputs_locked(struct cv10_controller *d, bool fresh)
+{
+	struct xrt_input *in = d->base.inputs;
+	const uint32_t buttons = fresh ? d->kit_buttons : 0;
+	const uint32_t touches = fresh ? d->kit_touches : 0;
+	const bool confirm = (buttons & CV10_KIT_BUTTON_CONFIRM) != 0;
+	const bool back = (buttons & CV10_KIT_BUTTON_BACK) != 0;
+	const bool home = (buttons & CV10_KIT_BUTTON_HOME) != 0;
+	const bool stick_click = (buttons & CV10_KIT_BUTTON_STICK_CLICK) != 0;
+	const float trigger_value = fresh ? fminf(fmaxf(d->kit_trigger, 0.0f), 1.0f) : 0.0f;
+	const float grip_value = fresh ? fminf(fmaxf(d->kit_grip, 0.0f), 1.0f) : 0.0f;
+	const bool trigger = trigger_value > 0.0f;
+	float sx = fresh ? d->kit_stick_x * 2.0f - 1.0f : 0.0f;
+	float sy = fresh ? d->kit_stick_y * 2.0f - 1.0f : 0.0f;
+	// OpenXR requires thumbstick components in [-1, 1]. Clamp first, then apply a radial
+	// deadzone (with rescale so the edge does not jump) to remove the resting offset that
+	// ALVR would otherwise forward straight into SteamVR.
+	sx = fminf(fmaxf(sx, -1.0f), 1.0f);
+	sy = fminf(fmaxf(sy, -1.0f), 1.0f);
+	const float mag = sqrtf(sx * sx + sy * sy);
+	if (mag <= CV10_KIT_STICK_DEADZONE) {
+		sx = 0.0f;
+		sy = 0.0f;
+	} else {
+		const float out_mag =
+		    fminf((mag - CV10_KIT_STICK_DEADZONE) / (1.0f - CV10_KIT_STICK_DEADZONE), 1.0f);
+		sx *= out_mag / mag;
+		sy *= out_mag / mag;
+	}
+	const bool stick_touch = stick_click || (touches & CV10_KIT_TOUCH_STICK) != 0 ||
+	                         sx * sx + sy * sy > 0.25f * 0.25f;
+	const int64_t ts = d->report_ns;
+
+	in[CV10_KIT_TRIGGER_VALUE].value.vec1.x = trigger_value;
+	in[CV10_KIT_SQUEEZE_VALUE].value.vec1.x = grip_value;
+	in[CV10_KIT_THUMBSTICK].value.vec2 = (struct xrt_vec2){sx, sy};
+
+	const struct
+	{
+		enum cv10_kit_input index;
+		bool value;
+	} booleans[] = {
+	    {CV10_KIT_TRIGGER_TOUCH, trigger || (touches & CV10_KIT_TOUCH_TRIGGER) != 0},
+	    {CV10_KIT_THUMBSTICK_CLICK, stick_click},
+	    {CV10_KIT_THUMBSTICK_TOUCH, stick_touch},
+	    {CV10_KIT_A_CLICK, confirm},
+	    {CV10_KIT_A_TOUCH, confirm || (touches & CV10_KIT_TOUCH_CONFIRM) != 0},
+	    {CV10_KIT_B_CLICK, back},
+	    {CV10_KIT_B_TOUCH, back || (touches & CV10_KIT_TOUCH_BACK) != 0},
+	    {CV10_KIT_X_CLICK, confirm},
+	    {CV10_KIT_X_TOUCH, confirm || (touches & CV10_KIT_TOUCH_CONFIRM) != 0},
+	    {CV10_KIT_Y_CLICK, back},
+	    {CV10_KIT_Y_TOUCH, back || (touches & CV10_KIT_TOUCH_BACK) != 0},
+	    {CV10_KIT_MENU_CLICK, back},
+	    {CV10_KIT_SYSTEM_CLICK, home},
+	    {CV10_KIT_THUMBREST_TOUCH, false},
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(booleans); i++) {
+		in[booleans[i].index].value.boolean = booleans[i].value;
+	}
+	// One pass gives every kit input the same freshness, so an offline hand cannot leave a
+	// stale pressed button behind.
+	for (unsigned i = CV10_KIT_TRIGGER_VALUE; i < CV10_KIT_INPUT_COUNT; i++) {
+		in[i].active = fresh;
+		in[i].timestamp = ts;
+	}
+}
+
+
 static void
 update_report_with_poses(struct cv10_controller *d,
                          int64_t timestamp,
@@ -363,6 +518,10 @@ update_report_with_poses(struct cv10_controller *d,
 		d->secondary_requested = false;
 		d->select = false;
 		d->menu = false;
+		d->kit_trigger = d->kit_grip = 0.0f;
+		d->kit_stick_x = d->kit_stick_y = 0.5f;
+		d->kit_buttons = 0;
+		d->kit_touches = 0;
 	} else {
 		const bool phone = d->phone;
 		// Touch and button events can arrive between two orientation callbacks.
@@ -376,6 +535,14 @@ update_report_with_poses(struct cv10_controller *d,
 			}
 			update_touch_profile(d, values, input_ns);
 			d->aim_pitch_degrees = values[CV10_AIM_PITCH_REPORT_INDEX];
+		} else {
+			// readHand() extension: trigger/grip/stick/buttons behind the original ten floats.
+			d->kit_trigger = values[10];
+			d->kit_grip = values[11];
+			d->kit_stick_x = values[12];
+			d->kit_stick_y = values[13];
+			d->kit_buttons = (uint32_t)values[14];
+			d->kit_touches = (uint32_t)values[15];
 		}
 		const float yaw = (!d->kit && !phone) ? values[8] : 0.0f;
 		const bool fixed_position = !d->kit && !phone && values[9] != 0;
@@ -474,6 +641,9 @@ update_report_with_poses(struct cv10_controller *d,
 			d->base.inputs[CV10_PHONE_ALVR_GRIP].active = pose_tracked;
 			d->base.inputs[CV10_PHONE_ALVR_GRIP].timestamp = d->pose_ns;
 		}
+		if (d->kit) {
+			kit_update_inputs_locked(d, report_fresh);
+		}
 	}
 	os_thread_helper_unlock(&d->worker);
 }
@@ -491,7 +661,9 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 	if (clear_exception(env) || !cls) return;
 	jmethodID read = (*env)->GetStaticMethodID(env, cls, "readHand", "(Z[F[J)J");
 	if (!read) return;
-	jfloatArray buffer = (*env)->NewFloatArray(env, 10);
+	// 0..9: quat, tracked flag, Simple select/menu, position. 10..15: trigger, grip,
+	// stick X/Y, button mask, touch mask (see Cv10KitTrackingService.readHand).
+	jfloatArray buffer = (*env)->NewFloatArray(env, CV10_KIT_REPORT_FLOATS);
 	if (!buffer) return;
 	jlongArray pose_time = (*env)->NewLongArray(env, 1);
 	if (!pose_time) return;
@@ -505,9 +677,9 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 		// timestamp when the Java value is not a native-fresh monotonic time.
 		int64_t timestamp = java_timestamp > 0 ? os_monotonic_get_ns() : 0;
 		if (timestamp > 0) {
-			float values[10];
+			float values[CV10_KIT_REPORT_FLOATS];
 			jlong pose_ns;
-			(*env)->GetFloatArrayRegion(env, buffer, 0, 10, values);
+			(*env)->GetFloatArrayRegion(env, buffer, 0, CV10_KIT_REPORT_FLOATS, values);
 			if (clear_exception(env)) break;
 			(*env)->GetLongArrayRegion(env, pose_time, 0, 1, &pose_ns);
 			if (clear_exception(env)) break;
@@ -680,6 +852,9 @@ controller_update_inputs(struct xrt_device *xdev)
 	if (d->phone) {
 		xdev->inputs[CV10_PHONE_ALVR_GRIP].active = tracked;
 		xdev->inputs[CV10_PHONE_ALVR_GRIP].timestamp = d->pose_ns;
+	}
+	if (d->kit) {
+		kit_update_inputs_locked(d, fresh);
 	}
 	os_thread_helper_unlock(&d->worker);
 	return XRT_SUCCESS;
@@ -878,7 +1053,7 @@ static struct xrt_device *
 controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, bool right, bool phone, bool buttons_only)
 {
 	const bool cf20 = head != NULL && !phone;
-	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_MODEL + 1;
+	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_KIT_INPUT_COUNT;
 	struct cv10_controller *d =
 	    U_DEVICE_ALLOCATE(struct cv10_controller, origin ? 0 : U_DEVICE_ALLOC_TRACKING_NONE, input_count, 0);
 	if (d == NULL) {
@@ -912,6 +1087,9 @@ controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, b
 	if (d->kit) {
 		xdev->inputs[CV10_MODEL].name =
 		    right ? XRT_INPUT_CV10_KIT_RIGHT_MODEL_POSE : XRT_INPUT_CV10_KIT_LEFT_MODEL_POSE;
+		for (unsigned i = 0; i < ARRAY_SIZE(kit_inputs); i++) {
+			xdev->inputs[CV10_KIT_TRIGGER_VALUE + i].name = kit_inputs[i];
+		}
 	}
 	if (phone) {
 		xdev->inputs[CV10_MODEL].name = XRT_INPUT_CV10_PHONE_MODEL_POSE;

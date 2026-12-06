@@ -182,6 +182,12 @@ public final class Cv10KitTrackingService extends Service
     // HID calibration is available.
     private static volatile float[] leftImuToHandle = new float[] {0f, 0f, 0f, 1f};
     private static volatile float[] rightImuToHandle = new float[] {0f, 0f, 0f, 1f};
+    // OEM per-hand IMU->handle rotations from the Huawei PC assistant's vrglass-handler.xml
+    // (extrinsicThi). More authoritative than the HID imuToHandle field.
+    private static final float[] LEFT_OEM_THI = {0.001290412318f, -0.9120455477f,
+            -0.002399960269f, -0.4100798629f};
+    private static final float[] RIGHT_OEM_THI = {0.9043901153f, -0.004242637503f,
+            0.4266808416f, -0.001994676038f};
     // Each hand IMU keeps its own power-on yaw reference, unrelated to the world the runtime
     // publishes (that world is defined by the head IMU). Publishing it unaligned left the model
     // pointing to an arbitrary direction - often backwards - and, because the arm model derives
@@ -190,6 +196,21 @@ public final class Cv10KitTrackingService extends Service
     // the same recenter a 3DoF controller applies at startup.
     private static float leftHandYawAlign, rightHandYawAlign;
     private static boolean leftHandYawAligned, rightHandYawAligned;
+    // Manual recenter: a new debug.cv10.recenter epoch rotates each hand's published yaw so
+    // it points along the current head forward. Used when the 6-axis IMUs drift in yaw.
+    private static float leftRecenterYaw, rightRecenterYaw;
+    private static long lastRecenterEpoch;
+    // Highest trigger/grip samples seen per hand. The HID's full-press range is undocumented
+    // (kit-6dof-protocol.md marks it as unsampled), so normalize against the largest value
+    // observed: before the first hard pull this behaves like the old digital press, and after
+    // it the analog travel is linear without needing a factory calibration.
+    private static volatile float leftTriggerPeak, rightTriggerPeak;
+    private static volatile float leftGripPeak, rightGripPeak;
+    // Raw HID units (25 * signed sample). Resting noise measured 0..75 for the trigger and
+    // 0..100 for the grip, so these thresholds sit safely above it and also feed the Simple
+    // select, which used to fire on any non-zero trigger noise.
+    private static final float KIT_TRIGGER_DEADZONE = 200f;
+    private static final float KIT_GRIP_DEADZONE = 500f;
     // Full-pose calibration: the first valid pose of each hand (captured after the gravity and
     // yaw alignment) defines the standard orientation the render model is drawn in — pointing
     // forward, upright. Storing its inverse makes the published pose identity at that moment and
@@ -319,12 +340,17 @@ public final class Cv10KitTrackingService extends Service
         // Enabled by default for the current tuned setup; set debug.cv10.lock_position=0 to
         // restore camera-driven 6DoF translation.
         boolean lockPosition = true;
+        // Debug.cv10.recenter epoch (milliseconds). A new value re-aligns both hand yaws.
+        long recenterEpoch = 0;
         // Factory per-hand IMU->handle extrinsic. The raw hand IMU axes are not the handle
         // axes; applying the calibrated extrinsic is the principled fix for a pitch->yaw axis
         // swap. 1 = apply as calibrated, 2 = apply its inverse (the right-hand calibration
         // looked ~180 deg about X when used directly). Verified on device: mode 2 is correct.
         boolean useImuExtrinsic = true;
         boolean imuExtrinsicInverse = true;
+        // 0 = HID imuToHandle, 1 = OEM extrinsicThi, 2 = its inverse. Lets the device confirm
+        // which direction matches the SteamVR controller model.
+        int oemExtrinsic = 0;
         // Diagnostic log period for CV10_HAND_POSE / CV10_OPTICAL. The phone default is the
         // usual 2 s; unattended debugging sets 100-200 ms so drift_check.py has enough samples
         // to measure a resting controller without a human watching the lenses.
@@ -332,6 +358,10 @@ public final class Cv10KitTrackingService extends Service
         // Debug-only vertical sign check: negates the published hand Y. Used to determine
         // whether the arm-model/optical mix is inverted relative to the physical hand.
         boolean invertY = false;
+        // The kit parser converts the vendor stick Y to "up positive" (1 - raw). If the vendor
+        // public layer actually leaves it down-positive, this flips the published axis without
+        // a rebuild: adb shell setprop debug.cv10.stick_y_invert 1.
+        boolean stickYInvert = false;
         // Vertical zero: the locator IMU sits above the eye origin by a few cm, but the previous
         // -16 cm was compensating for an inverted camera Y. With the correct vertical the
         // physical offset is small; tune with debug.cv10.hand_y_offset if needed.
@@ -398,13 +428,24 @@ public final class Cv10KitTrackingService extends Service
             t.posYRight = property("debug.cv10.pos_y_r", 0f);
             t.posZRight = property("debug.cv10.pos_z_r", 0f);
             t.lockPosition = "1".equals(systemProperty("debug.cv10.lock_position").trim());
+            try {
+                t.recenterEpoch = Long.parseLong(systemProperty("debug.cv10.recenter").trim());
+            } catch (Throwable ignored) {
+                t.recenterEpoch = 0;
+            }
             String extrinsic = systemProperty("debug.cv10.imu_extrinsic").trim();
             if (!extrinsic.isEmpty()) {
                 t.useImuExtrinsic = "1".equals(extrinsic) || "2".equals(extrinsic);
                 t.imuExtrinsicInverse = "2".equals(extrinsic);
             }
+            try {
+                t.oemExtrinsic = (int) property("debug.cv10.oem_extrinsic", 0f);
+            } catch (Throwable ignored) {
+                t.oemExtrinsic = 0;
+            }
             t.poseLogMs = (int) property("debug.cv10.pose_log_ms", t.poseLogMs);
             t.invertY = "1".equals(systemProperty("debug.cv10.invert_y").trim());
+            t.stickYInvert = "1".equals(systemProperty("debug.cv10.stick_y_invert").trim());
             if (t.poseLogMs < 50) t.poseLogMs = 50;
         } catch (Throwable ignored) {
             // keep defaults
@@ -439,6 +480,10 @@ public final class Cv10KitTrackingService extends Service
             calibrateHandRest(true);
         }
         tune = fresh;
+        if (fresh.recenterEpoch != 0 && fresh.recenterEpoch != lastRecenterEpoch) {
+            lastRecenterEpoch = fresh.recenterEpoch;
+            recenterHands();
+        }
     }
 
     /**
@@ -1942,10 +1987,13 @@ public final class Cv10KitTrackingService extends Service
             // Huawei Gyro_Cali: sf_steady_detection + sf_update_gyro_offset. Only learn the
             // zero bias after a run of stationary frames, otherwise a slow hand motion is
             // mistaken for a constant bias and permanently tilts the orientation.
-            boolean steady = Math.abs(norm - 9.80665f) < 0.4f && accDelta < 1.5f && gyroMag < 0.1f;
+            boolean steady = Math.abs(norm - 9.80665f) < 0.4f && accDelta < 2.0f && gyroMag < 0.15f;
             steadyFrames = steady ? Math.min(steadyFrames + 1, 1000) : 0;
             if (steadyFrames >= 40) {
-                float a = 0.01f;
+                // Converge the zero bias quickly during the first ~0.2 s of stillness, then
+                // track it slowly. The old single 0.01 rate left a residual bias for many
+                // seconds of motion, which integrated into visible yaw drift.
+                float a = steadyFrames < 200 ? 0.05f : 0.01f;
                 gxBias += a * (gx - gxBias);
                 gyBias += a * (gy - gyBias);
                 gzBias += a * (gz - gzBias);
@@ -2232,12 +2280,20 @@ public final class Cv10KitTrackingService extends Service
      */
     private static float[] handQuat(RigOrientation imu, boolean right) {
         float[] q = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
-        float[] cal = right ? rightImuToHandle : leftImuToHandle;
-        if (cal != null && tune.useImuExtrinsic) {
-            if (tune.imuExtrinsicInverse) {
-                cal = new float[] {-cal[0], -cal[1], -cal[2], cal[3]};
+        if (tune.oemExtrinsic != 0) {
+            float[] thi = right ? RIGHT_OEM_THI : LEFT_OEM_THI;
+            if (tune.oemExtrinsic == 2) {
+                thi = new float[] {-thi[0], -thi[1], -thi[2], thi[3]};
             }
-            q = quatMul(q[0], q[1], q[2], q[3], cal[0], cal[1], cal[2], cal[3]);
+            q = quatMul(q[0], q[1], q[2], q[3], thi[0], thi[1], thi[2], thi[3]);
+        } else {
+            float[] cal = right ? rightImuToHandle : leftImuToHandle;
+            if (cal != null && tune.useImuExtrinsic) {
+                if (tune.imuExtrinsicInverse) {
+                    cal = new float[] {-cal[0], -cal[1], -cal[2], cal[3]};
+                }
+                q = quatMul(q[0], q[1], q[2], q[3], cal[0], cal[1], cal[2], cal[3]);
+            }
         }
         float len = (float) Math.sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
         if (len > 1e-6f) { q[0] /= len; q[1] /= len; q[2] /= len; q[3] /= len; }
@@ -2279,25 +2335,53 @@ public final class Cv10KitTrackingService extends Service
         // ring up. Apply it on the right of q (q * pitch) so the correction stays in the
         // handle's own frame; applying it on the left rotates in world space and turns a
         // pitch correction into yaw whenever the handle is already rotated.
-        float calPitch = right ? tune.handCalPitchRight : tune.handCalPitchLeft;
+        float manual = tune.oemExtrinsic == 0 ? 1f : 0f;
+        float calPitch = manual * (right ? tune.handCalPitchRight : tune.handCalPitchLeft);
         if (Math.abs(calPitch) > 0.01f) {
             float a = (float) Math.toRadians(calPitch) * 0.5f;
             q = quatMul(q[0], q[1], q[2], q[3],
                     (float) Math.sin(a), 0f, 0f, (float) Math.cos(a));
         }
-        float calRoll = right ? tune.handCalRollRight : tune.handCalRollLeft;
+        float calRoll = manual * (right ? tune.handCalRollRight : tune.handCalRollLeft);
         if (Math.abs(calRoll) > 0.01f) {
             float a = (float) Math.toRadians(calRoll) * 0.5f;
             q = quatMul(q[0], q[1], q[2], q[3],
                     0f, 0f, (float) Math.sin(a), (float) Math.cos(a));
         }
-        float calYaw = right ? tune.handCalYawRight : tune.handCalYawLeft;
+        float calYaw = manual * (right ? tune.handCalYawRight : tune.handCalYawLeft);
         if (Math.abs(calYaw) > 0.01f) {
             float a = (float) Math.toRadians(calYaw) * 0.5f;
             q = quatMul(q[0], q[1], q[2], q[3],
                     0f, (float) Math.sin(a), 0f, (float) Math.cos(a));
         }
+        // Manual recenter: rotate the published yaw onto the head forward. Applied last so
+        // it cancels any accumulated yaw drift without touching the model-space offsets.
+        float recenter = right ? rightRecenterYaw : leftRecenterYaw;
+        if (Math.abs(recenter) > 1e-4f) {
+            q = quatMul(0f, (float) Math.sin(recenter * 0.5f), 0f,
+                    (float) Math.cos(recenter * 0.5f), q[0], q[1], q[2], q[3]);
+        }
         return q;
+    }
+
+    /** Re-align both hands' published yaw onto the current head forward (manual recenter). */
+    private static void recenterHands() {
+        long now = System.nanoTime();
+        float[] head = headPoseAt(now, now);
+        float target = yawOf(new float[] {head[3], head[4], head[5], head[6]});
+        if (leftHandImu.initialized()) {
+            float delta = (float) Math.IEEEremainder(
+                    target - yawOf(handQuat(leftHandImu, false)), 2 * Math.PI);
+            leftRecenterYaw += delta;
+        }
+        if (rightHandImu.initialized()) {
+            float delta = (float) Math.IEEEremainder(
+                    target - yawOf(handQuat(rightHandImu, true)), 2 * Math.PI);
+            rightRecenterYaw += delta;
+        }
+        Log.i("CV10_RECENTER", String.format(java.util.Locale.ROOT,
+                "L=%.1f R=%.1f head=%.1f", Math.toDegrees(leftRecenterYaw),
+                Math.toDegrees(rightRecenterYaw), Math.toDegrees(target)));
     }
 
     /**
@@ -2851,6 +2935,28 @@ public final class Cv10KitTrackingService extends Service
                 samples[i][base + 2] + a * (samples[j][base + 2] - samples[i][base + 2])};
     }
 
+    /**
+     * Normalize a kit trigger/grip sample to 0..1 against the largest value seen for that hand.
+     * The HID full-press range is not documented, so the first firm pull teaches the scale:
+     * before that this behaves like the old digital press, afterwards the analog travel is
+     * linear. The deadzone also removes the 0..100 resting noise measured in the captures.
+     */
+    private static float kitAnalog(float raw, float deadzone, boolean right, boolean trigger) {
+        float peak = trigger ? (right ? rightTriggerPeak : leftTriggerPeak)
+                             : (right ? rightGripPeak : leftGripPeak);
+        if (raw > peak) {
+            peak = raw;
+            if (trigger) {
+                if (right) rightTriggerPeak = peak; else leftTriggerPeak = peak;
+            } else {
+                if (right) rightGripPeak = peak; else leftGripPeak = peak;
+            }
+        }
+        if (raw <= deadzone) return 0f;
+        float span = peak - deadzone;
+        return span > 1e-3f ? Math.min(1f, (raw - deadzone) / span) : 1f;
+    }
+
     static long readHand(boolean right, float[] out, long[] poseTimestamp) {
         HandInput input = right ? rightInput : leftInput;
         long now = System.nanoTime();
@@ -2869,6 +2975,10 @@ public final class Cv10KitTrackingService extends Service
                 out[5] = (now % 3_000_000_000L) < 300_000_000L ? 1 : 0;
                 out[6] = 0;
                 out[7] = injected[0]; out[8] = injected[1]; out[9] = injected[2];
+                if (out.length >= 16) {
+                    out[10] = 0; out[11] = 0; out[12] = 0.5f;
+                    out[13] = 0.5f; out[14] = 0; out[15] = 0;
+                }
                 if (now - lastInjectLogNs > 2_000_000_000L) {
                     lastInjectLogNs = now;
                     Log.i("CV10_INJECT", (right ? "R" : "L") + " injected pos=("
@@ -3385,8 +3495,22 @@ public final class Cv10KitTrackingService extends Service
         }
         out[4] = tracked ? 1 : 0;
         poseTimestamp[0] = tracked ? sample.timeNs : 0;
-        out[5] = (input.data.buttons & Cv10KitReport.Hand.CONFIRM) != 0 || input.data.trigger > 0 ? 1 : 0;
+        out[5] = (input.data.buttons & Cv10KitReport.Hand.CONFIRM) != 0 ||
+                 input.data.trigger > KIT_TRIGGER_DEADZONE ? 1 : 0;
         out[6] = (input.data.buttons & Cv10KitReport.Hand.BACK) != 0 ? 1 : 0;
+        // Extra kit hardware the Simple controller profile cannot express (ALVR/SteamVR bind
+        // the Oculus Touch profile): trigger/grip normalized to 0..1, stick axes, button and
+        // touch masks. Native kit devices expose these as XRT_INPUT_TOUCH_* so every suggested
+        // ALVR binding finds a source instead of being rejected. out[0..9] keeps the old
+        // 10-float contract used by the JVM self-tests; only the 16-float buffer gets these.
+        if (out.length >= 16) {
+            out[10] = kitAnalog(input.data.trigger, KIT_TRIGGER_DEADZONE, right, true);
+            out[11] = kitAnalog(input.data.grip, KIT_GRIP_DEADZONE, right, false);
+            out[12] = input.data.stickX;
+            out[13] = tune.stickYInvert ? 1f - input.data.stickY : input.data.stickY;
+            out[14] = input.data.buttons;
+            out[15] = input.data.touches;
+        }
         if (tracked) {
             Cv10KitReport.HmdPose pose = sample.pose;
             out[0] = pose.qx;

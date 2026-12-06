@@ -269,6 +269,29 @@ append_resolved_input(struct oxr_logger *log,
 		if (source_input == XRT_INPUT_TOUCH_GRIP_POSE) target_name = XRT_INPUT_SIMPLE_GRIP_POSE;
 	}
 	if (log->inst != NULL && log->inst->quirks.alvr_cv10_phone_grip &&
+	    dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
+	    oxr_io_cache_find_input(io_cache, dev, XRT_INPUT_TOUCH_A_CLICK) == NULL) {
+		// The 6DoF kit only exposes Simple select/menu digital inputs, while ALVR's
+		// suggested Touch profile binds A/B/X/Y/menu/system. Map those clicks onto the
+		// two physical buttons so SteamVR actions become active instead of missing.
+		// Current kit builds expose the whole Touch input set (trigger/grip/stick/buttons),
+		// so this fallback only applies to older devices that really have Simple only.
+		switch (source_input) {
+		case XRT_INPUT_TOUCH_A_CLICK:
+		case XRT_INPUT_TOUCH_X_CLICK:
+		case XRT_INPUT_TOUCH_THUMBSTICK_CLICK:
+			target_name = XRT_INPUT_SIMPLE_SELECT_CLICK;
+			break;
+		case XRT_INPUT_TOUCH_B_CLICK:
+		case XRT_INPUT_TOUCH_Y_CLICK:
+		case XRT_INPUT_TOUCH_MENU_CLICK:
+		case XRT_INPUT_TOUCH_SYSTEM_CLICK:
+			target_name = XRT_INPUT_SIMPLE_MENU_CLICK;
+			break;
+		default: break;
+		}
+	}
+	if (log->inst != NULL && log->inst->quirks.alvr_cv10_phone_grip &&
 	    dev->name == XRT_DEVICE_CV10_PHONE && source_input == XRT_INPUT_TOUCH_GRIP_POSE &&
 	    (strcmp(action_name, "left_grip_pose") == 0 || strcmp(action_name, "right_grip_pose") == 0)) {
 		target_name = XRT_INPUT_CV10_PHONE_ALVR_GRIP_POSE;
