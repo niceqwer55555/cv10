@@ -84,6 +84,22 @@ java -cp /tmp/stereo org.freedesktop.monado.openxr_runtime.StereoPnpSelfTest
 20/20 断言覆盖：头部 SLAM 开关、每手 IMU 朝向独立、PnP 真实平移 + 每手 IMU 朝向 = 真 6DoF、
 PnP 单独降级、全关 tracked=0。结果见 `True6DoFSelfTest.result.txt`。
 
+**OpticalAssignmentSelfTest**（合成 LED 环像素 → 真实 `measureOpticalHands` / `readHand`）
+不需要手机、相机、HID 或 OpenXR，直接验证真机反馈过的光学问题：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\pnp-selftest\run-optical-test.ps1 `
+  -JavaHome D:\Tools\AndroidSDK\jdk17tmp\jdk
+```
+
+脚本用 Gradle 已编译的 app classes 作 classpath，单独重编改动过的
+`Cv10KitTrackingService.java`，并注入 `android.util.Log` stub 后运行。22 断言覆盖：
+Tbc 上轴符号（抬起手柄不能向下）、相机→世界垂直方向、图像下移→世界 Y 增加、
+单环归属稳定（不再左右手互抢）、另一只手不被唤醒、无光学手在 90° 转头后位置不变、
+静止 1 px 噪声不漂移（X/Y <2 cm、锁深 <1 cm）、双环按左右分配、
+横向/纵向扫环跟随、稀疏 fix（0.23/0.13 m）不重播已锁定的深度。
+结果见 `OpticalAssignmentSelfTest.result.txt`（**22/22 通过**）。
+
 **VioFusionSelfTest**（双目四锚点新增，纯 JVM，无 Android 依赖）验证两个新模块：
 ```bash
 SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime

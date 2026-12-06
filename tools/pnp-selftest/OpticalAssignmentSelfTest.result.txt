@@ -1,0 +1,57 @@
+=== CV10 optical assignment / vertical self-test (synthetic blobs) ===
+
+T1 bodyToHeadFromTbc keeps camera +Y as head up
+  [PASS] head up row = camera +Y (r[1][1]=+1)
+  [PASS] head right row = camera +X
+  [PASS] head forward row = -camera Z
+
+T2 cameraToWorld vertical direction (camera mounted flipped)
+  [PASS] image +Y (down) maps to world up
+  [PASS] image -Y (up) maps to world down
+
+T3 lifting a ring raises the published Y (no double flip)
+  [CV10_ELLIPSE] ring center=(320,240) a=70.0 b=70.0 ratio=1.00 z=0.164 n=8 gap=45 rms=0.0
+  [CV10_ASSIGN] one ring side=-0.140 sideClear=true owner=-1 hand=0
+  [CV10_OPTICAL] rings=1 stereo=0 roll=0 points=8 [cells=8 r=70px cam=(0.00,0.00,0.16) world=(-0.14,-0.02,-0.15)] L=none R=none
+  [PASS] ring moved down in the image
+  [PASS] vertical change dominates horizontal
+
+T4 a single visible ring keeps ONE owning hand
+  [PASS] owner is a real hand (0/1)
+  [PASS] only the owner's track is valid
+
+T5 a small ring move never wakes the other hand
+  [PASS] ring moving 4 px/frame keeps one owner
+  [PASS] other hand stays untracked
+
+T6 untracked hand stays put when the head turns 90 deg
+  [CV10_MAG_RAW] raw=(0,0,0) len=0
+  [CV10_GYRO_RAW] ? gyro=(0.000,0.000,0.000) mag=0.000 acc=(9.80,0.00,0.00) clock=31993087768
+  [CV10_ACCEL_RAW] raw=(9.80,0.00,0.00) norm=9.80 gravOnly=true world=(0.000,0.000,0.000)
+  [CV10_HAND_POSE] L requested=true input=true inputFresh=true imuAgeMs=-1 imuInit=true handImuOn=true
+  [CV10_ARM_DIAG] L enabled=true imuNs=31993093279000 imuAge=0 initialized=true head=0ms
+  [CV10_ARM_BASE] L vio=(-0.200,-0.220,-0.450) wrist=(-0.220,-0.750,-0.390) armDelta=(0.000,0.000,0.000) rawOpt=(0.000,0.000,0.000) p=(-0.200,-0.220,-0.450) anchor=(-0.200,-0.220,-0.450) headQ=(0.000,0.000,0.000,1.000)
+  [CV10_HAND_POSE] L HAND_IMU+ARM imuAgeMs=0 optical=none pos=(-0.2,-0.22,-0.45) quat=(0.0,0.0,0.70710677,0.70710677)
+  [PASS] position moved < 5 cm on a 90 deg head turn (moved=0.000)
+
+T7 resting ring with 1 px noise does not drift
+  [PASS] X spread < 2 cm (got 0.000 m)
+  [PASS] Y spread < 2 cm (got 0.000 m)
+  [PASS] locked depth spread < 1 cm (got 0.000 m)
+
+T8 two rings are assigned by their side of the head frame
+  [PASS] left-side ring is left of the right-side ring
+  [PASS] both hands stay 10+ cm apart
+
+T9 a ring swept sideways moves the published hand smoothly
+  [PASS] sweep moved 4-15 cm (got 0.088 m)
+  [PASS] sweep direction follows the image (dx=0.086)
+
+T10 a ring swept vertically moves the published hand
+  [PASS] vertical sweep moved > 4 cm (got 0.067)
+
+T11 sparse fixes at other depths keep the locked depth
+  [PASS] 2.1 s fix did not move the depth (z=-0.151)
+  [PASS] 4.1 s fix did not move the depth (z=-0.151)
+
+=== RESULT: passed=22 failed=0 ===
