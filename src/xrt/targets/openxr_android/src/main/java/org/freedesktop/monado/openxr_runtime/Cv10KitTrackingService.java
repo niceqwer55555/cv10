@@ -273,12 +273,12 @@ public final class Cv10KitTrackingService extends Service
         // tools/cv10-capture/autotune.py from real captures.
         int depthWindow = 5;
         int trackGapMs = 1000;
-        // Ring-based stereo depth is OFF by default: the cam1 view of a hand ring is a short
-        // arc with several false spots, so most pairings are wrong (measured tri=0 on most
-        // frames, and the rare "successful" solve was 10 cm shallower than the calibrated
-        // monocular depth). One bad stereo fix permanently moved the locked depth and made the
-        // controller grow. debug.cv10.stereo_depth=1 re-enables it for experiments.
-        boolean stereoDepth = false;
+        // Stereo depth is on: camera1's disparity gives the real distance instead of the
+        // partial-arc ring-size guess. Per-ring LED matching is tried first (does not need a
+        // camera1 ring fit), then ring-centre triangulation, then a raw-cloud solve when
+        // camera0 has no ring fit. All paths are gated by shape RMS and a wide mono-depth band.
+        // debug.cv10.stereo_depth=0 restores the old monocular lock.
+        boolean stereoDepth = true;
         // debug.cv10.hand_calibrate=1 latches the current (flat) attitude as the hand rest pose.
         boolean handCalibrate = false;
         // Extra pitch (degrees) applied after the rest calibration, per hand. The two IMUs are
@@ -459,8 +459,14 @@ public final class Cv10KitTrackingService extends Service
             } else if (stereoDepth) {
                 float dtD = lastDepthNs > 0 && atNs > lastDepthNs
                         ? (atNs - lastDepthNs) * 1e-9f : 0.03f;
-                float alphaD = 1f - (float) Math.exp(-dtD / 0.15f);
-                depthSmooth += alphaD * (z - depthSmooth);
+                // 350 ms follows a deliberate push/pull (0.3-0.5 m/s) without letting one
+                // noisy pairing teleport the depth. The 8 cm per-fix cap keeps a wrong
+                // stereo solve from moving the locked distance faster than a real hand.
+                float alphaD = 1f - (float) Math.exp(-dtD / 0.35f);
+                float step = alphaD * (z - depthSmooth);
+                if (step > 0.08f) step = 0.08f;
+                else if (step < -0.08f) step = -0.08f;
+                depthSmooth += step;
             }
             lastDepthNs = atNs;
             if (depthSamples < 1_000_000) depthSamples++;
@@ -617,6 +623,17 @@ public final class Cv10KitTrackingService extends Service
             double roll = Math.toRadians(camRoll);
             float upright = (float) (nx * Math.cos(roll) + ny * Math.sin(roll));
             return new RingFix((float) nx, (float) ny, (float) nz, u, v, upright, radiusPx,
+                    cells, true, points);
+        }
+
+        /**
+         * Same ring centre with only the depth replaced by a stereo measurement. The lateral
+         * direction comes from the ring centre, which is measured much more accurately than
+         * the LED cloud centroid; scaling it by the new depth keeps the ray unchanged.
+         */
+        RingFix withDepth(float nz) {
+            float scale = Math.abs(z) > 1e-4f ? nz / z : 1f;
+            return new RingFix(x * scale, y * scale, nz, u, v, uprightX * scale, radiusPx,
                     cells, true, points);
         }
     }
@@ -840,13 +857,60 @@ public final class Cv10KitTrackingService extends Service
         // the circle RANSAC so a barely visible ring can still produce a fix.
         if (spotFrame && fixes.isEmpty()) fixes = findSpotRings(blobs, k, t);
         int stereoFixes = 0;
+        int ledStereoFixes = 0;
         Cv10KitStereoPnp.RelativePose rel = stereoRel;
         if (t.stereoDepth && blobs1 != null && rel != null && stereoPnpEnabled()) {
             Cv10KitPnp.Intrinsics k1 = pnpIntrinsics1 != null ? pnpIntrinsics1 : k;
+            java.util.List<Cv10KitStereoPnp.Observation> obs1 = adaptBlobs(blobs1);
+            // Depth from the LED dots themselves. This does not need a cam1 ring fit: each of
+            // the ring's own spots is matched to camera1 by disparity consensus and triangulated.
+            // The factory rig enters only through its rotation-invariant radius distribution
+            // (the left/right rigs are mirrors, so either one gives the same shape score).
+            for (int i = 0; i < fixes.size(); i++) {
+                RingFix f = fixes.get(i);
+                if (f.points == null || f.points.size() < 4) continue;
+                Cv10KitStereoPnp.StereoPose led = Cv10KitStereoPnp.solveGeometric(
+                        adaptBlobs(f.points), obs1, syntheticLedRig(false), k, k1, rel,
+                        new double[] {0, 0, 0, 1}, 200.0);
+                if (led == null || !led.usable(4, 0.08)) continue;
+                double z = led.depthMeters;
+                if (z < 0.12 || z > 0.90) continue;
+                // A wrong pairing can still triangulate to a plausible depth, so keep the
+                // disparity result within a wide band of the ring-size estimate. The band is
+                // deliberately loose: the monocular radius on a partial arc is only ~±50 %.
+                if (f.z > 1e-4f && (z < 0.5 * f.z || z > 1.8 * f.z)) continue;
+                fixes.set(i, f.withDepth((float) z));
+                ledStereoFixes++;
+            }
             java.util.ArrayList<RingFix> fixes1 = spotFrame
                     ? findSpotRings(blobs1, k1, t)
                     : collectRings(blobs1, k1, t, mask, LINK_CELLS);
-            stereoFixes = applyStereoDepth(fixes, fixes1, k, k1, rel, t);
+            int centerStereo = applyStereoDepth(fixes, fixes1, k, k1, rel, t);
+            stereoFixes = ledStereoFixes + centerStereo;
+            // No camera0 ring fit at all: solve the hand from both cameras' raw LED clouds.
+            // This is the right-hand-to-the-side pose where camera1 sees the ring clearly and
+            // camera0 only has a 4-7 spot arc, which previously produced no absolute fix.
+            if (fixes.isEmpty() && blobs.size() >= 4) {
+                Cv10KitStereoPnp.StereoPose pose = Cv10KitStereoPnp.solveGeometric(
+                        adaptBlobs(blobs), obs1, syntheticLedRig(false), k, k1, rel,
+                        new double[] {0, 0, 0, 1}, 200.0);
+                if (pose != null && pose.usable(5, 0.07)
+                        && pose.depthMeters >= 0.15 && pose.depthMeters <= 0.85) {
+                    float su = 0, sv = 0;
+                    for (Cv10KitBlobDetector.Blob b : blobs) {
+                        su += b.pixelX();
+                        sv += b.pixelY();
+                    }
+                    su /= blobs.size();
+                    sv /= blobs.size();
+                    double roll = Math.toRadians(t.camRoll);
+                    double px = pose.t[0], py = pose.t[1];
+                    fixes.add(new RingFix((float) px, (float) py, (float) pose.depthMeters, su, sv,
+                            (float) (px * Math.cos(roll) + py * Math.sin(roll)),
+                            0f, pose.inliers, true, new java.util.ArrayList<>(blobs)));
+                    stereoFixes++;
+                }
+            }
             long diagNs = System.nanoTime();
             if (!fixes.isEmpty() && diagNs - lastStereoDepthDiagNs > 1_000_000_000L) {
                 lastStereoDepthDiagNs = diagNs;
@@ -862,7 +926,8 @@ public final class Cv10KitTrackingService extends Service
                             " b1=(%.0f,%.0f)", b.pixelX(), b.pixelY()));
                 }
                 Log.i("CV10_STEREO", "blobs1=" + blobs1.size() + " rings0=" + fixes.size()
-                        + " rings1=" + fixes1.size() + " stereo=" + stereoFixes + text);
+                        + " rings1=" + fixes1.size() + " led=" + ledStereoFixes
+                        + " center=" + centerStereo + " stereo=" + stereoFixes + text);
             }
         }
         int n = blobs.size();
@@ -1583,6 +1648,7 @@ public final class Cv10KitTrackingService extends Service
         int matched = 0;
         for (int i = 0; i < fixes0.size(); i++) {
             RingFix f0 = fixes0.get(i);
+            if (f0.stereo) continue;   // already has an LED-level disparity depth
             int best = -1;
             double bestScore = Double.MAX_VALUE;
             double[] bestPoint = null;

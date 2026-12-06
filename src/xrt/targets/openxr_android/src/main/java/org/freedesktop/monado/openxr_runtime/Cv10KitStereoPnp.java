@@ -180,8 +180,21 @@ final class Cv10KitStereoPnp {
     static StereoPose solveGeometric(List<? extends Observation> obs0, List<? extends Observation> obs1,
                                      double[][] leds, Cv10KitPnp.Intrinsics k0, RelativePose rel,
                                      double[] anchorQ, double maxRowPixels) {
+        return solveGeometric(obs0, obs1, leds, k0, k0, rel, anchorQ, maxRowPixels);
+    }
+
+    /**
+     * Same as {@link #solveGeometric(List, List, double[][], Cv10KitPnp.Intrinsics, RelativePose,
+     * double[], double)} with camera1's own intrinsics. The two CV10 modules do not share a focal
+     * length or principal point (cam1 cy is 12 px above cam0's), so reusing k0 for camera1 rays
+     * biased every triangulated point.
+     */
+    static StereoPose solveGeometric(List<? extends Observation> obs0, List<? extends Observation> obs1,
+                                     double[][] leds, Cv10KitPnp.Intrinsics k0,
+                                     Cv10KitPnp.Intrinsics k1, RelativePose rel,
+                                     double[] anchorQ, double maxRowPixels) {
         StringBuilder diag = new StringBuilder();
-        if (obs0 == null || obs1 == null || leds == null || k0 == null || rel == null) {
+        if (obs0 == null || obs1 == null || leds == null || k0 == null || k1 == null || rel == null) {
             lastStereoDiag = "null-input";
             return null;
         }
@@ -284,7 +297,7 @@ final class Cv10KitStereoPnp {
             if (Math.abs(pairDisp[a] - dStar) > 2.0 * win) continue;
             Observation o0 = obs0.get(pairI[a]), o1 = obs1.get(pairJ[a]);
             double[] ray0 = pixelRay(o0.sourceX(), o0.sourceY(), k0);
-            double[] ray1c1 = pixelRay(o1.sourceX(), o1.sourceY(), k0);
+            double[] ray1c1 = pixelRay(o1.sourceX(), o1.sourceY(), k1);
             double[] ray1c0 = Cv10KitPnp.rotate(rel.q, ray1c1[0], ray1c1[1], ray1c1[2]);
             double[] pt = triangulate(ray0, new double[] {0, 0, 0}, ray1c0, rel.t);
             if (pt == null || pt[2] < 0.15 || pt[2] > 1.0) continue;
