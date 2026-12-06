@@ -296,21 +296,19 @@ public final class Cv10KitTrackingService extends Service
         // mounted mirror-image (their accelerometer X signs are opposite on a flat desk), so a
         // single shared angle cannot make both meshes lie flat.
         float handCalPitch = 0f;
-        // Verified on device: mirrored left IMU needs pitch -90 + roll +90 + yaw 180 on top
-        // of the inverse factory extrinsic; the right hand only needs roll -90.
-        float handCalPitchLeft = -90f;
-        float handCalPitchRight = 0f;
+        // Tuned on device 2026-12-06: left pitch 0 / roll -90 / yaw 0;
+        // right pitch -1 / roll -145 / yaw 0 on top of the inverse factory extrinsic.
+        float handCalPitchLeft = 0f;
+        float handCalPitchRight = -1f;
         // Model-space roll offset (about the handle's forward axis). Corrects an IMU axis
         // mapping where a physical pitch is rendered as yaw.
         float handCalRoll = 0f;
-        float handCalRollLeft = 90f;
-        // Right hand verified on device: the mirrored IMU needs a -90 deg local roll on top
-        // of the inverse factory extrinsic; the left hand needs no extra offset.
-        float handCalRollRight = -90f;
+        float handCalRollLeft = -90f;
+        float handCalRollRight = -145f;
         // Model-space yaw offset (about the handle's own up axis). Used to correct an axis
         // mapping that is still rotated 90 deg after the extrinsic.
         float handCalYaw = 0f;
-        float handCalYawLeft = 180f;
+        float handCalYawLeft = 0f;
         float handCalYawRight = 0f;
         // Debug-only per-hand display offsets in the published head/world frame (metres).
         // Used by tools/cv10-tune to place the rendered controller interactively.
@@ -318,7 +316,9 @@ public final class Cv10KitTrackingService extends Service
         float posXRight = 0f, posYRight = 0f, posZRight = 0f;
         // Debug: ignore optical position entirely and park the hands at the fixed arm anchor,
         // so camera fixes cannot move the controller while orientation is being tuned.
-        boolean lockPosition = false;
+        // Enabled by default for the current tuned setup; set debug.cv10.lock_position=0 to
+        // restore camera-driven 6DoF translation.
+        boolean lockPosition = true;
         // Factory per-hand IMU->handle extrinsic. The raw hand IMU axes are not the handle
         // axes; applying the calibrated extrinsic is the principled fix for a pitch->yaw axis
         // swap. 1 = apply as calibrated, 2 = apply its inverse (the right-hand calibration
