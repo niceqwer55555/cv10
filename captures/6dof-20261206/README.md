@@ -18,6 +18,7 @@ rc.108 APK SHA-256: `CE8C9F14D09847BB84CBD599470E393B75F85C9BD8BA41F4469BD96B661
 | `logs/live_rc106.txt` | 20 s stationary tracking log (rc.106), left optical pose stable, std=0 |
 | `logs/live_rc107.txt` | rc.107 log with both rings only partially in view (7-spot arc), no optical fix |
 | `motion/` | 72 s motion capture: raw HID + 69 stereo Y8 pairs (rotations, left/right, up/down, forward/back) |
+| `motion3/` | right-hand ring-facing capture: 140 s HID + 72 stereo Y8 pairs (left/right, up/down) |
 | `calibration.txt` | camera intrinsics, Tbc and stereo relative pose |
 | `SHA256SUMS.txt` | SHA-256 of every file in this directory |
 
