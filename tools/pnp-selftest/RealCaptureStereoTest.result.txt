@@ -1,0 +1,12 @@
+=== Real-capture stereo depth (device calibration) ===
+cam0 fx=234.9 cy=252.0 | cam1 fx=234.6 cy=239.6 (cy diff 12.4 px)
+frame 4830: blobs=8/10 pairs=2 | fixed=0.613m spread=0.211 | old-k0=0.771m
+frame 4860: blobs=8/10 pairs=2 | fixed=0.612m spread=0.223 | old-k0=0.747m
+frame 4890: blobs=8/10 pairs=2 | fixed=0.613m spread=0.211 | old-k0=0.771m
+frame 5010: blobs=8/10 pairs=2 | fixed=0.612m spread=0.223 | old-k0=0.748m
+frame 5040: blobs=8/10 pairs=2 | fixed=0.612m spread=0.204 | old-k0=0.746m
+=== VERDICT ===
+  [PASS] real frames produced stereo depth
+  [PASS] fixed depth stable across static frames (< 6 cm spread, got 0.000 m)
+  [PASS] fixed depth in physical arm range 0.30-0.75 m (got 0.612 m)
+=== RESULT: passed=3 failed=0 ===

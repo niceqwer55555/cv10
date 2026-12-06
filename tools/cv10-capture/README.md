@@ -43,13 +43,26 @@ python tools/cv10-capture/verify_capture.py captures/<stamp>
 python tools/cv10-capture/verify_capture.py captures/<stamp> --require-both
 ```
 
+校验器支持两种落盘布局，自动识别：
+
+- **capture.ps1 布局**：`session.json` + `logcat.txt` + `frames/`；
+- **真机 motion 采集布局**（如 `captures/6dof-20261206`）：`logs/*.txt` + `calibration.txt` + `frames/`（含 `motion/`、`motion3/` 子目录）。
+
+后者用 `--log` / `--frames` 指定具体来源；日志标签兼容旧 `CV10_HAND_POSE:` 与新
+`I/CV10_HAND_POSE(pid):` 两种格式，标定优先读 `calibration.txt` 的 `cam0_k` / `ring_radius_m`：
+
+```bash
+python tools/cv10-capture/verify_capture.py captures/6dof-20261206 \
+  --log logs/live_rc106.txt --frames frames --allow-no-frames
+```
+
 输出 `verify.json`，退出码 0 通过、1 失败。硬性检查项：
 
 | 检查 | 含义 |
 |---|---|
 | 帧对完整 | 每个 `cam_N` 有同号 `cam1_N`，均为 307200 字节 |
 | 双目/单目深度一致 | `ST` 环的三角深度需在单目环半径深度 0.7–1.5 倍内（防配错环导致模型忽大忽小） |
-| 手不在头内 | 发布位置到头部原点距离 ≥ 0.18m（防“手柄贴在头顶/变大”） |
+| 手不在头内 | 发布位置到头部原点距离 ≥ 0.12m（防“手柄贴在头顶/变大”；0.12 是基于 2026-12-06 真机静止采集的下调——正常持握手约 0.16m，旧 0.18m 会误报） |
 | 深度稳定 | 每只手连续 15 个光学样本的 z 极差 ≤ 0.12m（防单目半径跳变） |
 | 无瞬移 | 同手相邻样本（间隔 ≤0.3s）位移 ≤ 0.40m |
 | 双手光学 | 默认仅告警；`--require-both` 时左手/右手样本不足即失败 |

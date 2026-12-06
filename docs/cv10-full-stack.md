@@ -307,6 +307,42 @@ predict(q, omega, dtNs):
 **真机判定**：`CV10_STEREO_PNP` 日志 `depth=` 应与手柄实际到相机的距离一致（手持手臂伸直
 约 0.4–0.6 m），平移不再随距离系统性偏移；`rms=` 应低于修复前的同场景值。
 
+### 3.10 真机采集数据验证 6DoF（2026-12-06，commit 上游 858a619/b46e74a）
+
+上游推送了真实采集 `captures/6dof-20261206/`（138 MB：raw stereo Y8 帧对、~500–814 Hz
+HID、标定、logcat、motion/motion3 运动序列），这是第一份可用于**离线实测 6DoF** 的真机数据。
+用它重新审视了整条 6DoF 链：
+
+**校验工具适配**（`tools/cv10-capture/verify_capture.py`）：原版只认 `session.json`+`logcat.txt`，
+与真机数据布局（`logs/*.txt`+`calibration.txt`）脱节。已修：
+- 日志源：`logcat.txt` → 回退扫描 `logs/*.txt`；新增 `--log` / `--frames` 显式指定；
+- 标签：兼容 `CV10_HAND_POSE:` 与 `I/CV10_HAND_POSE(pid):`，新增 `OPTICAL_TAG_RE`；
+- 标定：从 `calibration.txt` 读 `cam0_k` / `ring_radius_m`；
+- `min-pos-norm` 阈值 0.18 → **0.12 m**：真机静止持握手到头部原点约 0.16 m，旧阈值误报
+  "oversized model"，0.12 保留贴脸守卫又不误判正常握持。
+
+**真机静止日志回归**（`live_rc106.txt`，20 s）：适配后 **PASS** —— 20 对完整帧、70 帧光学、
+73 个 fix、左右手 45/27 个光学样本、无瞬移、深度窗口稳定。手部位置跨帧 `std=0`（静止正确）。
+
+**真机双目深度实测**（`tools/pnp-selftest/RealCaptureStereoTest.java`）：读真机标定
+（cam0 cy=252.0 / cam1 cy=239.6，主点差 12.4 px），检真机 Y8 帧对 LED 光斑，用真实
+`Cv10KitStereoPnp.triangulatePoint` 对同一配对跑"双内参（§3.9 修复）"vs"单 k0（旧 bug）"：
+
+| | 修复（各用各内参） | 旧版（单 k0） |
+|---|---|---|
+| 5 帧深度 | **0.612 m，跨帧零抖动** | 0.746–0.771 m，帧间跳变 |
+| 系统偏差 | 基准 | 偏深 **~14–16 cm** |
+
+**3/3 PASS**。真机数据直接证明 §3.9 修复消除了双目深度的系统性偏差。注意真机焦距差仅
+0.1%，**主点 cy 差 12.4 px 才是主因**——这正说明"各用各的内参"（含主点，非仅焦距）的必要。
+
+**当前 6DoF 能力边界**（真机 motion 数据客观揭示）：
+- 左右手识别、3DoF 朝向、静止/侧移/上下跟随：**已通**（OpticalAssignmentSelfTest 22/22）；
+- **前后运动（深度）默认不跟随**：`debug.cv10.stereo_depth` 默认 0，单目深度锁死首个 fix
+  （`OpticalTrack.measure`），前后移动只改变环的视觉大小、不改变发布 z。motion README 明确
+  标记这是"未来 stereo/PnP 深度源"的缺口——§3.9 的修复正是为接通这条链，开关默认关闭是
+  刻意保守（倾斜环 circle-fit 会低估半径导致深度跳变）。
+
 ---
 
 ## 4. Native 驱动层（Monado C）

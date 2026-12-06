@@ -33,11 +33,17 @@ TIME_RE = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d\d\d)")
 FIX_RE = re.compile(
     r"\[cells=(\d+) r=(-?[\d.]+)px cam=\(([^)]*)\) world=\(([^)]*)\)( ST)?\]"
 )
+# Newer logcat lines are "I/CV10_HAND_POSE(pid): ..."; older ones are "CV10_HAND_POSE: ...".
 HAND_RE = re.compile(
-    r"CV10_HAND_POSE: ([LR]) PNP\+([A-Z]+).*?optical=(?:\(([^)]*)\)|none).*?pos=\(([^)]*)\)"
+    r"CV10_HAND_POSE(?:\(\d+\))?: ([LR]) PNP\+([A-Z]+).*?"
+    r"optical=(?:\(([^)]*)\)|none).*?pos=\(([^)]*)\)"
 )
+OPTICAL_TAG_RE = re.compile(r"CV10_OPTICAL(?:\(\d+\))?:")
 CALIB_K_RE = re.compile(r"CV10_CALIB: cam0 k=\[([^\]]+)\]; cam1 k=\[([^\]]+)\]; ring_radius=([\d.]+)")
 CALIB_REL_RE = re.compile(r"CV10_CALIB: rel q=\[([^\]]+)\] t=\[([^\]]+)\]")
+# calibration.txt (capture.ps1 / motion captures): "cam0_k = fx fy cx cy", "ring_radius_m = 0.049".
+CALIB_TXT_K_RE = re.compile(r"^cam0_k\s*=\s*(\S+)\s+(\S+)\s+(\S+)\s+(\S+)", re.M)
+CALIB_TXT_R_RE = re.compile(r"^ring_radius_m\s*=\s*([\d.]+)", re.M)
 
 
 def vec(text):
@@ -61,19 +67,39 @@ def main():
     ap.add_argument("--min-frames", type=int, default=1, help="minimum complete stereo pairs")
     ap.add_argument("--min-hand-frames", type=int, default=5, help="optical samples per hand before warning")
     ap.add_argument("--require-both", action="store_true", help="fail instead of warn when a hand never tracks")
-    ap.add_argument("--min-pos-norm", type=float, default=0.18, help="metres; closer than this means the model is oversized")
+    ap.add_argument("--min-pos-norm", type=float, default=0.12,
+                    help="metres; closer than this means the model is oversized. 0.12 keeps the "
+                         "face-park guard but does not flag a hand resting at ~0.16 m "
+                         "(measured on the 2026-12-06 static capture)")
     ap.add_argument("--max-z-range", type=float, default=0.12, help="metres; depth spread inside a 15-sample window")
     ap.add_argument("--max-jump", type=float, default=0.40, help="metres between samples <=0.3 s apart")
     ap.add_argument("--allow-no-frames", action="store_true", help="accept a log-only capture")
+    ap.add_argument("--log", default="", help="explicit log file (default: logcat.txt or all logs/*.txt)")
+    ap.add_argument("--frames", default="", help="explicit frames/ directory (default: <session>/frames)")
     ap.add_argument("--json", default="", help="report path (default: <session>/verify.json)")
     args = ap.parse_args()
 
     session = os.path.abspath(args.session)
-    log_path = os.path.join(session, "logcat.txt")
-    if not os.path.isfile(log_path):
-        print("FAIL: missing %s" % log_path)
+    # Log source: explicit --log > logcat.txt (legacy) > every logs/*.txt (new motion captures).
+    log_sources = []
+    if args.log:
+        log_sources = [args.log if os.path.isabs(args.log) else os.path.join(session, args.log)]
+    else:
+        legacy = os.path.join(session, "logcat.txt")
+        if os.path.isfile(legacy):
+            log_sources = [legacy]
+        else:
+            logs_dir = os.path.join(session, "logs")
+            if os.path.isdir(logs_dir):
+                log_sources = [os.path.join(logs_dir, n) for n in sorted(os.listdir(logs_dir))
+                               if n.endswith(".txt")]
+    log_sources = [p for p in log_sources if os.path.isfile(p)]
+    if not log_sources:
+        print("FAIL: no capture log found (looked for logcat.txt and logs/*.txt in %s)" % session)
         return 1
-    lines = open(log_path, encoding="utf-8", errors="replace").read().splitlines()
+    lines = []
+    for p in log_sources:
+        lines.extend(open(p, encoding="utf-8", errors="replace").read().splitlines())
 
     report = {
         "session": session,
@@ -99,9 +125,21 @@ def main():
             fx0 = float(m.group(1).split(",")[0])
             ring_radius = float(m.group(3))
             break
+    # Newer captures keep calibration in calibration.txt instead of a CV10_CALIB log line.
+    calib_txt = os.path.join(session, "calibration.txt")
+    if os.path.isfile(calib_txt):
+        txt = open(calib_txt, encoding="utf-8", errors="replace").read()
+        m = CALIB_TXT_K_RE.search(txt)
+        if m:
+            fx0 = float(m.group(1))
+        m = CALIB_TXT_R_RE.search(txt)
+        if m:
+            ring_radius = float(m.group(1))
 
     # ---- frames -----------------------------------------------------------
-    frames_dir = os.path.join(session, "frames")
+    frames_dir = args.frames if args.frames else os.path.join(session, "frames")
+    if not os.path.isabs(frames_dir):
+        frames_dir = os.path.join(session, frames_dir)
     frame_names = sorted(os.listdir(frames_dir)) if os.path.isdir(frames_dir) else []
     cam0 = {n for n in frame_names if re.match(r"^cam_\d+\.y8$", n)}
     cam1 = {n for n in frame_names if re.match(r"^cam1_\d+\.y8$", n)}
@@ -144,7 +182,7 @@ def main():
         if t < last_t - 3600:  # midnight rollover
             day_anchor -= dt.timedelta(days=1)
             t += 86400
-        if "CV10_OPTICAL:" in line:
+        if OPTICAL_TAG_RE.search(line):
             optical_frames += 1
             times.append(t)
             for m in FIX_RE.finditer(line):

@@ -85,6 +85,18 @@ javac -d /tmp/depthdata \
 java -cp /tmp/depthdata org.freedesktop.monado.openxr_runtime.StereoDepthTestData
 # 结果：24 个可比场景 17 个修复更优、0 个回归；Z=0.70m 两版均 n/a 属真机视野约束。
 # 详见 StereoDepthTestData.result.txt
+
+# 真机采集数据立体深度验证（RealCaptureStereoTest，读 captures/6dof-20261206）
+# 从 calibration.txt 读真机内参/相对位姿，检真机 Y8 帧对的 LED 光斑，用真实
+# Cv10KitStereoPnp.triangulatePoint 对同一配对跑 双内参(修复) vs 单k0(旧bug)，
+# 验证真机上修复深度稳定、且消除旧版 ~15cm 系统性偏差。
+javac -d /tmp/realcap \
+  "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" "$SRC/Cv10KitStereoPnp.java" \
+  tools/pnp-selftest/RealCaptureStereoTest.java
+java -cp /tmp/realcap org.freedesktop.monado.openxr_runtime.RealCaptureStereoTest \
+  captures/6dof-20261206
+# 真机结果：修复 0.612m 跨5帧零抖动；旧k0 0.746~0.771m（偏深~15cm且跳变）。3/3 PASS。
+# 详见 RealCaptureStereoTest.result.txt
 ```
 
 **真 6DoF 自测（True6DoFSelfTest）** 需要一套最小 Android stub 才能编译（因为要驱动真实的
