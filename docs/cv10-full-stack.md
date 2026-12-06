@@ -336,12 +336,49 @@ HID、标定、logcat、motion/motion3 运动序列），这是第一份可用�
 **3/3 PASS**。真机数据直接证明 §3.9 修复消除了双目深度的系统性偏差。注意真机焦距差仅
 0.1%，**主点 cy 差 12.4 px 才是主因**——这正说明"各用各的内参"（含主点，非仅焦距）的必要。
 
-**当前 6DoF 能力边界**（真机 motion 数据客观揭示）：
+**6DoF 能力边界（截至 rc.108，已被 rc.109 改变，见 §3.11）**：
 - 左右手识别、3DoF 朝向、静止/侧移/上下跟随：**已通**（OpticalAssignmentSelfTest 22/22）；
-- **前后运动（深度）默认不跟随**：`debug.cv10.stereo_depth` 默认 0，单目深度锁死首个 fix
+- 前后运动（深度）当时不跟随：`debug.cv10.stereo_depth` 默认 0，单目深度锁死首个 fix
   （`OpticalTrack.measure`），前后移动只改变环的视觉大小、不改变发布 z。motion README 明确
-  标记这是"未来 stereo/PnP 深度源"的缺口——§3.9 的修复正是为接通这条链，开关默认关闭是
-  刻意保守（倾斜环 circle-fit 会低估半径导致深度跳变）。
+ 标记这是"未来 stereo/PnP 深度源"的缺口——§3.9 的修复正是为接通这条链。
+
+---
+
+### 3.11 rc.109 双目深度默认开启 bug 修复 + motion4 前后运动验证（2026-12-06）
+
+上游 rc.109（`d1abd5f`）接通了"双目视差深度跟随前后运动"：默认 `stereoDepth = true`，
+新增 LED 级视差匹配（每个 ring fix 用自己的光斑与 camera1 做 `solveGeometric(k0,k1)`，不需
+camera1 的 ring fit）、无 ring fit 时的 raw-cloud solve、深度平滑放宽到 0.35 s + 8 cm/fix 限幅。
+本轮基于该版本重修，发现并修复一个使整套功能失效的开关 bug，并用 motion4 真机数据验证。
+
+**根因（开关被每秒重载关闭）**：`Tunables` 默认 `stereoDepth = true`，注释与 JNI 语义都承诺
+"默认开、`=0` 才关"（与同文件 `absolute = !"0".equals(prop)` 一致）。但 `loadTunables()` 写成
+`t.stereoDepth = "1".equals(systemProperty("debug.cv10.stereo_depth").trim())` —— 属性未设置
+时 `systemProperty` 返回 `""`，`"1".equals("")` 为 **false**。tracking loop 的
+`maybeReloadTunables()` 每秒调用一次，于是真机启动 1 秒后 stereoDepth 被静默改成 false，
+rc.109 的双目深度链**从未真正运行**，前后运动深度仍不跟随。
+
+**修复**：改为 `!"0".equals(...)` —— 只有显式 `=0` 才关闭，未设置/`=1` 均保持默认开启。
+**回归测试** `StereoDepthToggleSelfTest`（反射断言默认值 + loadTunables 结果）：修复前
+**1/2 FAIL**（第二条精确复现 bug），修复后 **2/2 PASS**。
+
+**motion4 真机前后推拉验证**（`Motion4DepthFollowTest.java`，`git lfs pull` 后取真实帧）：
+走 rc.109 的实际代码路径 `solveGeometric(k0,k1)` + 出厂 16-LED rig + 实测标定，扫 motion4
+的 534 对帧：
+- 解出 **238/534** 帧（inliers≥4、rms≤0.08、depth 0.12–0.90 m），与 motion4 README 离线值
+  （220/534）一致；
+- 深度范围 **0.157–0.853 m（跨度 0.697 m）**，轨迹清晰呈现推拉起伏（0.30→0.22→0.42→
+  0.20→0.48），**证明双目深度可被前后运动驱动**，不再是锁死的单目值；
+- **3/3 PASS**（解出帧数、跨度 > 0.15 m、深度在物理范围）。
+
+**关于 T11 的恢复**：本轮 rebase 丢弃了与上游重复的 §3.9 生产代码提交（`54f39c7`），其附带的
+`StereoPnpSelfTest` T11 回归一度丢失。已用上游现有 API `solveGeometric(k0,k1)` 重写 T11
+（不再依赖本地私有的 `solve(k0,k1)` 重载）：双内参解平移误差 0.16 cm、深度 0.545 m（真值 0.55），
+优于单 k0 路径。立体自测恢复 **40/40**。
+
+**全套回归**（rc.109 + 本轮修复）：StereoPnp 40/40、StereoDepthTestData PASS（24 例 17 优 0 回归）、
+GyroDeadband 18/18、VioFusion 25/25、PnP 5/5、P3P 2/2、OpticalAssignment 22/22、
+StereoDepthToggle 2/2、Motion4DepthFollow 3/3。
 
 ---
 

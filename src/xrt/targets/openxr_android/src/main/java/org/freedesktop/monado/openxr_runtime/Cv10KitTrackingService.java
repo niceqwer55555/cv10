@@ -411,7 +411,13 @@ public final class Cv10KitTrackingService extends Service
             t.handYOffset = property("debug.cv10.hand_y_offset", t.handYOffset);
             t.depthWindow = (int) property("debug.cv10.depth_window", t.depthWindow);
             t.trackGapMs = (int) property("debug.cv10.track_gap_ms", t.trackGapMs);
-            t.stereoDepth = "1".equals(systemProperty("debug.cv10.stereo_depth").trim());
+            // rc.109 ships stereo depth ON by default (Tunables.stereoDepth = true, and the
+            // comment above promises "=0 restores the old monocular lock"). Read it the same
+            // way as `absolute`: only an explicit "0" disables it. The previous "1".equals(...)
+            // returned false whenever the property was unset — which is every real device —
+            // so maybeReloadTunables() silently switched the whole stereo depth chain off one
+            // second after start and forward/back motion was never followed.
+            t.stereoDepth = !"0".equals(systemProperty("debug.cv10.stereo_depth").trim());
             t.handCalibrate = "1".equals(systemProperty("debug.cv10.hand_calibrate").trim());
             t.handCalPitch = property("debug.cv10.hand_cal_pitch", t.handCalPitch);
             t.handCalPitchLeft = property("debug.cv10.hand_cal_pitch_l", t.handCalPitch);

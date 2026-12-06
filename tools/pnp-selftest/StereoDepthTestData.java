@@ -113,11 +113,12 @@ public class StereoDepthTestData {
                     }
 
                     // LEGACY = old behaviour (k0 used for both cameras).
+                    // solveGeometric(k0,k0,...) is exactly what the 7-arg solve() delegates to.
                     Cv10KitStereoPnp.StereoPose legacy =
-                            Cv10KitStereoPnp.solve(o0, o1, led, k0, rel, prior, 35.0, 16);
-                    // FIXED = each camera uses its own intrinsics.
+                            Cv10KitStereoPnp.solveGeometric(o0, o1, led, k0, k0, rel, prior.q, 16.0);
+                    // FIXED = each camera uses its own intrinsics (rc.109 k0/k1 overload).
                     Cv10KitStereoPnp.StereoPose fixed =
-                            Cv10KitStereoPnp.solve(o0, o1, led, k0, k1, rel, prior, 35.0, 16);
+                            Cv10KitStereoPnp.solveGeometric(o0, o1, led, k0, k1, rel, prior.q, 16.0);
 
                     double eL = transErrCm(legacy, truth), eF = transErrCm(fixed, truth);
                     if (legacy == null && fixed == null) {

@@ -97,6 +97,19 @@ java -cp /tmp/realcap org.freedesktop.monado.openxr_runtime.RealCaptureStereoTes
   captures/6dof-20261206
 # 真机结果：修复 0.612m 跨5帧零抖动；旧k0 0.746~0.771m（偏深~15cm且跳变）。3/3 PASS。
 # 详见 RealCaptureStereoTest.result.txt
+
+# rc.109 双目深度默认开启开关自测（StereoDepthToggleSelfTest，需 TrackingService + stub）
+# rc.109 注释承诺"默认 on、=0 才关闭"，但 loadTunables 用 "1".equals(prop) 在属性未设置
+# (真机常态) 时返回 false，被 maybeReloadTunables 每秒重载关掉 → 前后运动深度永不跟随。
+# 本测试用反射断言：默认 true 且 loadTunables() 在无属性时保持 true。
+# 编译命令见主文档；JVM 下 systemProperty 返回 "" 恰好模拟真机"未设置"场景。
+# 结果：2/2 PASS（修复前 1/2，第二条 FAIL 复现 bug）。详见 StereoDepthToggleSelfTest.result.txt
+
+# motion4 前后推拉深度跟随验证（Motion4DepthFollowTest，需 git lfs pull 真实帧）
+# 用 rc.109 实际代码路径 solveGeometric(k0,k1) + 出厂 16-LED rig + 实测标定，
+# 扫 motion4 的 534 对真机帧求深度轨迹，断言深度非锁死（跨度 > 0.15m）。
+# 结果：238/534 帧解出，深度 0.157-0.853m（跨度 0.697m），3/3 PASS。
+# 详见 Motion4DepthFollowTest.result.txt
 ```
 
 **真 6DoF 自测（True6DoFSelfTest）** 需要一套最小 Android stub 才能编译（因为要驱动真实的

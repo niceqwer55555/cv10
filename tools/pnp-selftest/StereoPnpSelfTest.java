@@ -42,17 +42,24 @@ public final class StereoPnpSelfTest {
     /** Project a hand-rig point through a cam0 pose; returns {u0,v0,u1,v1} or null. */
     static double[] projectBoth(double[] q, double[] t, double[] pHand,
                                 double[] qRel, double[] tRel, Cv10KitPnp.Intrinsics k) {
+        return projectBoth(q, t, pHand, qRel, tRel, k, k);
+    }
+
+    /** Same projection but camera1 uses its own intrinsics (real kit: cy differs ~12 px). */
+    static double[] projectBoth(double[] q, double[] t, double[] pHand,
+                                double[] qRel, double[] tRel,
+                                Cv10KitPnp.Intrinsics k0, Cv10KitPnp.Intrinsics k1) {
         double[] pc0 = Cv10KitPnp.rotate(q, pHand[0], pHand[1], pHand[2]);
         double[] c0 = {pc0[0] + t[0], pc0[1] + t[1], pc0[2] + t[2]};
         if (c0[2] <= 0.05) return null;
-        double u0 = k.fx * c0[0] / c0[2] + k.cx;
-        double v0 = k.fy * c0[1] / c0[2] + k.cy;
+        double u0 = k0.fx * c0[0] / c0[2] + k0.cx;
+        double v0 = k0.fy * c0[1] / c0[2] + k0.cy;
         // camera1 coordinates: p_c1 = qRel^-1 * (p_c0 - tRel)
         double[] shifted = {c0[0] - tRel[0], c0[1] - tRel[1], c0[2] - tRel[2]};
         double[] c1 = Cv10KitPnp.rotate(Cv10KitPnp.conj(qRel), shifted[0], shifted[1], shifted[2]);
         if (c1[2] <= 0.05) return null;
-        double u1 = k.fx * c1[0] / c1[2] + k.cx;
-        double v1 = k.fy * c1[1] / c1[2] + k.cy;
+        double u1 = k1.fx * c1[0] / c1[2] + k1.cx;
+        double v1 = k1.fy * c1[1] / c1[2] + k1.cy;
         return new double[] {u0, v0, u1, v1};
     }
 
@@ -297,6 +304,52 @@ public final class StereoPnpSelfTest {
         }
         check("depth-out-of-range rejected", Cv10KitStereoPnp.triangulatePoint(
                 K.cx, K.cy, k1.cx, k1.cy, K, k1, relReal) == null);
+
+        // T11: full solveGeometric with DISTINCT per-camera intrinsics (rc.109 API). The two
+        // CV10 modules are calibrated independently, so reusing k0 for camera1 rays biases every
+        // triangulated point. Locks the k0/k1 overload: it must exist, beat the legacy k0/k0 path,
+        // and stay near truth. Uses the measured (rotated) Tbc geometry to avoid the degenerate
+        // pure-translation pairing artifact.
+        System.out.println("\nT11 solveGeometric with distinct per-camera intrinsics");
+        Cv10KitPnp.Intrinsics k1Far = new Cv10KitPnp.Intrinsics(470.0, 470.0, 314.0, 240.0);
+        double[] t11 = {0.22, 0.05, 0.55};
+        double[] q11 = Cv10KitPnp.quatFromRotationVector(0, 0.30, 0);
+        Cv10KitPnp.Pose prior11 = new Cv10KitPnp.Pose(q11, t11, 0, 0, 0);
+        double[][] ledT11 = new double[8][3];
+        for (int i = 0; i < 8; i++) {
+            double a = 2 * Math.PI * i / 8;
+            ledT11[i] = new double[] {0.05 * Math.cos(a), 0, 0.05 * Math.sin(a)};
+        }
+        List<Cv10KitStereoPnp.Observation> o0_11 = new ArrayList<>(), o1_11 = new ArrayList<>();
+        for (double[] p : ledT11) {
+            double[] uv = projectBoth(q11, t11, p, relReal.q, relReal.t, K, k1Far);
+            if (uv == null) continue;
+            o0_11.add(new Pix((float) uv[0], (float) uv[1]));
+            o1_11.add(new Pix((float) uv[2], (float) uv[3]));
+        }
+        Cv10KitStereoPnp.StereoPose fixed11 = Cv10KitStereoPnp.solveGeometric(
+                o0_11, o1_11, ledT11, K, k1Far, relReal, q11, 16.0);
+        Cv10KitStereoPnp.StereoPose legacy11 = Cv10KitStereoPnp.solveGeometric(
+                o0_11, o1_11, ledT11, K, relReal, q11, 16.0);
+        check("distinct-intrinsics solve exists with >=4 inliers",
+                fixed11 != null && fixed11.inliers >= 4);
+        if (fixed11 != null) {
+            double err = Math.sqrt((fixed11.t[0]-t11[0])*(fixed11.t[0]-t11[0])
+                    + (fixed11.t[1]-t11[1])*(fixed11.t[1]-t11[1])
+                    + (fixed11.t[2]-t11[2])*(fixed11.t[2]-t11[2]));
+            System.out.println(String.format("     fixed trans err=%.4f m depth=%.4f (truth ~0.55)",
+                    err, fixed11.depthMeters));
+            check("distinct-intrinsics translation < 3 cm", err < 0.03);
+            check("distinct-intrinsics depth near truth (0.42-0.68 m)",
+                    fixed11.depthMeters > 0.42 && fixed11.depthMeters < 0.68);
+            if (legacy11 != null) {
+                double errL = Math.sqrt((legacy11.t[0]-t11[0])*(legacy11.t[0]-t11[0])
+                        + (legacy11.t[1]-t11[1])*(legacy11.t[1]-t11[1])
+                        + (legacy11.t[2]-t11[2])*(legacy11.t[2]-t11[2]));
+                System.out.println(String.format("     legacy(single-k0) trans err=%.4f m", errL));
+                check("distinct intrinsics not worse than single-k0", err <= errL + 1e-6);
+            }
+        }
 
         System.out.println("\n=== RESULT: passed=" + passed + " failed=" + failed + " ===");
         if (failed > 0) System.exit(1);

@@ -1,0 +1,10 @@
+=== Motion4 forward/back depth follow (rc.109 code path) ===
+frames=534, cam0 fx=234.9 cy=252.0 | cam1 fx=234.6 cy=239.6
+solved 238/534 frames (inliers>=4, rms<=0.08, depth 0.12-0.90 m)
+=== VERDICT ===
+  enough frames solved (>= 40)                                     PASS
+depth range 0.157 - 0.853 m (span 0.697 m)
+trajectory (frame:depth): 1954:0.30 2332:0.30 2400:0.39 2539:0.34 2652:0.30 2778:0.35 2863:0.30 2962:0.27 3061:0.22 3142:0.34 3219:0.20 3318:0.42 3385:0.25 3462:0.36 3574:0.34 3640:0.33 3703:0.48 
+  depth follows forward/back motion (span > 0.15 m, got 0.697)     PASS
+  depth stays physical (median 0.20-0.80 m)                        PASS
+=== RESULT: passed=3 failed=0 ===

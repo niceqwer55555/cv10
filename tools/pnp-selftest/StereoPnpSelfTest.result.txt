@@ -10,18 +10,18 @@ T2 project synthetic LED pairs into both cameras
 
 T3 solve stereo pose from noisy observations (0.3 px noise)
   [PASS] stereo solve returned a pose
-     diag: cons=6 disp*=54.3 matched=8 tri=8 depth=0.515 rms=0.0045 inliers=8/8
-     t=(0.020,0.050,0.499) depth=0.515 rms=0.0045 inliers=8
+     diag: cons=8 disp*=61.4 matched=8 tri=7 depth=0.478 rms=0.0085 inliers=7/8
+     t=(0.018,0.050,0.491) depth=0.478 rms=0.0085 inliers=7
   [PASS] inliers >= 6
   [PASS] usable fit (rms < 0.02 m)
   [PASS] depth ~ 0.5 m
   [PASS] translation error < 3 cm (real stereo depth)
-     translation err=0.0014 m rot-vs-anchor=0.00 deg
+     translation err=0.0090 m rot-vs-anchor=0.00 deg
   [PASS] rotation preserved from anchor (< 0.1 deg)
 
 T4 association robustness: shuffled + 2 noise blobs in each view
   [PASS] still solves with 2 noise blobs/view
-     diag: cons=6 disp*=54.2 matched=8 tri=8 depth=0.517 rms=0.0000 inliers=8/8
+     diag: cons=8 disp*=61.6 matched=8 tri=6 depth=0.483 rms=0.0120 inliers=6/8
   [PASS] noise case usable
 
 T5 degenerate inputs are rejected cleanly
@@ -30,8 +30,8 @@ T5 degenerate inputs are rejected cleanly
 
 T6 wrong world-frame rotation + 0.05m depth prior (real-device case)
   [PASS] still solves with a wrong-frame prior
-     diag: cons=8 disp*=61.4 matched=8 tri=8 depth=0.515 rms=0.0045 inliers=8/8
-     translation err=0.0014 m
+     diag: cons=8 disp*=61.4 matched=8 tri=7 depth=0.478 rms=0.0085 inliers=7/8
+     translation err=0.0090 m
   [PASS] translation correct despite bad prior (< 3 cm)
   [PASS] enough pairs despite bad prior
   [PASS] shape quality usable
@@ -42,4 +42,41 @@ T7 mirrored-row blobs are rejected by disparity gate
      diag: cons=8 disp*=61.6 matched=8 tri=6 depth=0.479 rms=0.0205 inliers=6/8 translation err=0.0285 m
   [PASS] mirror case translation still correct (< 3 cm)
 
-=== RESULT: passed=21 failed=0 ===
+T8 negative-X baseline (real kit geometry)
+  [PASS] rel X is negative
+  [PASS] negative-X stereo solves
+     diag: cons=5 disp*=-61.6 matched=8 tri=6 depth=0.483 rms=0.0120 inliers=6/8 translation err=0.0154 m
+  [PASS] negative-X translation correct (< 3 cm)
+  [PASS] negative-X enough pairs
+
+T9 real kit Tbc: rotated stereo, large disparity + row offset
+  [PASS] real baseline ~0.12m
+  [PASS] enough LEDs visible in both real cameras
+     projected disp range: 501..508
+     p0: u0=560 v0=285 u1=59 v1=297 disp=501 row=12
+     p1: u0=543 v0=282 u1=48 v1=300 disp=495 row=18
+     p2: u0=511 v0=280 u1=16 v1=311 disp=495 row=31
+     diag after solve: cons=12 disp*=498.5 matched=5 tri=5 depth=0.533 rms=0.0375 inliers=5/5
+  [PASS] real-geometry stereo solves
+     diag: cons=12 disp*=498.5 matched=5 tri=5 depth=0.533 rms=0.0375 inliers=5/5 translation err=0.0245 m
+  [PASS] real-geometry translation correct (< 4 cm)
+  [PASS] real-geometry enough pairs (>=4)
+  [PASS] real-geometry triangulated inliers
+
+T10 per-ring triangulatePoint with distinct per-camera intrinsics
+  [PASS] test point visible in camera1
+  [PASS] triangulatePoint returns a point
+     err=0.000000 m reproj=0.0000 px
+  [PASS] triangulated point < 1 mm
+  [PASS] reprojection < 0.01 px
+  [PASS] depth-out-of-range rejected
+
+T11 solveGeometric with distinct per-camera intrinsics
+  [PASS] distinct-intrinsics solve exists with >=4 inliers
+     fixed trans err=0.0016 m depth=0.5451 (truth ~0.55)
+  [PASS] distinct-intrinsics translation < 3 cm
+  [PASS] distinct-intrinsics depth near truth (0.42-0.68 m)
+     legacy(single-k0) trans err=0.0018 m
+  [PASS] distinct intrinsics not worse than single-k0
+
+=== RESULT: passed=40 failed=0 ===

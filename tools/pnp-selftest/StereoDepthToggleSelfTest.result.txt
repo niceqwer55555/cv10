@@ -1,0 +1,5 @@
+=== StereoDepthToggleSelfTest (rc.109 default-on contract) ===
+  Tunables default stereoDepth == true                       PASS
+  loadTunables() with property unset keeps stereoDepth true  PASS
+
+=== RESULT: passed=2 failed=0 ===
