@@ -75,6 +75,16 @@ javac -d /tmp/stereo \
   "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" "$SRC/Cv10KitStereoPnp.java" \
   tools/pnp-selftest/StereoPnpSelfTest.java
 java -cp /tmp/stereo org.freedesktop.monado.openxr_runtime.StereoPnpSelfTest
+
+# 双目深度真机几何参数化测试（StereoDepthTestData，纯 JVM）
+# 用实测 Tbc（~45° 相对旋转、0.12m 基线）合成双手，扫 距离×焦距差×像素噪声，
+# 逐例对比「两目共用 k0」(旧 bug) vs 「各用各的内参」(修复)，验证修复无回归且焦距差越大收益越大。
+javac -d /tmp/depthdata \
+  "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" "$SRC/Cv10KitStereoPnp.java" \
+  tools/pnp-selftest/StereoDepthTestData.java
+java -cp /tmp/depthdata org.freedesktop.monado.openxr_runtime.StereoDepthTestData
+# 结果：24 个可比场景 17 个修复更优、0 个回归；Z=0.70m 两版均 n/a 属真机视野约束。
+# 详见 StereoDepthTestData.result.txt
 ```
 
 **真 6DoF 自测（True6DoFSelfTest）** 需要一套最小 Android stub 才能编译（因为要驱动真实的

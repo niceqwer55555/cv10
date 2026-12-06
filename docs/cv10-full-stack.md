@@ -200,7 +200,7 @@ Level 4  头锚合成     固定头锚 grip → "SYNTHETIC"                  （
 | **摄像头：双目 cam0+cam1** | 一帧 1280×481 Y8 并排含两幅 640×480；Camera2 与 V4L2 两路都取左右幅；头部 `nativeStereo(cam0,cam1)`，手部 `Cv10KitStereoPnp` 用两幅 | `Cv10KitReport.stereo()` / `Cv10KitCamera` / `Cv10KitV4l2` |
 | **手部检测：AI 分类左右手** | `Cv10KitHandClassifier` 对 AI 光斑簇分别拟合左右 LED rig，`P(right)=sigmoid(w1·rig残差比 + w2·屏幕位置先验)`；独立于 HID 分段，与之**交叉校验**（HID 仍是 IMU 权威源，不回退 BLE）。高置信矛盾 → `CV10_HAND_CLASSIFY` 日志提示镜像/标定交叉 | `Cv10KitHandClassifier.java` + `classifyHandsVisual()` |
 | **位姿解算：P3P + IMU 预测 + VIO 融合** | 闭式 P3P（`Cv10KitP3p`）→ RANSAC/LM（`Cv10KitPnp`）得低频光学位姿；`Cv10KitVioFusion` 用每手 IMU 世界系加速度做 6 状态（位置+速度）ESKF 预测，光学位姿按 inlier 质量校正（低质量只轻推）。替代旧"取 PnP 位置+采用 IMU 朝向"硬拼接 | `Cv10KitVioFusion.java` + `fuseHandOptical()` + `RigOrientation.axWorld()` |
-| **深度：立体视觉** | `Cv10KitStereoPnp` 从两相机 Tbc 推 `RelativePose`，按预测视差 `u0-u1≈fx·B/Z` 配对消除镜像，三角测距取真实深度，anchor 旋转 + RANSAC 剔粗差 | `Cv10KitStereoPnp.java` + `stereoRel` |
+| **深度：立体视觉** | `Cv10KitStereoPnp` 从两相机 Tbc 推 `RelativePose`，按预测视差 `u0-u1≈fx·B/Z` 配对消除镜像，三角测距取真实深度（**两目各用各的内参 `Intrinsics`，见 §3.9**），anchor 旋转 + RANSAC 剔粗差 | `Cv10KitStereoPnp.java` + `stereoRel` |
 
 **VIO 融合状态方程**（`cv10.vio_fusion=1` 默认开）：
 ```
@@ -255,6 +255,57 @@ predict(q, omega, dtNs):
 **基线说明**：远端 80+ 真机提交新增 `Cv10KitArmModel` 后，位姿来源逻辑已变，旧
 `True6DoFSelfTest` 的 PnP 平移/朝向断言（T3/T4）在新逻辑下过时——改动前后用同一 stub 均为
 12/20（其余 12 项全过），**本次修复未引入任何新失败**。该基线更新属独立维护项。
+
+### 3.9 双目深度真机修复：两目各用各的内参（2026-12-06）
+
+**根因**：`Cv10KitStereoPnp.solveGeometric()` 三角测量时用 camera0 的内参 `k0` 反投影
+**两个相机**的像素（`pixelRay(o1.u, o1.v, k0)`）。但定位器的两个相机是**逐机独立标定**的
+（`Cv10KitTrackingService` 分别加载 `pnpIntrinsics` / `pnpIntrinsics1`，来自
+`cameras[0]/[1].intrinsics`），焦距/主点并不相同。用 k0 反投影 camera1 的像素会让三角测量的
+深度按 `fx1/fx0` 比例偏移——焦距差越大偏差越大。
+
+**复现**（`tools/pnp-selftest` 临时脚本，合成 0.50 m 手部）：
+- 焦距差 80 px（480 vs 400）：深度 0.50 → **0.63 m**，平移误差 **16.7 cm**；
+- 焦距差 8 px（480 vs 472，更接近真实 kit）：深度 0.50 → 0.477 m，平移误差 **3.05 cm**，
+  RMS 0.0173。
+
+真机上两目光斑检测、ring 深度三角（`applyStereoDepth`）本就各用各的内参，唯独
+`solveGeometric` 主路径漏了，导致立体手部位姿深度系统性偏浅、手柄随距离"发飘"。
+
+**修复**：
+1. `Cv10KitStereoPnp` 新增带 `k1` 的 `solve(...)` / `solveGeometric(...)` 重载；三角测量用
+   `pixelRay(o1.u, o1.v, k1)`（camera1 像素用 camera1 内参）。旧 7 参数重载保留为
+   "两目共用 k0" 的兼容入口。
+2. `solveStereoHand()` 传入 `pnpIntrinsics1`（为空则回退 `pnpIntrinsics`）。
+3. `applyStereoDepth()` 本已正确（用 `triangulatePoint(..., k0, k1, rel)`），未改动。
+
+**效果**（同一 8 px 焦距差复现）：平移误差 **3.05 cm → 1.54 cm**，深度 0.477 → 0.521
+（真值 0.50），RMS 0.0173 → 0.0120。配对数/内点数不变，未引入额外拒绝。
+
+**自测**：`StereoPnpSelfTest` 新增 **T11**（`projectBoth` 增加双内参重载）：合成两目不同内参
+的手部观测，断言①双内参解存在且平移误差 <2.5 cm ②优于旧单 k 路径 ③深度接近真值 ④形状质量
+可用。全套 **43/43 通过**（原 21 + T11 分支 + 既有 T1–T10）。结果见
+`StereoPnpSelfTest.result.txt`。
+
+**参数化测试数据实测**（`tools/pnp-selftest/StereoDepthTestData.java`，2026-12-06 补）：
+用**实测 Tbc**（T9 的真机几何：~45° 相对旋转、0.12 m 基线）合成手部，扫 3 个距离
+(0.45/0.55/0.70 m) × 4 档焦距差 (0/1/2/3%) × 3 档像素噪声 (0/0.3/0.5 px)，逐例把
+"两目共用 k0"（旧 bug）与"各用各内参"（修复）跑同一组带噪观测对比。结果（见
+`StereoDepthTestData.result.txt`）：
+
+| 场景 | 结论 |
+|---|---|
+| 焦距差 0% | 新旧完全一致（修复无副作用） |
+| 焦距差 1–3% | 修复平移误差始终 ≤ 旧版，**焦距差越大收益越大**（0.55 m / 3% 改善 3.2%） |
+| 24 个可比场景 | 修复更优 17，**回归 0**（旧版能解而修复解不出的案例为 0） |
+| Z=0.70 m | 两版均 `n/a` —— 45° 相机分家下该距离两目共同可见光斑不足 4 个，属真机视野约束，非修复回归 |
+
+> 早先用**纯平移基线**做的简化复现曾在 0.30 m + 小焦距差出现"修复反而更差"的假象；
+> 改用实测 Tbc（真实的旋转双目几何）后该假象消失，确认是简化几何下配对错乱的伪影，
+> 不是修复缺陷。这也说明**测试必须基于实测 Tbc 几何**才有意义。
+
+**真机判定**：`CV10_STEREO_PNP` 日志 `depth=` 应与手柄实际到相机的距离一致（手持手臂伸直
+约 0.4–0.6 m），平移不再随距离系统性偏移；`rms=` 应低于修复前的同场景值。
 
 ---
 
