@@ -19,6 +19,7 @@ rc.108 APK SHA-256: `CE8C9F14D09847BB84CBD599470E393B75F85C9BD8BA41F4469BD96B661
 | `logs/live_rc107.txt` | rc.107 log with both rings only partially in view (7-spot arc), no optical fix |
 | `motion/` | 72 s motion capture: raw HID + 69 stereo Y8 pairs (rotations, left/right, up/down, forward/back) |
 | `motion3/` | right-hand ring-facing capture: 140 s HID + 72 stereo Y8 pairs (left/right, up/down) |
+| `motion4/` | right-hand ring-facing forward/back push-pull: 96 s HID + 534 stereo Y8 pairs (~10 Hz) |
 | `calibration.txt` | camera intrinsics, Tbc and stereo relative pose |
 | `SHA256SUMS.txt` | SHA-256 of every file in this directory |
 
@@ -28,6 +29,8 @@ Frame sequences:
   with runtime rc.100. Both controller LED rings are visible; the left ring is face-on and the
   right ring is edge-on/partial.
 * `22020..22110` — 4 stereo pairs from runtime rc.102, same format.
+* `motion4/frames` — 534 stereo pairs, frame numbers `1900..4297` (plus one late `6987`),
+  every 3rd dump of a ~53 s window, right ring face-on with forward/back push-pull motion.
 
 HID dump format: one line per report:
 
