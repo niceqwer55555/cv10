@@ -238,6 +238,11 @@ public final class Cv10KitTrackingService extends Service
         float ringRadius = 0.087f;
         int holdMs = 400;          // keep the last optical fix this long before 3DoF fallback
         float depthScale = 1.0f;   // manual correction of the ring-size depth
+        // Number of initial fixes whose median seeds the frozen monocular depth, and the gap
+        // after which a fix is a re-acquisition (and reseeds). Both are tuned offline by
+        // tools/cv10-capture/autotune.py from real captures.
+        int depthWindow = 5;
+        int trackGapMs = 300;
         // The locator IMU sits on top of the glasses frame, above the eye origin used by the
         // compositor. Without this the optical hands render ~10-14 cm too high ("floats over
         // the head"). Tune with debug.cv10.hand_y_offset.
@@ -284,6 +289,8 @@ public final class Cv10KitTrackingService extends Service
             t.holdMs = (int) property("debug.cv10.hold_ms", t.holdMs);
             t.depthScale = property("debug.cv10.depth_scale", t.depthScale);
             t.handYOffset = property("debug.cv10.hand_y_offset", t.handYOffset);
+            t.depthWindow = (int) property("debug.cv10.depth_window", t.depthWindow);
+            t.trackGapMs = (int) property("debug.cv10.track_gap_ms", t.trackGapMs);
         } catch (Throwable ignored) {
             // keep defaults
         }
@@ -315,7 +322,7 @@ public final class Cv10KitTrackingService extends Service
         private float depthSmooth;
         private int depthSamples;
         private long lastDepthNs;
-        private final float[] depthBuf = new float[5];
+        private final float[] depthBuf = new float[9];
 
         /** A recent fix (not just the hold after the ring was lost). */
         boolean valid(long now) {
@@ -346,7 +353,10 @@ public final class Cv10KitTrackingService extends Service
             // device = 0.21..0.35 m), so it cannot define distance frame to frame. Hold the
             // depth fixed and let only a stereo-triangulated fix change it; the ring centre
             // still drives the lateral direction, so the hand follows sideways motion.
-            if (depthSamples < depthBuf.length) {
+            int window = tune.depthWindow;
+            if (window < 3) window = 3;
+            if (window > depthBuf.length) window = depthBuf.length;
+            if (depthSamples < window) {
                 // Seed from the median of the first few fixes: the radius alternates between
                 // 59 and 96 px as different LEDs are visible, so a single first fix can be 30 %
                 // off and would then lock the model at the wrong size.
@@ -367,7 +377,8 @@ public final class Cv10KitTrackingService extends Service
                 y *= scale;
                 z = depthSmooth;
             }
-            boolean continuing = valid && atNs > lastMeasureNs && atNs - lastMeasureNs <= 300_000_000L;
+            boolean continuing = valid && atNs > lastMeasureNs
+                    && atNs - lastMeasureNs <= tune.trackGapMs * 1_000_000L;
             if (!continuing) {
                 // The circle fit already rejected scattered screen clusters, and fixes are sparse
                 // (the firmware auto exposure only shows the LEDs in some frames), so requiring

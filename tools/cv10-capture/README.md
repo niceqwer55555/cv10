@@ -60,6 +60,37 @@ python tools/cv10-capture/verify_capture.py captures/<stamp> --require-both
 python tools/cv10-capture/verify_capture.py captures/x --max-z-range 0.10 --max-jump 0.30
 ```
 
+## 自动调参（不漂移、不变大）
+
+[autotune.py](autotune.py) 在采集结果上做两类自动校准：
+
+1. **环半径/深度**：如果本次采集有双目解，直接用 `R = depth * radius_px / fx` 反算每帧的
+   环半径并取中值，使单目深度与双目一致；没有双目时用 `--target-depth`（默认 0.30m）结合
+   环半径中值反算。这样模型大小不会因手填常数偏大/偏小而“变大”。
+2. **深度滤波**：把记录到的环序列按运行时的算法（中值播种 + 冻结，仅双目更新）重放，
+   网格搜索 `depth_window ∈ {3,5,7,9}`、`track_gap_ms ∈ {200,300,500}`，取整段深度总变差
+   最小的一组。目标就是静止时深度不跳、不缩放。
+
+```bash
+python tools/cv10-capture/autotune.py captures/<stamp>
+# 直接下发到运行中的会话（跟踪服务每秒重读参数，无需重装）
+python tools/cv10-capture/autotune.py captures/<stamp> --apply --serial 192.168.43.50:5555
+```
+
+调参结果会打印“静态段位置抖动”；如果采集期间手柄没有静止 2 秒以上，会明确告警，
+避免拿运动噪声当调参依据（此时只用深度序列校准）。
+
+## 无人调参闭环
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\cv10-capture\tune-loop.ps1 `
+  -Serial 192.168.43.50:5555 -Iterations 3 -Seconds 20
+```
+
+每轮：采集 → 自动调参 + setprop → 下一轮；最后在调好的参数下再采集一次并用
+`verify_capture.py --require-both` 判定。要求采集时手柄在定位器视野内；最后一段
+保持静止，才能验证“不漂移、不变大”。退出码 0 表示通过。
+
 ## 典型无人流程
 
 ```powershell
@@ -75,6 +106,8 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 ## 说明
 
 - 帧转储由系统属性 `debug.cv10.dump_frames=N` 控制（每 N 个检测帧写一对）；采集结束会复位为 0。
+- 自动调参下发的运行时可调项（每秒生效）：`debug.cv10.ring_radius`、`debug.cv10.depth_window`、
+  `debug.cv10.track_gap_ms`；垂直零点为 `debug.cv10.hand_y_offset`。
 - 校验只依赖日志与原始帧，不需要复跑 TFLite/PnP，因此可以在任何装有 Python 3 的机器上运行。
 - 若日志中没有 `CV10_CALIB`（旧版本 APK），校验使用默认 `fx=235, ring_radius=0.087`；
   新构建会在会话开始时打印一次真实标定。
