@@ -2348,6 +2348,21 @@ public final class Cv10KitTrackingService extends Service
                 Cv10KitReport.HmdPose gripPose = syntheticGripPose(right);
                 float[] fallbackGrip = new float[] {gripPose.x, gripPose.y, gripPose.z};
                 float[] opticalBase = right ? opticalBaseRight : opticalBaseLeft;
+                // Do not keep a lifted last optical position forever: if the ring stays out of
+                // view (controller lowered below the locator's field of view), the frozen base
+                // left the controller floating above the head. After 1.5 s hand it back to the
+                // neutral grip; the normal position smoothing turns that into a short glide.
+                long baseAtNs = right ? opticalBaseAtNsRight : opticalBaseAtNsLeft;
+                if (opticalBase != null && now - baseAtNs > 1_500_000_000L) {
+                    if (right) {
+                        opticalBaseRight = null;
+                        opticalBaseAtNsRight = 0L;
+                    } else {
+                        opticalBaseLeft = null;
+                        opticalBaseAtNsLeft = 0L;
+                    }
+                    opticalBase = null;
+                }
                 // A frozen base that sits on top of the other hand's live optical position is a
                 // duplicate of that controller's ring: it was latched by an earlier mis-assigned
                 // fix and would keep this hand parked in the centre of the view forever.
