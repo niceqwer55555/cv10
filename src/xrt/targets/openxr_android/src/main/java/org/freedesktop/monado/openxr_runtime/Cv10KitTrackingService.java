@@ -72,6 +72,14 @@ public final class Cv10KitTrackingService extends Service
     // Calibration data needed by the software PnP, captured once the kit is opened.
     private static volatile double[][] leftLedRig, rightLedRig;
     private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics;
+    // Debug-only pose replay: debug.cv10.inject=<csv> feeds a recorded 6DoF trajectory into
+    // readHand() so the OpenXR hand path and 3D launcher can be exercised without physical
+    // controllers. The CSV is "# t_ms rx ry rz lx ly lz" (metres, world/head frame).
+    private static volatile boolean injectChecked;
+    private static volatile float[][] injectSamples;
+    private static volatile long[] injectTimesNs;
+    private static volatile long injectStartNs;
+    private static long lastInjectLogNs;
     // Camera1's own intrinsics for stereo triangulation; both CV10 modules are not guaranteed
     // to share a focal length, and ring depth is sensitive to a 1 % focal error.
     private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics1;
@@ -2700,10 +2708,86 @@ public final class Cv10KitTrackingService extends Service
                 hx + world[0], hy + world[1], hz + world[2], new float[] {qx, qy, qz, qw});
     }
 
+    /** Load the optional debug.inject replay CSV once; empty property disables it. */
+    private static void ensureInjection() {
+        if (injectChecked) return;
+        injectChecked = true;
+        String path = systemProperty("debug.cv10.inject").trim();
+        if (path.isEmpty()) return;
+        java.util.ArrayList<float[]> samples = new java.util.ArrayList<>();
+        java.util.ArrayList<Long> times = new java.util.ArrayList<>();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(path))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] parts = line.split("[,;\\s]+");
+                if (parts.length < 7) continue;
+                float[] sample = new float[6];
+                long tMs = Long.parseLong(parts[0]);
+                for (int i = 0; i < 6; i++) sample[i] = Float.parseFloat(parts[i + 1]);
+                times.add(tMs * 1_000_000L);
+                samples.add(sample);
+            }
+        } catch (Throwable error) {
+            Log.w("CV10_INJECT", "load failed: " + error);
+            return;
+        }
+        if (samples.size() < 2) return;
+        injectSamples = samples.toArray(new float[0][]);
+        injectTimesNs = new long[times.size()];
+        for (int i = 0; i < times.size(); i++) injectTimesNs[i] = times.get(i);
+        injectStartNs = System.nanoTime();
+        Log.i("CV10_INJECT", "loaded " + samples.size() + " samples from " + path);
+    }
+
+    /** Interpolated injected position {x,y,z} for one hand, looping at the sequence end. */
+    private static float[] injectedPose(boolean right, long now) {
+        float[][] samples = injectSamples;
+        long[] times = injectTimesNs;
+        if (samples == null || times == null || samples.length < 2) return null;
+        long total = times[times.length - 1];
+        if (total <= 0) return null;
+        long t = (now - injectStartNs) % total;
+        int i = 0;
+        while (i + 1 < times.length && times[i + 1] < t) i++;
+        int j = Math.min(i + 1, times.length - 1);
+        long span = times[j] - times[i];
+        float a = span > 0 ? (float) ((t - times[i]) / (double) span) : 0f;
+        int base = right ? 0 : 3;
+        return new float[] {
+                samples[i][base] + a * (samples[j][base] - samples[i][base]),
+                samples[i][base + 1] + a * (samples[j][base + 1] - samples[i][base + 1]),
+                samples[i][base + 2] + a * (samples[j][base + 2] - samples[i][base + 2])};
+    }
+
     static long readHand(boolean right, float[] out, long[] poseTimestamp) {
         HandInput input = right ? rightInput : leftInput;
         long now = System.nanoTime();
         boolean requested = handsRequested();
+        // Debug pose replay takes precedence over every live source (no controllers needed).
+        if (requested) {
+            ensureInjection();
+            float[] injected = injectedPose(right, now);
+            if (injected != null) {
+                out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 1;
+                out[4] = 1;
+                poseTimestamp[0] = now;
+                // The 3D launcher waits for a controller click, not just a tracked pose.
+                // Pulse the confirm/trigger bit so the injected hand can dismiss that modal
+                // and demonstrate the replayed motion in the spatial desk.
+                out[5] = (now % 3_000_000_000L) < 300_000_000L ? 1 : 0;
+                out[6] = 0;
+                out[7] = injected[0]; out[8] = injected[1]; out[9] = injected[2];
+                if (now - lastInjectLogNs > 2_000_000_000L) {
+                    lastInjectLogNs = now;
+                    Log.i("CV10_INJECT", (right ? "R" : "L") + " injected pos=("
+                            + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
+                            injected[0], injected[1], injected[2]) + ")");
+                }
+                return now;
+            }
+        }
         // Hand HID reports come in bursts; allow a 1 s gap before treating the controller as
         // stale (STALE_NS=250 ms is for camera/head and is too tight here). Combined with the
         // 5 s offline reset, brief report gaps no longer freeze or reset the hand rotation.
