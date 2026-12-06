@@ -207,10 +207,11 @@ public final class Cv10KitTrackingService extends Service
     private static volatile float leftTriggerPeak, rightTriggerPeak;
     private static volatile float leftGripPeak, rightGripPeak;
     // Raw HID units (25 * signed sample). Resting noise measured 0..75 for the trigger and
-    // 0..100 for the grip, so these thresholds sit safely above it and also feed the Simple
-    // select, which used to fire on any non-zero trigger noise.
-    private static final float KIT_TRIGGER_DEADZONE = 200f;
+    // 0..100 for the grip, so these thresholds sit safely above it. The trigger full-press
+    // direction is not documented; kitAnalog() uses the magnitude so either polarity works.
+    private static final float KIT_TRIGGER_DEADZONE = 100f;
     private static final float KIT_GRIP_DEADZONE = 500f;
+    private static long lastKitInputLogNs;
     // Full-pose calibration: the first valid pose of each hand (captured after the gravity and
     // yaw alignment) defines the standard orientation the render model is drawn in — pointing
     // forward, upright. Storing its inverse makes the published pose identity at that moment and
@@ -2942,6 +2943,9 @@ public final class Cv10KitTrackingService extends Service
      * linear. The deadzone also removes the 0..100 resting noise measured in the captures.
      */
     private static float kitAnalog(float raw, float deadzone, boolean right, boolean trigger) {
+        // The HID trigger/grip may travel in either direction; use the magnitude so a negative
+        // full-press sample is not silently ignored (the vendor doc leaves this unsampled).
+        raw = Math.abs(raw);
         float peak = trigger ? (right ? rightTriggerPeak : leftTriggerPeak)
                              : (right ? rightGripPeak : leftGripPeak);
         if (raw > peak) {
@@ -3495,9 +3499,23 @@ public final class Cv10KitTrackingService extends Service
         }
         out[4] = tracked ? 1 : 0;
         poseTimestamp[0] = tracked ? sample.timeNs : 0;
-        out[5] = (input.data.buttons & Cv10KitReport.Hand.CONFIRM) != 0 ||
-                 input.data.trigger > KIT_TRIGGER_DEADZONE ? 1 : 0;
+        // Keep the original Simple-select trigger behavior: the launcher has always used the
+        // raw sign here, and the analog deadzone below must not disable a physical click.
+        out[5] = (input.data.buttons & Cv10KitReport.Hand.CONFIRM) != 0 || input.data.trigger > 0 ? 1 : 0;
         out[6] = (input.data.buttons & Cv10KitReport.Hand.BACK) != 0 ? 1 : 0;
+        // Diagnostic: log the first trigger/grip presses so the actual HID range and direction
+        // can be read from logcat without guessing (at most 5 Hz while a control is held).
+        if ((Math.abs(input.data.trigger) > 80f || Math.abs(input.data.grip) > 120f ||
+                input.data.buttons != 0 || (input.data.touches & 0x10) != 0 ||
+                input.data.gripTouch != 0) &&
+                now - lastKitInputLogNs > 200_000_000L) {
+            lastKitInputLogNs = now;
+            Log.i("CV10_KIT_INPUT", (right ? "R" : "L") + " trigger=" + input.data.trigger
+                    + " grip=" + input.data.grip + " buttons=0x" + Integer.toHexString(input.data.buttons)
+                    + " touches=0x" + Integer.toHexString(input.data.touches)
+                    + " gripTouch=" + input.data.gripTouch
+                    + " stick=(" + input.data.stickX + "," + input.data.stickY + ")");
+        }
         // Extra kit hardware the Simple controller profile cannot express (ALVR/SteamVR bind
         // the Oculus Touch profile): trigger/grip normalized to 0..1, stick axes, button and
         // touch masks. Native kit devices expose these as XRT_INPUT_TOUCH_* so every suggested
@@ -3509,7 +3527,10 @@ public final class Cv10KitTrackingService extends Service
             out[12] = input.data.stickX;
             out[13] = tune.stickYInvert ? 1f - input.data.stickY : input.data.stickY;
             out[14] = input.data.buttons;
-            out[15] = input.data.touches;
+            // The kit's physical trigger is reported by the grip-touch contact (record 0x22
+            // bit0), not by the 0x19 analog field, which stays at zero in the raw captures.
+            // Pack it above the 0x21 touch byte so native can treat it as the trigger contact.
+            out[15] = input.data.touches | (input.data.gripTouch << 8);
         }
         if (tracked) {
             Cv10KitReport.HmdPose pose = sample.pose;
