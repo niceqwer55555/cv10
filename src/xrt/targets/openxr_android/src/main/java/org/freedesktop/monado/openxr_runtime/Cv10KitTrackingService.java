@@ -296,20 +296,29 @@ public final class Cv10KitTrackingService extends Service
         // mounted mirror-image (their accelerometer X signs are opposite on a flat desk), so a
         // single shared angle cannot make both meshes lie flat.
         float handCalPitch = 0f;
-        float handCalPitchLeft = 0f;
+        // Verified on device: mirrored left IMU needs pitch -90 + roll +90 + yaw 180 on top
+        // of the inverse factory extrinsic; the right hand only needs roll -90.
+        float handCalPitchLeft = -90f;
         float handCalPitchRight = 0f;
         // Model-space roll offset (about the handle's forward axis). Corrects an IMU axis
         // mapping where a physical pitch is rendered as yaw.
         float handCalRoll = 0f;
-        float handCalRollLeft = 0f;
+        float handCalRollLeft = 90f;
         // Right hand verified on device: the mirrored IMU needs a -90 deg local roll on top
         // of the inverse factory extrinsic; the left hand needs no extra offset.
         float handCalRollRight = -90f;
         // Model-space yaw offset (about the handle's own up axis). Used to correct an axis
         // mapping that is still rotated 90 deg after the extrinsic.
         float handCalYaw = 0f;
-        float handCalYawLeft = 0f;
+        float handCalYawLeft = 180f;
         float handCalYawRight = 0f;
+        // Debug-only per-hand display offsets in the published head/world frame (metres).
+        // Used by tools/cv10-tune to place the rendered controller interactively.
+        float posXLeft = 0f, posYLeft = 0f, posZLeft = 0f;
+        float posXRight = 0f, posYRight = 0f, posZRight = 0f;
+        // Debug: ignore optical position entirely and park the hands at the fixed arm anchor,
+        // so camera fixes cannot move the controller while orientation is being tuned.
+        boolean lockPosition = false;
         // Factory per-hand IMU->handle extrinsic. The raw hand IMU axes are not the handle
         // axes; applying the calibrated extrinsic is the principled fix for a pitch->yaw axis
         // swap. 1 = apply as calibrated, 2 = apply its inverse (the right-hand calibration
@@ -382,6 +391,13 @@ public final class Cv10KitTrackingService extends Service
             t.handCalYaw = property("debug.cv10.hand_cal_yaw", t.handCalYaw);
             t.handCalYawLeft = property("debug.cv10.hand_cal_yaw_l", t.handCalYaw);
             t.handCalYawRight = property("debug.cv10.hand_cal_yaw_r", t.handCalYaw);
+            t.posXLeft = property("debug.cv10.pos_x_l", 0f);
+            t.posYLeft = property("debug.cv10.pos_y_l", 0f);
+            t.posZLeft = property("debug.cv10.pos_z_l", 0f);
+            t.posXRight = property("debug.cv10.pos_x_r", 0f);
+            t.posYRight = property("debug.cv10.pos_y_r", 0f);
+            t.posZRight = property("debug.cv10.pos_z_r", 0f);
+            t.lockPosition = "1".equals(systemProperty("debug.cv10.lock_position").trim());
             String extrinsic = systemProperty("debug.cv10.imu_extrinsic").trim();
             if (!extrinsic.isEmpty()) {
                 t.useImuExtrinsic = "1".equals(extrinsic) || "2".equals(extrinsic);
@@ -2965,11 +2981,14 @@ public final class Cv10KitTrackingService extends Service
         // so the orientation-only arm model below is only the fallback for a hand whose ring is
         // out of view (optical state survives the LED blink gaps through its hold time).
         boolean opticalFixed = false;
+        long lastCamNs = lastCameraFrameNs;
+        boolean cameraStale = tune.lockPosition
+                || (lastCamNs != 0L && now - lastCamNs > 1_000_000_000L);
         if (tracked && tune.absolute) {
             RigOrientation imu = right ? rightHandImu : leftHandImu;
             long imuNs = right ? rightImuNs : leftImuNs;
             OpticalTrack track = right ? rightOptical : leftOptical;
-            if (handImuOrientationEnabled() && track.valid(now)
+            if (handImuOrientationEnabled() && track.valid(now) && !cameraStale
                     && imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
                 float[] pos = track.position(now);
                 // Deadband against the last PUBLISHED position. A resting controller's circle
@@ -3221,6 +3240,9 @@ public final class Cv10KitTrackingService extends Service
                         leftAnchorFromOther = true;
                     }
                 }
+                if (cameraStale) {
+                    worldAnchor = new float[] {right ? 0.20f : -0.20f, -0.22f, -0.45f};
+                }
                 double[] basePos;
                 if (opticalBase != null) {
                     // The ring dropped out of view: keep the controller where the last optical
@@ -3267,9 +3289,9 @@ public final class Cv10KitTrackingService extends Service
                 // swings the hand up to 6 cm with every wrist rotation and glides it back when
                 // the ring reappears: on device that reads as "the controller always floats".
                 // Keep the last optical position and wait for the ring instead.
-                float axUse = opticalBase != null ? 0f : ax;
-                float ayUse = opticalBase != null ? 0f : ay;
-                float azUse = opticalBase != null ? 0f : az;
+                float axUse = (opticalBase != null || cameraStale) ? 0f : ax;
+                float ayUse = (opticalBase != null || cameraStale) ? 0f : ay;
+                float azUse = (opticalBase != null || cameraStale) ? 0f : az;
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         (float) (basePos[0] + axUse), (float) (basePos[1] + ayUse), (float) (basePos[2] + azUse),
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
@@ -3364,9 +3386,10 @@ public final class Cv10KitTrackingService extends Service
             out[1] = pose.qy;
             out[2] = pose.qz;
             out[3] = pose.qw;
-            out[7] = pose.x;
-            out[8] = tune.invertY ? -pose.y : pose.y;
-            out[9] = pose.z;
+            out[7] = pose.x + (right ? tune.posXRight : tune.posXLeft);
+            float outY = pose.y + (right ? tune.posYRight : tune.posYLeft);
+            out[8] = tune.invertY ? -outY : outY;
+            out[9] = pose.z + (right ? tune.posZRight : tune.posZLeft);
         }
         return input.arrivalNs;
     }
