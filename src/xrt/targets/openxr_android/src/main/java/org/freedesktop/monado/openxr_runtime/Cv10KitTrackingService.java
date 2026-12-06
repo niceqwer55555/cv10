@@ -784,7 +784,7 @@ public final class Cv10KitTrackingService extends Service
                 if (bodyX[i] < bodyX[iL]) iL = i;
                 if (bodyX[i] > bodyX[iR]) iR = i;
             }
-            if (iL != iR) {
+            if (iL != iR && distance(world.get(iL), world.get(iR)) >= 0.10f) {
                 if (confirmFix(false, world.get(iL), atNs, now)) {
                     leftOptical.measure(world.get(iL)[0], world.get(iL)[1], world.get(iL)[2],
                             atNs, fixes.get(iL).cells, fixes.get(iL).stereo);
@@ -809,14 +809,12 @@ public final class Cv10KitTrackingService extends Service
             if (!(right ? rightOnline : leftOnline) || !track.recent(now)) continue;
             float[] here = track.position(now);
             int best = -1;
-            float bestDistance = 0.5f;
+            // With one ring visible, the side sign is unreliable: the locator camera is yawed,
+            // so the centre ring can test as "right" even when it belongs to the left hand.
+            // Nearest live track wins; the 25 cm cap keeps a stale track from stealing a ring.
+            float bestDistance = 0.25f;
             for (int i = 0; i < fixes.size(); i++) {
                 if (taken[i]) continue;
-                // Never hand a ring to the controller on the other side of the head. With one
-                // ring visible the other hand's stale track used to grab it, which swapped the
-                // two controllers and threw one of them to the ring's position near the face.
-                boolean ringLeft = bodyX[i] < 0;
-                if (ringLeft == right) continue;
                 float d = distance(world.get(i), here);
                 if (d <= bestDistance) {
                     bestDistance = d;
@@ -824,6 +822,14 @@ public final class Cv10KitTrackingService extends Service
                 }
             }
             if (best >= 0) {
+                // One controller's ring must not feed both hands: if the other hand is already
+                // tracking at this position, this fix is the same physical controller (this was
+                // how the left hand used to latch onto the right controller's ring and park in
+                // the centre of the view).
+                OpticalTrack other = right ? leftOptical : rightOptical;
+                if (other.valid(now) && distance(world.get(best), other.position(now)) < 0.10f) {
+                    continue;
+                }
                 taken[best] = true;
                 if (right) measuredR = true; else measuredL = true;
                 float[] w = world.get(best);
@@ -842,6 +848,11 @@ public final class Cv10KitTrackingService extends Service
             boolean left = bodyX[i] < 0;
             if (left ? measuredL : measuredR) continue;  // one fix per hand per frame
             if (!(left ? leftOnline : rightOnline)) continue;
+            OpticalTrack other = left ? rightOptical : leftOptical;
+            if (other.valid(now) && distance(world.get(i), other.position(now)) < 0.10f) {
+                taken[i] = true;  // duplicate of the other hand's ring
+                continue;
+            }
             OpticalTrack track = left ? leftOptical : rightOptical;
             float[] w = world.get(i);
             if (confirmFix(left, w, atNs, now)) {
@@ -2333,6 +2344,21 @@ public final class Cv10KitTrackingService extends Service
                 Cv10KitReport.HmdPose gripPose = syntheticGripPose(right);
                 float[] fallbackGrip = new float[] {gripPose.x, gripPose.y, gripPose.z};
                 float[] opticalBase = right ? opticalBaseRight : opticalBaseLeft;
+                // A frozen base that sits on top of the other hand's live optical position is a
+                // duplicate of that controller's ring: it was latched by an earlier mis-assigned
+                // fix and would keep this hand parked in the centre of the view forever.
+                OpticalTrack otherTrack = right ? leftOptical : rightOptical;
+                if (opticalBase != null && otherTrack.valid(now)
+                        && distance(opticalBase, otherTrack.position(now)) < 0.12f) {
+                    if (right) {
+                        opticalBaseRight = null;
+                        opticalBaseAtNsRight = 0L;
+                    } else {
+                        opticalBaseLeft = null;
+                        opticalBaseAtNsLeft = 0L;
+                    }
+                    opticalBase = null;
+                }
                 double[] basePos;
                 if (opticalBase != null) {
                     // The ring dropped out of view: keep the controller where the last optical
