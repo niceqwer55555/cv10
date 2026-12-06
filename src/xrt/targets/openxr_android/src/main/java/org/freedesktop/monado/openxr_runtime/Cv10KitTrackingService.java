@@ -204,6 +204,9 @@ public final class Cv10KitTrackingService extends Service
     // The native device only starts forwarding the rendered head orientation once the session
     // runs; latching the yaw alignment before that used an identity head and did nothing.
     private static volatile long lastHeadQuatNs;
+    // Arrival time of the newest locator camera frame. When the camera is closed/stopped the
+    // arm-model fallback must not keep using a stale close-range optical base.
+    private static volatile long lastCameraFrameNs;
     private static long lastArmDiagNs;
     private static boolean leftHandClockBroken, rightHandClockBroken;
     // Vision-based left/right classification of AI-detected LED clusters. Independent visual
@@ -295,10 +298,31 @@ public final class Cv10KitTrackingService extends Service
         float handCalPitch = 0f;
         float handCalPitchLeft = 0f;
         float handCalPitchRight = 0f;
+        // Model-space roll offset (about the handle's forward axis). Corrects an IMU axis
+        // mapping where a physical pitch is rendered as yaw.
+        float handCalRoll = 0f;
+        float handCalRollLeft = 0f;
+        // Right hand verified on device: the mirrored IMU needs a -90 deg local roll on top
+        // of the inverse factory extrinsic; the left hand needs no extra offset.
+        float handCalRollRight = -90f;
+        // Model-space yaw offset (about the handle's own up axis). Used to correct an axis
+        // mapping that is still rotated 90 deg after the extrinsic.
+        float handCalYaw = 0f;
+        float handCalYawLeft = 0f;
+        float handCalYawRight = 0f;
+        // Factory per-hand IMU->handle extrinsic. The raw hand IMU axes are not the handle
+        // axes; applying the calibrated extrinsic is the principled fix for a pitch->yaw axis
+        // swap. 1 = apply as calibrated, 2 = apply its inverse (the right-hand calibration
+        // looked ~180 deg about X when used directly). Verified on device: mode 2 is correct.
+        boolean useImuExtrinsic = true;
+        boolean imuExtrinsicInverse = true;
         // Diagnostic log period for CV10_HAND_POSE / CV10_OPTICAL. The phone default is the
         // usual 2 s; unattended debugging sets 100-200 ms so drift_check.py has enough samples
         // to measure a resting controller without a human watching the lenses.
         int poseLogMs = 2000;
+        // Debug-only vertical sign check: negates the published hand Y. Used to determine
+        // whether the arm-model/optical mix is inverted relative to the physical hand.
+        boolean invertY = false;
         // Vertical zero: the locator IMU sits above the eye origin by a few cm, but the previous
         // -16 cm was compensating for an inverted camera Y. With the correct vertical the
         // physical offset is small; tune with debug.cv10.hand_y_offset if needed.
@@ -352,7 +376,19 @@ public final class Cv10KitTrackingService extends Service
             t.handCalPitch = property("debug.cv10.hand_cal_pitch", t.handCalPitch);
             t.handCalPitchLeft = property("debug.cv10.hand_cal_pitch_l", t.handCalPitch);
             t.handCalPitchRight = property("debug.cv10.hand_cal_pitch_r", t.handCalPitch);
+            t.handCalRoll = property("debug.cv10.hand_cal_roll", t.handCalRoll);
+            t.handCalRollLeft = property("debug.cv10.hand_cal_roll_l", t.handCalRoll);
+            t.handCalRollRight = property("debug.cv10.hand_cal_roll_r", t.handCalRoll);
+            t.handCalYaw = property("debug.cv10.hand_cal_yaw", t.handCalYaw);
+            t.handCalYawLeft = property("debug.cv10.hand_cal_yaw_l", t.handCalYaw);
+            t.handCalYawRight = property("debug.cv10.hand_cal_yaw_r", t.handCalYaw);
+            String extrinsic = systemProperty("debug.cv10.imu_extrinsic").trim();
+            if (!extrinsic.isEmpty()) {
+                t.useImuExtrinsic = "1".equals(extrinsic) || "2".equals(extrinsic);
+                t.imuExtrinsicInverse = "2".equals(extrinsic);
+            }
             t.poseLogMs = (int) property("debug.cv10.pose_log_ms", t.poseLogMs);
+            t.invertY = "1".equals(systemProperty("debug.cv10.invert_y").trim());
             if (t.poseLogMs < 50) t.poseLogMs = 50;
         } catch (Throwable ignored) {
             // keep defaults
@@ -462,8 +498,20 @@ public final class Cv10KitTrackingService extends Service
             // each sparse fix pulled the median to the OTHER depth cluster (measured 0.28 m
             // <-> 0.36 m) and that hand visibly bounced front/back while the first stayed
             // solid. One ellipse-major-axis fix is stable enough; do not keep re-seeding it.
-            if (depthSamples == 0) {
+            // Re-acquisition: after the ring has been out of view for more than a second, the
+            // hand may deliberately be at a very different distance (arm extended vs close to
+            // the face). Keeping the old locked depth parked the controller at the old spot
+            // forever. Re-seed from the new fix when the distance changed by more than 10 cm;
+            // short gaps and small differences still use the stable locked depth.
+            boolean reacquired = depthSamples > 0 && lastMeasureNs > 0 && atNs > lastMeasureNs
+                    && atNs - lastMeasureNs > 1_200_000_000L
+                    && Math.abs(z - depthSmooth) > 0.10f;
+            if (depthSamples == 0 || reacquired) {
                 depthSmooth = z;
+                if (reacquired) {
+                    Log.i("CV10_DEPTH", "re-acquired depth=" + String.format(java.util.Locale.ROOT,
+                            "%.3f", depthSmooth) + " after " + (atNs - lastMeasureNs) / 1_000_000 + "ms");
+                }
             } else if (stereoDepth) {
                 float dtD = lastDepthNs > 0 && atNs > lastDepthNs
                         ? (atNs - lastDepthNs) * 1e-9f : 0.03f;
@@ -2152,6 +2200,15 @@ public final class Cv10KitTrackingService extends Service
         return !"0".equals(System.getProperty("cv10.synthetic_grip", "1"));
     }
 
+    /** Normalise a calibration quaternion for the hand orientation path. */
+    private static float[] quatFloats(double[] q) {
+        if (q == null || q.length < 4) return null;
+        double len = Math.sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+        if (!(len > 1e-9) || !Double.isFinite(len)) return null;
+        return new float[] {(float) (q[0] / len), (float) (q[1] / len),
+                (float) (q[2] / len), (float) (q[3] / len)};
+    }
+
     /**
      * Hand orientation in the handle (trigger-forward) frame: HID calibration plus the one-time
      * yaw alignment onto the head's forward direction. Every consumer (published grip/aim, PnP
@@ -2160,7 +2217,10 @@ public final class Cv10KitTrackingService extends Service
     private static float[] handQuat(RigOrientation imu, boolean right) {
         float[] q = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
         float[] cal = right ? rightImuToHandle : leftImuToHandle;
-        if (cal != null) {
+        if (cal != null && tune.useImuExtrinsic) {
+            if (tune.imuExtrinsicInverse) {
+                cal = new float[] {-cal[0], -cal[1], -cal[2], cal[3]};
+            }
             q = quatMul(q[0], q[1], q[2], q[3], cal[0], cal[1], cal[2], cal[3]);
         }
         float len = (float) Math.sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
@@ -2199,13 +2259,27 @@ public final class Cv10KitTrackingService extends Service
         if (restCal != null) {
             q = quatMul(q[0], q[1], q[2], q[3], restCal[0], restCal[1], restCal[2], restCal[3]);
         }
-        // Fixed model-space pitch offset: the launcher's handle mesh is modelled with the LED
-        // ring up, so a physically flat controller must be pitched down to match it.
+        // Fixed MODEL-SPACE pitch offset: the launcher's handle mesh is modelled with the LED
+        // ring up. Apply it on the right of q (q * pitch) so the correction stays in the
+        // handle's own frame; applying it on the left rotates in world space and turns a
+        // pitch correction into yaw whenever the handle is already rotated.
         float calPitch = right ? tune.handCalPitchRight : tune.handCalPitchLeft;
         if (Math.abs(calPitch) > 0.01f) {
             float a = (float) Math.toRadians(calPitch) * 0.5f;
-            q = quatMul((float) Math.sin(a), 0f, 0f, (float) Math.cos(a),
-                    q[0], q[1], q[2], q[3]);
+            q = quatMul(q[0], q[1], q[2], q[3],
+                    (float) Math.sin(a), 0f, 0f, (float) Math.cos(a));
+        }
+        float calRoll = right ? tune.handCalRollRight : tune.handCalRollLeft;
+        if (Math.abs(calRoll) > 0.01f) {
+            float a = (float) Math.toRadians(calRoll) * 0.5f;
+            q = quatMul(q[0], q[1], q[2], q[3],
+                    0f, 0f, (float) Math.sin(a), (float) Math.cos(a));
+        }
+        float calYaw = right ? tune.handCalYawRight : tune.handCalYawLeft;
+        if (Math.abs(calYaw) > 0.01f) {
+            float a = (float) Math.toRadians(calYaw) * 0.5f;
+            q = quatMul(q[0], q[1], q[2], q[3],
+                    0f, (float) Math.sin(a), 0f, (float) Math.cos(a));
         }
         return q;
     }
@@ -3106,6 +3180,14 @@ public final class Cv10KitTrackingService extends Service
                 // the user reads that as "moving one hand moves the other". Latch the first
                 // world grip once and keep the hand still until its own ring shows up.
                 float[] opticalBase = right ? opticalBaseRight : opticalBaseLeft;
+                // The camera can be closed/stopped while the hand IMUs keep running. A stale
+                // optical base from when the handle was close to the glasses then parked the
+                // controller against the face forever. With no camera frames for >1 s, fall
+                // back to the fixed arm-length anchor instead.
+                if (lastCameraFrameNs != 0L
+                        && System.nanoTime() - lastCameraFrameNs > 1_000_000_000L) {
+                    opticalBase = null;
+                }
                 float[] worldAnchor = right ? gripAnchorRight : gripAnchorLeft;
                 if (worldAnchor == null) {
                     // A world-fixed grip. This used to take syntheticGripPose(), which rotates a
@@ -3283,7 +3365,7 @@ public final class Cv10KitTrackingService extends Service
             out[2] = pose.qz;
             out[3] = pose.qw;
             out[7] = pose.x;
-            out[8] = pose.y;
+            out[8] = tune.invertY ? -pose.y : pose.y;
             out[9] = pose.z;
         }
         return input.arrivalNs;
@@ -3451,7 +3533,10 @@ public final class Cv10KitTrackingService extends Service
                         // down (and both hands yawed ~130 deg off). Keep the orientation in the
                         // raw IMU frame; gravity fixes roll/pitch and the head-yaw alignment
                         // below fixes yaw.
-                        leftImuToHandle = rightImuToHandle = null;
+                        // Keep the factory IMU->handle extrinsics available; handQuat applies
+                        // them only when debug.cv10.imu_extrinsic selects a direction.
+                        leftImuToHandle = quatFloats(left.imuToHandle);
+                        rightImuToHandle = quatFloats(right.imuToHandle);
                         Log.i("CV10_HAND_FRAME", String.format(java.util.Locale.ROOT,
                                 "extrinsic (PnP only) L=(%.3f,%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f,%.3f)",
                                 left.imuToHandle[0], left.imuToHandle[1], left.imuToHandle[2], left.imuToHandle[3],
@@ -3762,6 +3847,7 @@ public final class Cv10KitTrackingService extends Service
                 if (slam != null) slam.push(frame);
                 lastStereo = frame.frame.deviceNs;
                 lastStereoArrival = arrival;
+                lastCameraFrameNs = arrival;
                 // AI blob detection feeds software-PnP hand pose: run on every camera frame
                 // so the controllers track smoothly instead of jumping every ~2 seconds.
                 if (--blobSampleCountdown <= 0
