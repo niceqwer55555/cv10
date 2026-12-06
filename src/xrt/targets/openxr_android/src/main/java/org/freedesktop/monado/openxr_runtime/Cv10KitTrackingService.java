@@ -586,11 +586,10 @@ public final class Cv10KitTrackingService extends Service
         float radiusPx = (float) fittedR;
         double focal = 0.5 * (k.fx + k.fy);
         float z = (float) (focal * t.ringRadius * t.depthScale / radiusPx);
-        // A controller held in the hand is never closer than ~20 cm while the glasses are worn.
-        // With R=0.087 this also caps the accepted ring at ~102 px: the 140-170 px "rings" seen
-        // on device are two controllers' LED dots fitted as one circle, and accepting them put
-        // the hand 12-15 cm from the face (model looks huge, floats at the top of the view).
-        if (z < 0.20f || z > 1.0f) return null;
+        // A controller held in the hand is ~26-30 cm from the locator in normal use. With
+        // R=0.087, 0.26 m also caps the accepted ring at ~79 px; the 80-170 px "rings" are two
+        // controllers' LED dots fitted as one circle and made the model grow when moving.
+        if (z < 0.26f || z > 1.0f) return null;
         float x = (float) ((u - k.cx) / k.fx) * z;
         float y = (float) ((v - k.cy) / k.fy) * z;
         double roll = Math.toRadians(t.camRoll);
@@ -896,7 +895,7 @@ public final class Cv10KitTrackingService extends Service
             for (int i = 0; i < n; i++) if (best.inliers[i]) used[i] = true;
             if (best.r < 12 || best.count < 5) continue;
             float z = (float) (focus * t.ringRadius * t.depthScale / best.r);
-            if (z < 0.20f || z > 1.0f) continue;
+            if (z < 0.26f || z > 1.0f) continue;
             float u = (float) best.cx, v = (float) best.cy;
             if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8
                     || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) continue;
@@ -1008,10 +1007,13 @@ public final class Cv10KitTrackingService extends Service
                 if (point == null) continue;
                 double error = Cv10KitStereoPnp.reprojectionError(point, f1.u, f1.v, k1, rel);
                 if (!(error <= 16.0)) continue;
-                // Stereo is the PRIMARY depth: the monocular ring radius is often inflated when
-                // two controllers' LED dots are close and get fitted as one larger circle
-                // (measured: mono 0.17 m vs correct stereo 0.42 m for the same ring). Do NOT
-                // require them to agree, or the correct pair is rejected.
+                // With the ring radius calibrated (R=0.087), a true pair's triangulated depth
+                // also agrees with the depth implied by the ring size. A mismatch (seen on
+                // device: stereo 0.17 m for a ring whose mono depth is 0.30 m) is a wrong
+                // cam0/cam1 pairing and would briefly shrink the model.
+                double focus = 0.5 * (k0.fx + k0.fy);
+                double monoZ = focus * t.ringRadius * t.depthScale / f0.radiusPx;
+                if (point[2] < 0.7 * monoZ || point[2] > 1.5 * monoZ) continue;
                 double ratio = f1.radiusPx / f0.radiusPx;
                 if (ratio < 0.4 || ratio > 2.0) continue;
                 double score = error + 20.0 * Math.abs(Math.log(ratio));
