@@ -344,6 +344,15 @@ public final class Cv10KitTrackingService extends Service
             valid = false;
             lastMeasureNs = 0;
             vx = vy = vz = 0;
+            // Deliberately keep depthSmooth/depthBuf/depthSamples: losing the ring for a moment
+            // (or moving the controller) must NOT reseed the distance from a new, possibly
+            // closer, ring fit. That reseed is what made the controller come closer and grow
+            // after every movement. Only a stereo fix or a hand-offline resetDepth() changes it.
+        }
+
+        /** Forget the locked distance; called only when the controller itself goes offline. */
+        void resetDepth() {
+            depthSmooth = 0f;
             depthSamples = 0;
             lastDepthNs = 0;
         }
@@ -2049,7 +2058,9 @@ public final class Cv10KitTrackingService extends Service
             // A genuine clock restart is handled separately in updateHand() (forceIntegrate),
             // so there is no need to throw away a perfectly good orientation here.
             if (right) rightArm.reset(); else leftArm.reset();
-            (right ? rightOptical : leftOptical).reset();
+            OpticalTrack goneTrack = right ? rightOptical : leftOptical;
+            goneTrack.reset();
+            goneTrack.resetDepth();  // controller offline: the locked distance may be forgotten
             if (right) {
                 opticalBaseRight = null;
                 opticalBaseAtNsRight = 0L;
@@ -3325,6 +3336,8 @@ public final class Cv10KitTrackingService extends Service
         rightArm.reset();
         leftOptical.reset();
         rightOptical.reset();
+        leftOptical.resetDepth();
+        rightOptical.resetDepth();
         staticMask.reset();
         leftImuNs = rightImuNs = 0L;
         leftHandClockBroken = rightHandClockBroken = false;
