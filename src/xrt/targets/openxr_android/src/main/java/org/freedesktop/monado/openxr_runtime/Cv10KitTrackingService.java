@@ -3241,7 +3241,14 @@ public final class Cv10KitTrackingService extends Service
                     }
                 }
                 if (cameraStale) {
-                    worldAnchor = new float[] {right ? 0.20f : -0.20f, -0.22f, -0.45f};
+                    // Head-relative arm anchor: follow the headset and keep the hand at arm's
+                    // length in front of it, instead of a world-fixed point that the user
+                    // leaves behind when walking or turning.
+                    float[] hd = headPoseAt(now, now);
+                    float[] local = rotateByQuat(hd[3], hd[4], hd[5], hd[6],
+                            right ? 0.20f : -0.20f, -0.22f, -0.45f);
+                    worldAnchor = new float[] {
+                            hd[0] + local[0], hd[1] + local[1], hd[2] + local[2]};
                 }
                 double[] basePos;
                 if (opticalBase != null) {
