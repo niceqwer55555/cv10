@@ -246,7 +246,7 @@ public final class Cv10KitTrackingService extends Service
         // The locator IMU sits on top of the glasses frame, above the eye origin used by the
         // compositor. Without this the optical hands render ~10-14 cm too high ("floats over
         // the head"). Tune with debug.cv10.hand_y_offset.
-        float handYOffset = -0.10f;
+        float handYOffset = -0.16f;
     }
 
     /** Reads a system property; empty when unavailable (JVM self-test, no override set). */
@@ -687,7 +687,19 @@ public final class Cv10KitTrackingService extends Service
         long now = System.nanoTime();
         if (now - lastTuneNs > 1_000_000_000L) {
             lastTuneNs = now;
-            tune = loadTunables();
+            Tunables fresh = loadTunables();
+            // Re-centre already-published / frozen hand positions when the vertical zero is
+            // tuned live. Without this the hand whose ring is currently out of view keeps its
+            // old world Y and appears to float after the offset is changed (the base is a
+            // latched world position, calculated with the previous offset).
+            float dy = fresh.handYOffset - tune.handYOffset;
+            if (Math.abs(dy) > 1e-6f) {
+                if (opticalBaseLeft != null) opticalBaseLeft[1] += dy;
+                if (opticalBaseRight != null) opticalBaseRight[1] += dy;
+                if (publishedPosLeft != null) publishedPosLeft[1] += dy;
+                if (publishedPosRight != null) publishedPosRight[1] += dy;
+            }
+            tune = fresh;
         }
         Tunables t = tune;
         // The static mask removes fixed room reflections from the long-exposure frames. On the
@@ -751,11 +763,39 @@ public final class Cv10KitTrackingService extends Service
         }
 
         boolean[] taken = new boolean[fixes.size()];
+        boolean measuredL = false, measuredR = false;
+
+        // Two rings visible: split by head-frame X (leftmost -> left hand, rightmost -> right
+        // hand) instead of the per-side sign. The locator camera is yawed ~50 deg, so both
+        // rings can sit on the right of the image; the sign test then gave BOTH to the right
+        // hand and its published position jumped between ~0.30 m and ~0.59 m every fix.
+        if (fixes.size() >= 2 && leftOnline && rightOnline) {
+            int iL = 0, iR = 0;
+            for (int i = 1; i < fixes.size(); i++) {
+                if (bodyX[i] < bodyX[iL]) iL = i;
+                if (bodyX[i] > bodyX[iR]) iR = i;
+            }
+            if (iL != iR) {
+                if (confirmFix(false, world.get(iL), atNs, now)) {
+                    leftOptical.measure(world.get(iL)[0], world.get(iL)[1], world.get(iL)[2],
+                            atNs, fixes.get(iL).cells, fixes.get(iL).stereo);
+                }
+                if (confirmFix(true, world.get(iR), atNs, now)) {
+                    rightOptical.measure(world.get(iR)[0], world.get(iR)[1], world.get(iR)[2],
+                            atNs, fixes.get(iR).cells, fixes.get(iR).stereo);
+                }
+                taken[iL] = true;
+                taken[iR] = true;
+                measuredL = true;
+                measuredR = true;
+            }
+        }
         // A hand keeps the ring it was following for a couple of seconds, even across the sparse
         // fix gaps. The old 150 ms window expired between fixes, so assignment fell back to the
         // image side and could swap the two rings - both controllers then teleported.
         for (int hand = 0; hand < 2; hand++) {
             boolean right = hand == 1;
+            if (right ? measuredR : measuredL) continue;
             OpticalTrack track = right ? rightOptical : leftOptical;
             if (!(right ? rightOnline : leftOnline) || !track.recent(now)) continue;
             float[] here = track.position(now);
@@ -776,6 +816,7 @@ public final class Cv10KitTrackingService extends Service
             }
             if (best >= 0) {
                 taken[best] = true;
+                if (right) measuredR = true; else measuredL = true;
                 float[] w = world.get(best);
                 if (confirmFix(right, w, atNs, now)) {
                     track.measure(w[0], w[1], w[2], atNs, fixes.get(best).cells,
@@ -790,6 +831,7 @@ public final class Cv10KitTrackingService extends Service
         for (int i = 0; i < fixes.size(); i++) {
             if (taken[i]) continue;
             boolean left = bodyX[i] < 0;
+            if (left ? measuredL : measuredR) continue;  // one fix per hand per frame
             if (!(left ? leftOnline : rightOnline)) continue;
             OpticalTrack track = left ? leftOptical : rightOptical;
             float[] w = world.get(i);
@@ -797,6 +839,7 @@ public final class Cv10KitTrackingService extends Service
                 track.measure(w[0], w[1], w[2], atNs, fixes.get(i).cells, fixes.get(i).stereo);
             }
             taken[i] = true;
+            if (left) measuredL = true; else measuredR = true;
         }
 
         if (now - lastOpticalDiagNs > 2_000_000_000L) {
