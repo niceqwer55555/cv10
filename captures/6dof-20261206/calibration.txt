@@ -1,0 +1,9 @@
+# CV10 locator calibration, copied from the runtime CV10_CALIB log (rc.108).
+# Intrinsics: fx fy cx cy (pixels). Tbc/stereo: qx qy qz qw tx ty tz (metres).
+cam0_k = 234.9139 235.0493 320.6430 251.9530
+cam1_k = 234.6383 234.8896 321.3704 239.5604
+ring_radius_m = 0.049
+tbc0_qxyzw = 0.6256 0.7558 -0.1159 0.1545
+tbc0_txyz_m = 0.0037 -0.0798 0.0013
+stereo_rel_qxyzw = 0.006954 0.379329 0.178875 0.907780
+stereo_rel_txyz_m = 0.108701 0.021193 -0.046239

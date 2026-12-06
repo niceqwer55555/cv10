@@ -1,0 +1,36 @@
+﻿--------- beginning of perf
+--------- beginning of main
+12-06 16:31:00.195 I/CV10_HAND_POSE(25880): L requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:02.197 I/CV10_HAND_POSE(25880): L requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+--------- beginning of system
+12-06 16:31:04.198 I/CV10_HAND_POSE(25880): L requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:06.200 I/CV10_HAND_POSE(25880): R requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:08.200 I/CV10_HAND_POSE(25880): R requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:10.201 I/CV10_HAND_POSE(25880): L requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:12.204 I/CV10_HAND_POSE(25880): R requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:14.206 I/CV10_HAND_POSE(25880): R requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:16.207 I/CV10_HAND_POSE(25880): R requested=true input=false inputFresh=false imuAgeMs=-1 imuInit=false handImuOn=true
+12-06 16:31:17.362 I/CV10_ARM_BASE(25880): L vio=(-0.200,-0.194,-0.462) wrist=(-0.220,-1.132,-0.266) armDelta=(0.000,0.000,0.000) rawOpt=(-0.000,-0.000,0.000) p=(-0.200,-0.194,-0.462) anchor=(-0.200,-0.194,-0.462) headQ=(0.028,-0.000,0.001,1.000)
+12-06 16:31:17.363 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=-7 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44272846,-0.22686411,-0.39560628,0.77202326)
+12-06 16:31:17.646 I/CV10_OPTICAL(25880): rings=2 stereo=0 roll=0 points=45 [cells=7 r=95px cam=(-0.09,-0.03,0.12) world=(-0.20,-0.06,-0.08)] [cells=5 r=80px cam=(-0.14,-0.05,0.14) world=(-0.25,-0.09,-0.08) unassigned] L=none R=none
+12-06 16:31:17.650 W/CV10_OPTICAL(25880): skip cluttered spot frame: spots=69 (limit 48)
+12-06 16:31:17.658 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=0 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44319478,-0.22768903,-0.39499044,0.7718281)
+12-06 16:31:17.959 I/CV10_HAND_POSE(25880): R PNP+ARM imuAgeMs=0 optical=none pos=(0.2002276,-0.19398984,-0.46171078) quat=(1.2061584E-4,-2.4123168E-4,1.2061584E-4,0.99999994)
+12-06 16:31:18.208 I/CV10_HAND_POSE(25880): R requested=true input=true inputFresh=true imuAgeMs=0 imuInit=true handImuOn=true
+12-06 16:31:18.261 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=1 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44349214,-0.22760661,-0.39525577,0.7715459)
+12-06 16:31:18.561 I/CV10_HAND_POSE(25880): R PNP+ARM imuAgeMs=0 optical=none pos=(0.2002276,-0.19398984,-0.46171078) quat=(2.1379018E-4,-4.4408196E-4,2.1944918E-4,0.9999999)
+12-06 16:31:18.862 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=2 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44382286,-0.22751473,-0.39555126,0.7712312)
+12-06 16:31:19.166 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=1 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44398978,-0.22746836,-0.39570007,0.77107245)
+12-06 16:31:19.362 I/CV10_ARM_BASE(25880): L vio=(-0.200,-0.194,-0.462) wrist=(-0.220,-1.133,-0.265) armDelta=(0.000,0.000,0.000) rawOpt=(-0.000,-0.000,0.000) p=(-0.200,-0.194,-0.462) anchor=(-0.200,-0.194,-0.462) headQ=(0.028,0.000,0.001,1.000)
+12-06 16:31:19.467 I/CV10_HAND_POSE(25880): R PNP+ARM imuAgeMs=0 optical=none pos=(0.2002276,-0.19398984,-0.46171078) quat=(-0.0010462397,-4.4529667E-4,8.227248E-4,0.999999)
+12-06 16:31:19.767 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=0 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44432443,-0.22737536,-0.39599824,0.7707539)
+12-06 16:31:20.067 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=0 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44452748,-0.22731891,-0.396179,0.77056074)
+12-06 16:31:20.210 I/CV10_HAND_POSE(25880): R requested=true input=true inputFresh=true imuAgeMs=0 imuInit=true handImuOn=true
+12-06 16:31:20.368 I/CV10_HAND_POSE(25880): R PNP+ARM imuAgeMs=1 optical=none pos=(0.2002276,-0.19398984,-0.46171078) quat=(-0.002517985,-4.2787625E-4,0.0015249485,0.9999956)
+12-06 16:31:20.670 I/CV10_HAND_POSE(25880): R PNP+ARM imuAgeMs=0 optical=none pos=(0.2002276,-0.19398984,-0.46171078) quat=(-0.0029166855,-4.2825658E-4,0.0017156176,0.99999416)
+12-06 16:31:20.972 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=0 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44499204,-0.22718967,-0.39659166,0.7701181)
+12-06 16:31:20.972 I/CV10_HAND_POSE(25880): R PNP+ARM imuAgeMs=0 optical=none pos=(0.2002276,-0.19398984,-0.46171078) quat=(-0.0032821365,-4.2860454E-4,0.0018903837,0.9999927)
+12-06 16:31:21.273 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=0 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44514775,-0.22714634,-0.3967298,0.76996976)
+12-06 16:31:21.368 I/CV10_ARM_BASE(25880): R vio=(0.200,-0.194,-0.462) wrist=(0.220,-0.753,-0.390) armDelta=(0.000,0.000,0.000) rawOpt=(-0.000,-0.000,0.000) p=(0.200,-0.194,-0.462) anchor=(0.200,-0.194,-0.462) headQ=(0.028,0.000,0.001,1.000)
+12-06 16:31:21.575 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=0 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44530672,-0.22710204,-0.39687133,0.769818)
+12-06 16:31:21.877 I/CV10_HAND_POSE(25880): L PNP+ARM imuAgeMs=0 optical=none pos=(-0.19977218,-0.19440924,-0.46173164) quat=(-0.44545835,-0.22705975,-0.3970062,0.76967317)
