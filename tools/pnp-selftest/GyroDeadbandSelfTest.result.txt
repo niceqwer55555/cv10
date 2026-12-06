@@ -1,0 +1,38 @@
+
+T1 stationary deadband holds pose (the drift fix)
+[PASS] residual-bias turn suppressed to 0 (got=0.000000 want=0.0)
+[PASS] residual-bias keeps identity orientation
+
+T2 real turn passes through deadband unattenuated
+[PASS] real-turn angle (got=0.035000 want=0.035)
+[PASS] real-turn rotates about X axis
+
+T3 deadband boundary is exact
+[PASS] turn at boundary is 0 or one deadband, no jump
+[PASS] turn just above boundary passes (got=0.004700 want=0.0047)
+[PASS] turn just below boundary is 0 (got=0.000000 want=0.0)
+
+T4 fast flick capped, no overshoot
+[PASS] fast-flick turn capped (got=0.350000 want=0.35)
+[PASS] fast-flick quaternion angle (got=0.350000 want=0.35)
+
+T5 rotation axis preserved for 3D omega
+[PASS] 3D omega x/y ratio (got=0.750000 want=0.75)
+
+T6 non-identity input quaternion handled
+[PASS] non-identity advanced by ~0.035 rad (got=0.035000 want=0.035)
+
+T7 bad inputs hold pose (never spin)
+[PASS] NaN omega holds
+[PASS] dt clock jump holds
+[PASS] zero dt holds
+[PASS] zero-norm quaternion -> identity (got=1.000000 want=1.0)
+
+T8 repeated residual bias does NOT accumulate into drift
+[PASS] 300-frame accumulated drift (got=0.000000 want=0.0)
+
+T9 genuine sustained turn still accumulates correctly
+[PASS] 100-frame real turn total (got=3.500000 want=3.5)
+[PASS] moving quaternion stayed unit-norm
+
+=== RESULT: passed=18 failed=0 ===

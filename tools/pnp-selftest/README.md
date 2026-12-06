@@ -98,6 +98,18 @@ java -cp /tmp/vio org.freedesktop.monado.openxr_runtime.VioFusionSelfTest
   （x=½at²、v=at）、低质量光学更新只轻推、NaN 输入拒绝且状态不被污染、跳钟忽略、reset。
 - **24/24 通过**，结果见下方与 full-stack 文档。
 
+**GyroDeadbandSelfTest**（手柄漂移修复，纯 JVM，无 Android 依赖）验证原厂
+`VrPoseState::predictPose` 抗漂移外推：
+```bash
+SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
+javac -d /tmp/gyro "$SRC/Cv10KitPosePredictor.java" tools/pnp-selftest/GyroDeadbandSelfTest.java
+java -cp /tmp/gyro org.freedesktop.monado.openxr_runtime.GyroDeadbandSelfTest
+```
+- `Cv10KitPosePredictor`：预计转角 ≤0.004 rad 保持原姿态（原厂实测死区），角度封顶 0.35 rad
+  （按速率缩短外推窗口），NaN/跳钟/零范数全部安全保持。
+- 验证静止残余偏置 300 帧零漂移（真机 bug 复现→修复）、真实转动不衰减、死区边界无跳变、
+  快转封顶、3D 旋转轴与异常输入鲁棒——**18/18 通过**。
+
 **HandImuSelfTest** 验证左右手朝向独立：给左右各 1 秒不同角速度（左手绕 Y、右手绕 X），
 检查两手四元数明显不同、全程单位范数、reset 恢复单位四元数——**4/4 通过**。
 
@@ -151,5 +163,7 @@ java -cp /tmp/vio org.freedesktop.monado.openxr_runtime.VioFusionSelfTest
 - `Cv10KitTrackingService.java` — 四级位姿回退接入（含每手 IMU 朝向 `RigOrientation`、世界系线加速度、VIO 融合接入、视觉分类交叉校验）
 - `Cv10KitHandClassifier.java`（源码在 `src/.../openxr_runtime/`）— AI 光斑视觉左右分类：rig 残差比 + 位置先验，可注入 TFLite 模型，与 HID 分段交叉校验
 - `Cv10KitVioFusion.java`（源码在 `src/.../openxr_runtime/`）— 轻量 VIO：IMU 世界系加速度预测 + 光学位姿按质量校正的 6 状态 ESKF
+- `Cv10KitPosePredictor.java`（源码在 `src/.../openxr_runtime/`）— 原厂 predictPose 抗漂移外推：0.004 rad 静止死区 + 角度封顶，防手柄静止朝向漂移
 - `VioFusionSelfTest.java` — 视觉分类 + VIO 融合 JVM 自测（24 断言）
+- `GyroDeadbandSelfTest.java` — 抗漂移外推 JVM 自测（18 断言，含 300 帧零漂移复现）
 - `PnpSelfTest.java` / `P3pSelfTest.java` / `HandImuSelfTest.java` — JVM 可运行自测

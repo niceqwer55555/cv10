@@ -2434,8 +2434,6 @@ public final class Cv10KitTrackingService extends Service
             long ageNs = imuSampleNs > 0 ? now - imuSampleNs : PREDICT_NS;
             if (ageNs < 0L) ageNs = 0L;
             if (ageNs > 100_000_000L) ageNs = 100_000_000L;
-            double dt = ageNs * 1e-9;
-            double dtPos = PREDICT_POS_NS * 1e-9;
             Cv10KitReport.HmdPose pose = sample.pose;
             // No position extrapolation: VIO velocity is double-integrated IMU and would
             // reintroduce the very drift this arm-model path avoids. Rotation is still
@@ -2444,16 +2442,14 @@ public final class Cv10KitTrackingService extends Service
             float px = pose.x, py = pose.y, pz = pose.z;
             float[] wHandle = handOmega(poseImu, right);
             float wx = wHandle[0], wy = wHandle[1], wz = wHandle[2];
-            float omega = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
-            float qx = pose.qx, qy = pose.qy, qz = pose.qz, qw = pose.qw;
-            if (omega > 1e-4f) {
-                float angle = omega * (float) dt;
-                float s = (float) Math.sin(angle * 0.5f) / omega;
-                float[] dq = quatMul(wx * s, wy * s, wz * s, (float) Math.cos(angle * 0.5f),
-                        qx, qy, qz, qw);
-                float len = (float) Math.sqrt(dq[0]*dq[0] + dq[1]*dq[1] + dq[2]*dq[2] + dq[3]*dq[3]);
-                qx = dq[0] / len; qy = dq[1] / len; qz = dq[2] / len; qw = dq[3] / len;
-            }
+            // OEM VrPoseState::predictPose anti-drift guard (see Cv10KitPosePredictor):
+            // the old "omega > 1e-4f" extrapolated the residual gyro bias every frame, which
+            // integrated into a slowly rotating controller when held still. The OEM keeps the
+            // pose when the predicted turn <= 0.004 rad, and shortens the window at high rate.
+            // dt is this hand's sample age in ns; pass it straight through (class clamps 0..100ms).
+            float[] predicted = Cv10KitPosePredictor.predict(
+                    pose.qx, pose.qy, pose.qz, pose.qw, wx, wy, wz, ageNs);
+            float qx = predicted[0], qy = predicted[1], qz = predicted[2], qw = predicted[3];
             float yawOffset = right ? kitYawOffsetRight : kitYawOffsetLeft;
             if (Math.abs(yawOffset) > 1e-4f) {
                 float[] yawQ = quatMul(0f, (float) Math.sin(yawOffset * 0.5f), 0f,

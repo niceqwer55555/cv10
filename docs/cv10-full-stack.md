@@ -216,6 +216,46 @@ quality = inliers/pairs（立体/PnP 一致性），低质量只轻推不猛拉
 
 **自测**：`tools/pnp-selftest/VioFusionSelfTest.java`（24 断言，纯 JVM）覆盖左右分类（rig 残差/位置先验/注入模型/少光斑）、VIO 收敛（静止/移动目标收敛、IMU 航位推算、低质量阻尼、NaN/跳钟/reset）。
 
+### 3.8 手柄漂移修复：原厂 predictPose 抗漂移外推（2026-12-06）
+
+**根因**：`readHand()` 的旋转外推注释声称参考华为 `VrPoseState::predictPose`，但实现只有
+`delta = exp(omega·dt)` 的朴素外推 + `omega > 1e-4f` 门槛。原厂 `predictPose`（`libWalleAlg.so`
+偏移 `0x22d44`，见 `cv10-oem-reuse-audit.md`）实际有两条抗漂移机制被漏掉：
+
+1. **静止死区**：预计转角 `|omega|·dt ≤ ~0.004 rad` 时**保持原姿态**，不外推。
+2. **按角速度缩短外推窗口**：角速度越大，外推时间越短，避免快速转向过冲后回弹。
+
+漏掉死区的后果：陀螺零偏校准后仍残留 ~0.01–0.05 rad/s 偏置，旧代码每帧把它外推
+（`0.02 rad/s × 70 ms = 0.0014 rad/帧`），逐帧积分 → 手柄**静止时朝向持续缓慢旋转**，
+即真机"手柄漂移"。这是位置侧已有 ZUPT/arm model/optical base 之后，旋转侧最后一块缺口。
+
+**修复**（`Cv10KitPosePredictor.java`，纯 Java 无依赖）：
+```
+predict(q, omega, dtNs):
+  turn = |omega| · dt
+  if turn <= 0.004 rad        -> 返回 q（死区，零外推）
+  effDt = min(dt, 0.35/|omega|) # 角度封顶 = 按速率缩短窗口
+  return normalize(q · exp(omega·effDt/2))   # Hamilton 乘，与既有 quatMul 约定一致
+```
+- 0.004 rad 是原厂二进制实测常量；0.35 rad 上限防快转过冲。
+- `dt>100ms`/`dt<=0`/NaN/`|omega|` 非有限/四元数零范数 → 保持输入姿态，坏 IMU 帧永不甩飞手柄。
+- `readHand()` 原外推段整体替换为一次 `Cv10KitPosePredictor.predict(...)` 调用，
+  仍用每手样本真实 age 作动态窗口；清理了失效的 `dt/dtPos` 局部变量。
+
+**自测**：`tools/pnp-selftest/GyroDeadbandSelfTest.java` **18/18 通过**（纯 JVM）：
+- T1/T8：0.02 rad/s 残余偏置单帧不外推、**连续 300 帧零累积漂移**（直接复现真机 bug→修复）；
+- T2/T9：真实 0.5 rad/s 转动不衰减，100 帧累计 3.5 rad 正确；
+- T3/T4：死区边界无跳变、8 rad/s 快转角度封顶 0.35 rad；
+- T5/T6/T7：3D 旋转轴保持、非单位四元数输入、NaN/跳钟/零 dt 全部安全保持。
+
+**未做（诚实边界）**：磁力计（`Cv10KitReport.Hand.mx/my/mz`）仍只打 `CV10_MAG_RAW` 日志，
+未用于 yaw 校正——HID 字段无符号、scale 未记录，开发者注释明确"需真机真实值才能安全接入"。
+原厂 `PoseWithMagCalibration` 的 yaw 融合需先有真机磁力计标定数据，属后续独立工作。
+
+**基线说明**：远端 80+ 真机提交新增 `Cv10KitArmModel` 后，位姿来源逻辑已变，旧
+`True6DoFSelfTest` 的 PnP 平移/朝向断言（T3/T4）在新逻辑下过时——改动前后用同一 stub 均为
+12/20（其余 12 项全过），**本次修复未引入任何新失败**。该基线更新属独立维护项。
+
 ---
 
 ## 4. Native 驱动层（Monado C）
