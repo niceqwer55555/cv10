@@ -1,0 +1,80 @@
+# CV10 真实数据流采集与无人回归校验
+
+面向 6DoF 手柄/头显调参后的**无人复测**：先把一次真机会话完整落盘，再在 PC 上离线判定
+是否出现“深度跳变 / 模型变大 / 瞬移 / 手贴脸”这类已经踩过的回归。全程不需要人看日志，
+退出码 0/1 可直接挂到计划任务或 CI。
+
+## 采集
+
+前提：手机上 OpenXR 会话已在运行（3D 启动器或 hello_xr），USB/无线 ADB 可用。
+
+```powershell
+# 默认 30 秒、每 30 个检测帧转储一对 Y8，输出到 captures\<时间戳>
+powershell -ExecutionPolicy Bypass -File tools\cv10-capture\capture.ps1
+
+# 指定无线 ADB、采集 60 秒
+powershell -ExecutionPolicy Bypass -File tools\cv10-capture\capture.ps1 `
+  -Serial 192.168.43.50:5555 -Seconds 60 -DumpEvery 20
+
+# 指定目录（便于 CI 归档）
+powershell ... -OutDir captures\rc77-idle
+```
+
+采集内容：
+
+```
+captures/<stamp>/
+  session.json     设备型号/Android/APK versionName+versionCode/帧清单/采集参数
+  logcat.txt       本段时间内的 CV10_* 与系统日志（含 CV10_CALIB 标定）
+  calibration.txt  CV10_CALIB 行（相机内参、Tbc、双目相对位姿）
+  frames/
+    cam_<frame>.y8    camera0 640x480 Y8（307200 字节）
+    cam1_<frame>.y8   camera1 同帧
+```
+
+采集只拉取本次新产生的帧（先记录已有文件再取差集），不会重复下载历史转储。
+`captures/` 已在 `.gitignore` 中，二进制帧不要提交。
+
+## 离线校验
+
+```bash
+python tools/cv10-capture/verify_capture.py captures/<stamp>
+# 可选：要求两只手都进入光学
+python tools/cv10-capture/verify_capture.py captures/<stamp> --require-both
+```
+
+输出 `verify.json`，退出码 0 通过、1 失败。硬性检查项：
+
+| 检查 | 含义 |
+|---|---|
+| 帧对完整 | 每个 `cam_N` 有同号 `cam1_N`，均为 307200 字节 |
+| 双目/单目深度一致 | `ST` 环的三角深度需在单目环半径深度 0.7–1.5 倍内（防配错环导致模型忽大忽小） |
+| 手不在头内 | 发布位置到头部原点距离 ≥ 0.18m（防“手柄贴在头顶/变大”） |
+| 深度稳定 | 每只手连续 15 个光学样本的 z 极差 ≤ 0.12m（防单目半径跳变） |
+| 无瞬移 | 同手相邻样本（间隔 ≤0.3s）位移 ≤ 0.40m |
+| 双手光学 | 默认仅告警；`--require-both` 时左手/右手样本不足即失败 |
+
+阈值都可用参数调整，例如：
+
+```bash
+python tools/cv10-capture/verify_capture.py captures/x --max-z-range 0.10 --max-jump 0.30
+```
+
+## 典型无人流程
+
+```powershell
+# 1) 启动会话后自动采集 + 判定；失败返回非 0
+powershell -File tools\cv10-capture\capture.ps1 -Seconds 45 -OutDir captures\ci
+python tools\cv10-capture\verify_capture.py captures\ci
+if ($LASTEXITCODE -ne 0) { exit 1 }
+```
+
+后续可把“启动会话”也纳入：在设备端用 `am start` + 现有主页按钮坐标打开 3D 启动器
+（见 `README` 的设备章节），本工具不绑定具体 UI，避免因界面改版失效。
+
+## 说明
+
+- 帧转储由系统属性 `debug.cv10.dump_frames=N` 控制（每 N 个检测帧写一对）；采集结束会复位为 0。
+- 校验只依赖日志与原始帧，不需要复跑 TFLite/PnP，因此可以在任何装有 Python 3 的机器上运行。
+- 若日志中没有 `CV10_CALIB`（旧版本 APK），校验使用默认 `fx=235, ring_radius=0.087`；
+  新构建会在会话开始时打印一次真实标定。

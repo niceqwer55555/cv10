@@ -125,3 +125,7 @@ result/
 # Local agent workspace: logs, screenshots, pulled APKs/SOs, build scratch.
 # Multi-GB and machine-specific — never commit.
 /.workbuddy/
+
+# Real-device capture sessions (Y8 frames + logcat) written by
+# tools/cv10-capture/capture.ps1. Keep them local/CI artifacts, not source.
+/captures/

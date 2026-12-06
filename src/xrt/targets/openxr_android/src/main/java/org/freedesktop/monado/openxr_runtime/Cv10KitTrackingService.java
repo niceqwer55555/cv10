@@ -2613,6 +2613,25 @@ public final class Cv10KitTrackingService extends Service
                             }
                         }
                         Log.i("CV10_PNP", "calibration loaded: LEDs=" + left.ledPositions.length);
+                        // Self-contained capture metadata: offline replay/regression tools need
+                        // the intrinsics and stereo baseline that were actually in use.
+                        if (pnpIntrinsics != null) {
+                            Cv10KitPnp.Intrinsics k1 = pnpIntrinsics1 != null ? pnpIntrinsics1 : pnpIntrinsics;
+                            Cv10KitStereoPnp.RelativePose rel = stereoRel;
+                            Log.i("CV10_CALIB", String.format(java.util.Locale.ROOT,
+                                    "cam0 k=[%.4f,%.4f,%.4f,%.4f]; cam1 k=[%.4f,%.4f,%.4f,%.4f]; "
+                                            + "ring_radius=%.4f; tbc0=[%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f]",
+                                    pnpIntrinsics.fx, pnpIntrinsics.fy, pnpIntrinsics.cx, pnpIntrinsics.cy,
+                                    k1.fx, k1.fy, k1.cx, k1.cy, tune.ringRadius,
+                                    cameras[0].tbc[0], cameras[0].tbc[1], cameras[0].tbc[2], cameras[0].tbc[3],
+                                    cameras[0].tbc[4], cameras[0].tbc[5], cameras[0].tbc[6]));
+                            if (rel != null) {
+                                Log.i("CV10_CALIB", String.format(java.util.Locale.ROOT,
+                                        "rel q=[%.6f,%.6f,%.6f,%.6f] t=[%.6f,%.6f,%.6f]",
+                                        rel.q[0], rel.q[1], rel.q[2], rel.q[3],
+                                        rel.t[0], rel.t[1], rel.t[2]));
+                            }
+                        }
                         {
                             double minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9,minZ=1e9,maxZ=-1e9;
                             for (double[] led : left.ledPositions) {
