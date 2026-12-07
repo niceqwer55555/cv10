@@ -428,26 +428,40 @@ ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 a
 
 ### 3.13 控制器组合配置与自动回退（2026-12-07）
 
-设置页「控制器组合 · Controller combination」按钮循环切换四种模式，写入
-`cv10_controller` 的 `controller_mode`（SharedPreferences），**下次启动 OpenXR 会话生效**：
+**核心原则：默认永远是左右双 6DoF 手柄。** 设置页「控制器组合」按钮循环切换的四种模式是
+**回退策略（fallback policy），不是首选布局**——它只决定"kit 手不可用时退成什么"。
+写入 `cv10_controller` 的 `controller_mode`（SharedPreferences），**下次启动 OpenXR 会话生效**。
 
-| 模式 | 值 | kit 可用 | kit 不可用（自动回退） |
+| 模式（回退策略） | 值 | kit 可用时（默认） | kit 不可用时 |
 |---|---|---|---|
 | 自动 Auto（默认） | 0 | 左右 6DoF | 手机 + CF20 |
-| 左右 6DoF | 1 | 左右 6DoF | 手机 + CF20 |
-| 6DoF 单手 + 手机 | 2 | 右手 kit + 左手手机 | 手机 + CF20 |
-| 手机 + 3DoF 手柄 | 3 | 手机 + CF20（显式强制，不受 kit 影响） | 手机 + CF20 |
+| 坚持双 6DoF | 1 | 左右 6DoF | 手机 + CF20（无 kit 硬件，6DoF 不成立） |
+| 单手 kit + 手机 | 2 | 左右 6DoF | 手机 + CF20 |
+| 手机 + 3DoF 手柄 | 3 | 左右 6DoF | 手机 + CF20 |
+
+> 2026-12-07 修正：旧实现里 mode=3 会**强制 3DoF，即使 kit 健康**——与"默认 6DoF"冲突。
+> 现在 `resolve()` 在 `kitCapable=true` 时一律返回 `LAYOUT_KIT_PAIR`，mode 只在 kit 缺席时生效。
 
 三层结构，决策只有一份：
 
-- `Cv10ControllerLayout.resolve(mode, kitCapable)`（纯 Java，无 Android 依赖）是唯一决策点。
+- `Cv10ControllerLayout.resolve(mode, kitCapable)`（纯 Java，无 Android 依赖）是**启动布局**唯一决策点；
+  `runtimeFallback(mode)` 给出 kit 手离线时"应退成什么"的策略（纯函数，供将来 role 切换复用）。
 - `Cv10ControllerConfig.controllerLayout(Context, boolean)` 是 JNI 入口；native prober 把它**已经探测到的
   头部 kit 能力**传进来，避免重复跑有副作用的 `sixDofCapable()`。
-- `android_prober.c` 按返回的 `LAYOUT_*` 创建设备；kit 布局下若手柄实际创建失败，仍在运行时
-  fall through 到手机 + CF20（双保险）。
+- `android_prober.c` 按返回的 `LAYOUT_*` 创建设备；kit 布局下若手柄实际创建失败，仍
+  fall through 到手机 + CF20（启动期双保险）。
+
+**回退分两层**（用户 2026-12-07 确认按此取舍）：
+
+1. **启动期**：套件未连接/无权限/无相机 → `sixDofCapable()=false` → 按 mode 回退到手机 + CF20（`resolve`）。
+2. **运行期 kit 手掉线**：沿用 Java `readHand()` 的四级位姿回退（SDK → 软件 PnP → 手 IMU → 头锚合成 grip，
+   §3.5），手柄保持可见、不消失。**不做运行期设备/role 热切换**——OpenXR 的 device 列表与 binding 在会话
+   启动时固定，虽然 `xrSyncActions` 每帧重读 roles（`oxr_input.c:1537`），但 kit↔手机的 role 互换需要预建
+   备用 CF20（BLE 单例）并重写 `controller_roles`，本地无法真机验证，风险大于收益。切换 mode 或 kit 连接
+   状态后需重开 OpenXR 会话才按新默认（双 6DoF）启动。
 
 日志：`CV10 controller layout: <0|1|2> (kitCapable=<0|1>)`，回退时 `CV10 kit controllers unavailable, falling back to phone + CF20.`。
-自测：`tools/pnp-selftest/ControllerCombinationSelfTest.java`（19 项，源码级校验 native/Java 常量一致）。
+自测：`tools/pnp-selftest/ControllerCombinationSelfTest.java`（23 项：默认双 kit、四模式回退、运行期策略、native/Java 常量一致）。
 
 ---
 
@@ -589,10 +603,12 @@ G4 OpenXR      SIMPLE_CONTROLLER 纳入 oculus/touch binding → ALVR 拿到 gri
 
 - 默认要求 6DoF：`use_kit = sixDofCapable || trackingRequested`（§4.1），能力探测自启 worker。
 - 头回退：kit worker 启动失败 → `position_tracking=false` → USB-IMU 3DoF。
-- 手柄回退：用户模式决定初始布局（§3.13）；kit 布局下手柄建不出 → `android_prober.c` fall through 到 CF20 + 手机（§4.2）。
+- 手柄回退：**默认永远左右双 6DoF**；用户模式只是回退策略，仅在 kit 缺席时决定回退布局（§3.13）；
+  kit 布局下手柄建不出 → `android_prober.c` fall through 到 CF20 + 手机（§4.2）。
 - **门槛**：相机权限未授予时 `sixDofCapable()` 直接 false，即使插着 kit 也回退 3DoF。排障先看 `CV10_6DOF_PROBE`。
-- **运行期切换限制**：模式在会话启动时读取，切换模式需重开会话（不是热切换）；手柄运行中掉线只会变灰，
-  不会在本会话内自动换成手机。这是用户确认的取舍（启动期选择 + 自动回退）。
+- **运行期切换限制**：模式在会话启动时读取，切换模式需重开会话（不是热切换）。kit 手运行中掉线时不会
+  在本会话内换成手机设备，而是走 Java 四级位姿回退（SDK→PnP→手 IMU→头锚合成 grip），手柄保持可见、
+  不消失（§3.5）。这是用户 2026-12-07 确认的取舍——避免预建备用 CF20（BLE 单例）与 role 热切换的回归风险。
 
 ### 6.3 端到端伪造数据验证（`tools/pnp-selftest/ControllerRecognitionSelfTest.java`）
 
