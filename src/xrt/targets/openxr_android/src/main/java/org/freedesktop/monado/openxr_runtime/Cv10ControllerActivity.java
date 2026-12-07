@@ -115,6 +115,21 @@ public class Cv10ControllerActivity extends Activity {
         probeStatus.setTextIsSelectable(true);
         layout.addView(probeStatus);
         if (!probeMode()) addSimulationControls(layout);
+
+        // Controller combination: cycles through the four modes. Applied on the
+        // next OpenXR session start (the prober reads it then). Hidden in probe mode.
+        if (!probeMode()) {
+            TextView controllerMode = new TextView(this);
+            controllerMode.setTextIsSelectable(true);
+            addButton(layout, "控制器组合 · Controller combination", () -> {
+                int next = (Cv10ControllerConfig.mode(this) + 1) % (Cv10ControllerLayout.MODE_PHONE_CF20 + 1);
+                Cv10ControllerConfig.save(this, next);
+                refreshControllerMode(controllerMode);
+            });
+            layout.addView(controllerMode);
+            refreshControllerMode(controllerMode);
+        }
+
         addButton(layout, "Huawei 6DoF Kit · 定位交互套件",
                 () -> startActivity(new Intent(this, Cv10KitActivity.class)));
     }
@@ -195,6 +210,12 @@ public class Cv10ControllerActivity extends Activity {
         super.onResume();
         refreshSimulationStatus();
         refreshPositionStatus();
+    }
+
+    private void refreshControllerMode(TextView view) {
+        int mode = Cv10ControllerConfig.mode(this);
+        view.setText("当前 · Current: " + Cv10ControllerLayout.label(mode) +
+                "\n（下次启动 OpenXR 会话生效 · applies on next session start）");
     }
 
     private void useFixedPosition(SharedPreferences prefs, Cv10OneShotCalibration.Position position) {

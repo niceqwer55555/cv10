@@ -124,6 +124,36 @@ cv10_kit_six_dof_capable(void)
 	return capable;
 }
 
+int
+cv10_controller_layout(bool kit_capable)
+{
+	JavaVM *vm = (JavaVM *)android_globals_get_vm();
+	jobject context = android_globals_get_context();
+	JNIEnv *env = NULL;
+	if (!vm || !context) return CV10_LAYOUT_PHONE_CF20;
+	bool attached = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED;
+	if (attached && (*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return CV10_LAYOUT_PHONE_CF20;
+	int layout = CV10_LAYOUT_PHONE_CF20;
+	if (env && (*env)->PushLocalFrame(env, 16) == JNI_OK) {
+		jclass cls = cv10_load_java_class(env, context, CV10_CONTROLLER_CONFIG);
+		if (!jni_error(env) && cls) {
+			jmethodID method = (*env)->GetStaticMethodID(env, cls, "controllerLayout",
+			                                             "(Landroid/content/Context;Z)I");
+			if (method) {
+				int result = (*env)->CallStaticIntMethod(env, cls, method, context, (jboolean)kit_capable);
+				if (!jni_error(env) && result >= CV10_LAYOUT_KIT_PAIR && result <= CV10_LAYOUT_PHONE_CF20) {
+					layout = result;
+				}
+			}
+			if (jni_error(env)) layout = CV10_LAYOUT_PHONE_CF20;
+		}
+		(*env)->PopLocalFrame(env, NULL);
+	}
+	if (env) jni_error(env);
+	if (attached) (*vm)->DetachCurrentThread(vm);
+	return layout;
+}
+
 static void *
 cv10_kit_worker(void *ptr)
 {

@@ -76,6 +76,11 @@ javac -d /tmp/phone3dof \
   tools/pnp-selftest/Phone3DofBindingSelfTest.java
 java -cp /tmp/phone3dof org.freedesktop.monado.openxr_runtime.Phone3DofBindingSelfTest
 
+# 控制器组合 + 自动回退自测（4 种模式，含 native/Java 常量一致性，无需真机）
+javac -d /tmp/combo \
+  "$SRC/Cv10ControllerLayout.java" tools/pnp-selftest/ControllerCombinationSelfTest.java
+java -cp /tmp/combo org.freedesktop.monado.openxr_runtime.ControllerCombinationSelfTest
+
 # 双目立体 PnP 自测（Cv10KitStereoPnp，无 Android 依赖，可直接编译运行）
 javac -d /tmp/stereo \
   "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" "$SRC/Cv10KitStereoPnp.java" \

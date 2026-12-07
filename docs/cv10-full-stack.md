@@ -423,8 +423,31 @@ hid_motion3 198108 样本：trigger 旧死区 nonzero = 0 / 198108
 
 **回归**：StereoPnp 40/40、StereoDepthTestData PASS、GyroDeadband 18/18、VioFusion 25/25、
 PnP 5/5、P3P 2/2、OpticalAssignment 22/22、StereoDepthToggle 2/2、Motion4DepthFollow 3/3、
-ControllerRecognition 21/21；True6DoF 14/20（既有 arm-model 位姿基线，与输入链无关，rc.110–114
+ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 arm-model 位姿基线，与输入链无关，rc.110–114
 的位姿改动带来 12→14）。
+
+### 3.13 控制器组合配置与自动回退（2026-12-07）
+
+设置页「控制器组合 · Controller combination」按钮循环切换四种模式，写入
+`cv10_controller` 的 `controller_mode`（SharedPreferences），**下次启动 OpenXR 会话生效**：
+
+| 模式 | 值 | kit 可用 | kit 不可用（自动回退） |
+|---|---|---|---|
+| 自动 Auto（默认） | 0 | 左右 6DoF | 手机 + CF20 |
+| 左右 6DoF | 1 | 左右 6DoF | 手机 + CF20 |
+| 6DoF 单手 + 手机 | 2 | 右手 kit + 左手手机 | 手机 + CF20 |
+| 手机 + 3DoF 手柄 | 3 | 手机 + CF20（显式强制，不受 kit 影响） | 手机 + CF20 |
+
+三层结构，决策只有一份：
+
+- `Cv10ControllerLayout.resolve(mode, kitCapable)`（纯 Java，无 Android 依赖）是唯一决策点。
+- `Cv10ControllerConfig.controllerLayout(Context, boolean)` 是 JNI 入口；native prober 把它**已经探测到的
+  头部 kit 能力**传进来，避免重复跑有副作用的 `sixDofCapable()`。
+- `android_prober.c` 按返回的 `LAYOUT_*` 创建设备；kit 布局下若手柄实际创建失败，仍在运行时
+  fall through 到手机 + CF20（双保险）。
+
+日志：`CV10 controller layout: <0|1|2> (kitCapable=<0|1>)`，回退时 `CV10 kit controllers unavailable, falling back to phone + CF20.`。
+自测：`tools/pnp-selftest/ControllerCombinationSelfTest.java`（19 项，源码级校验 native/Java 常量一致）。
 
 ---
 
@@ -442,19 +465,26 @@ u_tracking_origin_init(..., XRT_TRACKING_TYPE_EXTERNAL_SLAM, "Huawei CV10 locato
 ```
 日志：`CV10 tracking path: 6DoF locator kit / 3DoF USB-IMU fallback (sixDofCapable=…, trackingRequested=…)`。
 
-### 4.2 Prober 手柄枚举（`android_prober.c:78-102`）——回退点
+### 4.2 Prober 手柄枚举（`android_prober.c`）——回退点
 
 ```c
-if (head.position_tracking) {                 // 头是 6DoF
-    left  = cv10_kit_controller_create(origin, false);
+int layout = cv10_controller_layout(kit_capable);  // JNI → Java resolve(mode, kitCapable)
+if (layout == KIT_PAIR || layout == KIT_ONE_PHONE) {
     right = cv10_kit_controller_create(origin, true);
-    if (left || right) return count;           // 建出任一只 → 用 6DoF 左右手柄
-    // fall through: 6DoF 手柄都建不出 → 回退 3DoF
+    if (layout == KIT_PAIR) {
+        left = cv10_kit_controller_create(origin, false);
+        if (left || right) return count;             // 建出任一只 → 用 kit 手柄
+    } else if (right) {                              // 右手 kit + 左手手机
+        ... phone + buttons; return count;
+    }
+    // kit 建不出 → fall through 回退 3DoF
 }
 cf20  = cv10_controller_create(head, false);   // 3DoF CF20
 phone = cv10_controller_create(head, true);    // 3DoF 手机
 buttons = cv10_phone_buttons_create(head);     // 手机附加按键设备
 ```
+
+模式与回退决策见 §3.13；`LAYOUT_*` 常量定义在 `cv10_device.h`，与 Java 侧一一对应。
 
 ### 4.3 JNI 轮询与 tracked 判定（`cv10_controller.c`）
 
@@ -559,8 +589,10 @@ G4 OpenXR      SIMPLE_CONTROLLER 纳入 oculus/touch binding → ALVR 拿到 gri
 
 - 默认要求 6DoF：`use_kit = sixDofCapable || trackingRequested`（§4.1），能力探测自启 worker。
 - 头回退：kit worker 启动失败 → `position_tracking=false` → USB-IMU 3DoF。
-- 手柄回退：6DoF 手柄建不出 → `android_prober.c` fall through 到 CF20 + 手机（§4.2）。
+- 手柄回退：用户模式决定初始布局（§3.13）；kit 布局下手柄建不出 → `android_prober.c` fall through 到 CF20 + 手机（§4.2）。
 - **门槛**：相机权限未授予时 `sixDofCapable()` 直接 false，即使插着 kit 也回退 3DoF。排障先看 `CV10_6DOF_PROBE`。
+- **运行期切换限制**：模式在会话启动时读取，切换模式需重开会话（不是热切换）；手柄运行中掉线只会变灰，
+  不会在本会话内自动换成手机。这是用户确认的取舍（启动期选择 + 自动回退）。
 
 ### 6.3 端到端伪造数据验证（`tools/pnp-selftest/ControllerRecognitionSelfTest.java`）
 
