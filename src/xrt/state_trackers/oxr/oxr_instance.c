@@ -222,7 +222,11 @@ apply_quirks(struct oxr_logger *log, struct oxr_instance *inst, const XrInstance
 	inst->quirks.no_texture_source_alpha = false;
 	inst->quirks.no_usage_bit_validation_in_create_swapchain = false;
 	inst->quirks.no_layer_flags_bit_validation = false;
-	inst->quirks.alvr_cv10_phone_grip = strcmp("ALVR Client", create_info->applicationInfo.applicationName) == 0;
+	// Match every ALVR build, not just the exact "ALVR Client" name: the 3DoF phone
+	// controller and the 6DoF kit hands both need the Touch-profile -> native input
+	// mappings under this quirk. Generic and forked clients have used "ALVR Client",
+	// "ALVR" and version-suffixed names across releases.
+	inst->quirks.alvr_cv10_phone_grip = starts_with("ALVR", create_info->applicationInfo.applicationName);
 
 	if (starts_with("UnrealEngine", inst->appinfo.detected.engine.name) && //
 	    inst->appinfo.detected.engine.major == 4 &&                        //

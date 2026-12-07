@@ -70,6 +70,12 @@ javac -d /tmp/recog \
   "$SRC/Cv10KitReport.java" tools/pnp-selftest/ControllerRecognitionSelfTest.java
 java -cp /tmp/recog org.freedesktop.monado.openxr_runtime.ControllerRecognitionSelfTest
 
+# 3DoF 回退 + 手机/CF20 绑定自测（通用 ALVR 的 Touch profile，无需真机）
+javac -d /tmp/phone3dof \
+  src/xrt/auxiliary/android/src/main/java/org/freedesktop/monado/auxiliary/Cv10ControllerActions.java \
+  tools/pnp-selftest/Phone3DofBindingSelfTest.java
+java -cp /tmp/phone3dof org.freedesktop.monado.openxr_runtime.Phone3DofBindingSelfTest
+
 # 双目立体 PnP 自测（Cv10KitStereoPnp，无 Android 依赖，可直接编译运行）
 javac -d /tmp/stereo \
   "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" "$SRC/Cv10KitStereoPnp.java" \

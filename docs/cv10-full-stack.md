@@ -511,6 +511,26 @@ const bool cv10 = cv10_phone
 > 修复前 `cv10` 不含 `SIMPLE_CONTROLLER`，kit 手柄的 grip/aim 全落 "No rebinding or fallback"，
 > ALVR 拿不到已解析 space → 手柄不 locate。对应 commit `64441d3`。
 
+**3DoF 与手机/CF20 绑定（同一套 Touch profile）**：
+
+没有套件时 prober 走 3DoF 分支，公布 CF20（右手）、手机（左手）和手机副手按键设备。
+通用 ALVR 只建议 `oculus/touch_controller`，所以这条链路的兼容点在
+`oxr_resolver_for_bindings.c` 和 `oxr_instance.c`：
+
+- 三类设备（`CV10_PHONE` / `HUAWEI_CONTROLLER` / `SIMPLE_CONTROLLER`）的
+  `TOUCH_GRIP_POSE`、`TOUCH_AIM_POSE` 都映射回设备实际提供的
+  `SIMPLE_GRIP_POSE` / `SIMPLE_AIM_POSE`；否则 `INPUT NOT IN CACHE`，action 不激活。
+- 手机的 ALVR grip 再映射到 `CV10_PHONE_ALVR_GRIP_POSE`（Quest 2 模型尖端俯仰修正）。
+  判定用绑定路径后缀 `/input/grip/pose`，不再依赖 ALVR 的 action 名（不同版本会改）。
+- ALVR quirk 从精确匹配 `"ALVR Client"` 放宽为前缀 `"ALVR"`，覆盖通用版、专版和
+  带版本后缀的客户端名。
+- 手机/CF20 的按键位（`values[20] | values[21]`）与 native `CV10_ACTION_*`
+  一一对应；摇杆/pad 走 `TOUCH_THUMBSTICK`，扳机走 `TOUCH_TRIGGER_VALUE`。
+- 3DoF 手臂模型只置 `POSITION_VALID`，不伪造 `POSITION_TRACKED`；ALVR 用
+  `POSITION_VALID` 判定位姿可用，因此手机/CF20 在 3DoF 下仍能 locate。
+
+回归测试：`tools/pnp-selftest/Phone3DofBindingSelfTest.java`（16 项，无需真机）。
+
 ---
 
 ## 6. 手柄识别串联链（AI 排障核心）

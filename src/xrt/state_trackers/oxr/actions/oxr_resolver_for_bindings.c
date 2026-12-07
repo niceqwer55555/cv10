@@ -227,6 +227,18 @@ find_matching_dpad(const struct oxr_dpad_entry *dpad_entry,
 	return false;
 }
 
+static bool
+binding_point_path_ends_with(const struct oxr_binding_point *binding_point, const char *suffix)
+{
+	if (binding_point == NULL || binding_point->templ == NULL || binding_point->templ->path == NULL) {
+		return false;
+	}
+	const char *path = binding_point->templ->path;
+	const size_t path_len = strlen(path);
+	const size_t suffix_len = strlen(suffix);
+	return path_len >= suffix_len && strcmp(path + path_len - suffix_len, suffix) == 0;
+}
+
 static void
 append_resolved_input(struct oxr_logger *log,
                       struct oxr_sink_logger *slog,
@@ -291,9 +303,12 @@ append_resolved_input(struct oxr_logger *log,
 		default: break;
 		}
 	}
+	// The ALVR phone grip uses a different pose than the launcher's Simple grip: ALVR
+	// renders the Quest 2 model and needs its tip pitch inverted. Match the binding path
+	// instead of the action name, which ALVR has changed between releases.
 	if (log->inst != NULL && log->inst->quirks.alvr_cv10_phone_grip &&
 	    dev->name == XRT_DEVICE_CV10_PHONE && source_input == XRT_INPUT_TOUCH_GRIP_POSE &&
-	    (strcmp(action_name, "left_grip_pose") == 0 || strcmp(action_name, "right_grip_pose") == 0)) {
+	    binding_point_path_ends_with(binding_point, "/input/grip/pose")) {
 		target_name = XRT_INPUT_CV10_PHONE_ALVR_GRIP_POSE;
 	}
 
