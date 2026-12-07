@@ -443,7 +443,13 @@ public final class Cv10KitTrackingService extends Service
             t.posXRight = property("debug.cv10.pos_x_r", 0f);
             t.posYRight = property("debug.cv10.pos_y_r", 0f);
             t.posZRight = property("debug.cv10.pos_z_r", 0f);
-            t.lockPosition = "1".equals(systemProperty("debug.cv10.lock_position").trim());
+            // Default is position-locked (fixed to the arm, following the headset); only an
+            // explicit property overrides it. An empty property used to evaluate to false here,
+            // contradicting the field default and silently re-enabling camera-driven translation.
+            String lockPosProp = systemProperty("debug.cv10.lock_position").trim();
+            if (!lockPosProp.isEmpty()) {
+                t.lockPosition = "1".equals(lockPosProp);
+            }
             try {
                 t.recenterEpoch = Long.parseLong(systemProperty("debug.cv10.recenter").trim());
             } catch (Throwable ignored) {
@@ -3332,8 +3338,13 @@ public final class Cv10KitTrackingService extends Service
                 // optical base from when the handle was close to the glasses then parked the
                 // controller against the face forever. With no camera frames for >1 s, fall
                 // back to the fixed arm-length anchor instead.
-                if (lastCameraFrameNs != 0L
-                        && System.nanoTime() - lastCameraFrameNs > 1_000_000_000L) {
+                // With position lock requested, ignore any latched optical fix entirely: the
+                // user wants the controller pinned to the head-relative arm grip (fixed to the
+                // arm, following the headset). A stale opticalBase would otherwise take priority
+                // in the basePos selection below and leave the hand parked at an arbitrary
+                // world point instead of following the view.
+                if (cameraStale || (lastCameraFrameNs != 0L
+                        && System.nanoTime() - lastCameraFrameNs > 1_000_000_000L)) {
                     opticalBase = null;
                 }
                 float[] worldAnchor = right ? gripAnchorRight : gripAnchorLeft;
