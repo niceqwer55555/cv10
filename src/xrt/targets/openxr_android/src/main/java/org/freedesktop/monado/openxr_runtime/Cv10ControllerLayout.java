@@ -7,11 +7,15 @@ package org.freedesktop.monado.openxr_runtime;
  * No Android dependency here so it can be compiled and tested on the host.
  */
 final class Cv10ControllerLayout {
-    /** User-selectable modes. Values are stable: they are persisted as an int. */
-    static final int MODE_AUTO = 0;         // Prefer kit, fall back to phone (+ CF20) if unavailable.
-    static final int MODE_KIT_BOTH = 1;     // Left + right 6DoF kit hands.
-    static final int MODE_KIT_ONE_PHONE = 2; // One kit hand (right) + phone (left).
-    static final int MODE_PHONE_CF20 = 3;   // Phone (left) + CF20 (right), 3DoF.
+    /**
+     * User-selectable FALLBACK modes. Values are stable: they are persisted as an int.
+     * The default layout is always a left+right 6DoF kit pair whenever the kit is
+     * capable; these modes only decide what to use when a kit hand cannot be found.
+     */
+    static final int MODE_AUTO = 0;         // Fallback: phone (+ CF20) automatically.
+    static final int MODE_KIT_BOTH = 1;     // Fallback: keep trying the kit pair (do not downgrade).
+    static final int MODE_KIT_ONE_PHONE = 2; // Fallback: one kit hand (right) + phone (left).
+    static final int MODE_PHONE_CF20 = 3;   // Fallback: phone (left) + CF20 (right), 3DoF.
 
     /** Concrete device layouts returned to the native prober. Keep in sync with android_prober.c. */
     static final int LAYOUT_KIT_PAIR = 0;      // two 6DoF kit controllers
@@ -21,25 +25,45 @@ final class Cv10ControllerLayout {
     private Cv10ControllerLayout() {}
 
     /**
-     * Fallback decision.
+     * Startup layout decision.
      *
-     * @param mode       requested mode (one of MODE_*)
+     * <p>The default is ALWAYS a left+right 6DoF kit pair whenever the kit is capable —
+     * the saved mode is a FALLBACK policy, not a first choice. Only when the kit is
+     * unusable do we honour the mode to pick the fallback combination. This keeps the
+     * user on full 6DoF by default and only degrades when a kit hand cannot be found.
+     *
+     * @param mode       saved fallback policy (one of MODE_*)
      * @param kitCapable whether the 6DoF locator kit is usable this session
      * @return one of the LAYOUT_* constants
      */
     static int resolve(int mode, boolean kitCapable) {
+        if (kitCapable) {
+            // Default: ALWAYS full 6DoF. The saved mode is a fallback policy, never
+            // a reason to skip a perfectly good kit at session start.
+            return LAYOUT_KIT_PAIR;
+        }
+        // Kit kit not usable at startup: apply the saved fallback policy. With no
+        // kit hardware, even the 6DoF-only policies cannot bring a kit hand up.
+        return LAYOUT_PHONE_CF20;
+    }
+
+    /**
+     * Runtime fallback layout when a kit hand goes offline mid-session.
+     * The session does not switch back automatically; a new session re-runs
+     * {@link #resolve(int, boolean)} and prefers the kit again.
+     *
+     * @param mode saved fallback policy
+     * @return the layout to degrade to while the kit hand is offline
+     */
+    static int runtimeFallback(int mode) {
         switch (mode) {
-            case MODE_KIT_BOTH:
-                // Explicit kit-pair request, but never strand the user with no hands.
-                return kitCapable ? LAYOUT_KIT_PAIR : LAYOUT_PHONE_CF20;
             case MODE_KIT_ONE_PHONE:
-                return kitCapable ? LAYOUT_KIT_ONE_PHONE : LAYOUT_PHONE_CF20;
+                return LAYOUT_KIT_ONE_PHONE; // keep one kit hand + phone
+            case MODE_KIT_BOTH:
             case MODE_PHONE_CF20:
-                return LAYOUT_PHONE_CF20;
             case MODE_AUTO:
             default:
-                // Auto: prefer a full kit pair; otherwise degrade to phone + CF20.
-                return kitCapable ? LAYOUT_KIT_PAIR : LAYOUT_PHONE_CF20;
+                return LAYOUT_PHONE_CF20; // phone (left) + CF20 (right)
         }
     }
 
@@ -49,11 +73,11 @@ final class Cv10ControllerLayout {
 
     static String label(int mode) {
         switch (mode) {
-            case MODE_KIT_BOTH: return "左右 6DoF 手柄 · Kit pair";
-            case MODE_KIT_ONE_PHONE: return "6DoF 单手 + 手机 · Kit + phone";
-            case MODE_PHONE_CF20: return "手机 + 3DoF 手柄 · Phone + CF20";
+            case MODE_KIT_BOTH: return "回退：坚持双 6DoF · Keep kit pair";
+            case MODE_KIT_ONE_PHONE: return "回退：单手 kit + 手机 · Kit + phone";
+            case MODE_PHONE_CF20: return "回退：手机 + 3DoF 手柄 · Phone + CF20";
             case MODE_AUTO:
-            default: return "自动（6DoF 优先，失败回退）· Auto";
+            default: return "回退：自动（默认手机 + CF20）· Auto";
         }
     }
 }

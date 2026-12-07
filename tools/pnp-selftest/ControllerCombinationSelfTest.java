@@ -40,21 +40,21 @@ public final class ControllerCombinationSelfTest {
     public static void main(String[] args) throws Exception {
         System.out.println("=== CV10 controller combination self-test ===");
 
-        System.out.println("\n[decision matrix: kit capable]");
+        System.out.println("\n[default is ALWAYS kit pair when kit is capable — mode is a fallback policy]");
         eq("AUTO + kit -> kit pair",
                 Cv10ControllerLayout.resolve(Cv10ControllerLayout.MODE_AUTO, true),
                 Cv10ControllerLayout.LAYOUT_KIT_PAIR);
         eq("KIT_BOTH + kit -> kit pair",
                 Cv10ControllerLayout.resolve(Cv10ControllerLayout.MODE_KIT_BOTH, true),
                 Cv10ControllerLayout.LAYOUT_KIT_PAIR);
-        eq("KIT_ONE_PHONE + kit -> kit+phone",
+        eq("KIT_ONE_PHONE + kit -> kit pair (NOT kit+phone)",
                 Cv10ControllerLayout.resolve(Cv10ControllerLayout.MODE_KIT_ONE_PHONE, true),
-                Cv10ControllerLayout.LAYOUT_KIT_ONE_PHONE);
-        eq("PHONE_CF20 + kit -> phone+CF20 (explicit override)",
+                Cv10ControllerLayout.LAYOUT_KIT_PAIR);
+        eq("PHONE_CF20 + kit -> kit pair (mode no longer forces 3DoF)",
                 Cv10ControllerLayout.resolve(Cv10ControllerLayout.MODE_PHONE_CF20, true),
-                Cv10ControllerLayout.LAYOUT_PHONE_CF20);
+                Cv10ControllerLayout.LAYOUT_KIT_PAIR);
 
-        System.out.println("\n[decision matrix: kit unavailable -> auto fallback]");
+        System.out.println("\n[startup: kit unavailable -> phone+CF20 for every mode]");
         eq("AUTO + no kit -> phone+CF20",
                 Cv10ControllerLayout.resolve(Cv10ControllerLayout.MODE_AUTO, false),
                 Cv10ControllerLayout.LAYOUT_PHONE_CF20);
@@ -66,6 +66,20 @@ public final class ControllerCombinationSelfTest {
                 Cv10ControllerLayout.LAYOUT_PHONE_CF20);
         eq("PHONE_CF20 + no kit -> phone+CF20",
                 Cv10ControllerLayout.resolve(Cv10ControllerLayout.MODE_PHONE_CF20, false),
+                Cv10ControllerLayout.LAYOUT_PHONE_CF20);
+
+        System.out.println("\n[runtime fallback policy when a kit hand goes offline]");
+        eq("AUTO offline -> phone+CF20",
+                Cv10ControllerLayout.runtimeFallback(Cv10ControllerLayout.MODE_AUTO),
+                Cv10ControllerLayout.LAYOUT_PHONE_CF20);
+        eq("PHONE_CF20 offline -> phone+CF20",
+                Cv10ControllerLayout.runtimeFallback(Cv10ControllerLayout.MODE_PHONE_CF20),
+                Cv10ControllerLayout.LAYOUT_PHONE_CF20);
+        eq("KIT_ONE_PHONE offline -> kit+phone (keep surviving kit hand)",
+                Cv10ControllerLayout.runtimeFallback(Cv10ControllerLayout.MODE_KIT_ONE_PHONE),
+                Cv10ControllerLayout.LAYOUT_KIT_ONE_PHONE);
+        eq("KIT_BOTH offline -> phone+CF20 (no 6DoF-only fallback possible)",
+                Cv10ControllerLayout.runtimeFallback(Cv10ControllerLayout.MODE_KIT_BOTH),
                 Cv10ControllerLayout.LAYOUT_PHONE_CF20);
 
         System.out.println("\n[input validation]");
