@@ -90,13 +90,14 @@ enum cv10_kit_input
 #define CV10_KIT_TOUCH_STICK 0x04u
 #define CV10_KIT_TOUCH_TRIGGER 0x10u
 #define CV10_KIT_TOUCH_CONFIRM 0x40u
-// The physical trigger on this kit is a contact sensor: the raw HID capture shows the 0x19
-// analog field staying at zero while record 0x22 bit0 (gripTouch) toggles with every pull.
-// readHand() packs that bit above the touch byte.
-#define CV10_KIT_TOUCH_GRIP 0x100u
+// CV10_KIT_TOUCH_TRIGGER (0x21 bit4) is the real trigger contact. Record 0x22 bit0 is a
+// grip/contact state that the motion3/motion4 captures hold high for 34-44% of a session, so
+// it must not be used as the trigger (that pinned ALVR's trigger on). It is still packed above
+// the touch byte by readHand() for diagnostics only.
 // Trigger and grip arrive normalized to 0..1 by Cv10KitTrackingService.kitAnalog(), which also
-// removes the resting noise measured in the calibration captures (trigger 0..75, grip 0..100 in
-// 25 * sample units). ALVR forwards the scalar straight to SteamVR, so a 0..1 value is needed.
+// removes the resting offsets measured in the calibration captures. The raw field is a small
+// short (0..4) scaled by 25, so the usable span is 0..100; ALVR forwards the scalar straight to
+// SteamVR, so a 0..1 value is needed.
 // The stick rests slightly below the SDK's calibrated center (about -0.08 in the -1..1 range),
 // and ALVR forwards the axes without filtering. A radial deadzone keeps that offset from
 // drifting games while the rescale keeps the remaining travel linear up to full deflection.
@@ -439,11 +440,14 @@ kit_update_inputs_locked(struct cv10_controller *d, bool fresh)
 	const bool back = (buttons & CV10_KIT_BUTTON_BACK) != 0;
 	const bool home = (buttons & CV10_KIT_BUTTON_HOME) != 0;
 	const bool stick_click = (buttons & CV10_KIT_BUTTON_STICK_CLICK) != 0;
-	const bool trigger_contact = (touches & (CV10_KIT_TOUCH_TRIGGER | CV10_KIT_TOUCH_GRIP)) != 0;
-	float trigger_value = fresh ? fminf(fmaxf(d->kit_trigger, 0.0f), 1.0f) : 0.0f;
-	if (fresh && trigger_contact) trigger_value = 1.0f;
+	// 0x22 bit0 (gripTouch) is a grip/contact state, not the trigger: the motion3/motion4 HID
+	// captures keep it high for 34-44% of a normal session. Driving the analog trigger to 1.0
+	// from it therefore pinned ALVR's trigger on. Trust the 0x19 analog travel (normalized in
+	// kitAnalog) and use the real 0x21 bit4 contact for trigger/touch.
+	const bool trigger_contact = (touches & CV10_KIT_TOUCH_TRIGGER) != 0;
+	const float trigger_value = fresh ? fminf(fmaxf(d->kit_trigger, 0.0f), 1.0f) : 0.0f;
 	const float grip_value = fresh ? fminf(fmaxf(d->kit_grip, 0.0f), 1.0f) : 0.0f;
-	const bool trigger = trigger_value > 0.0f;
+	const bool trigger = trigger_value > 0.0f || (fresh && trigger_contact);
 	float sx = fresh ? d->kit_stick_x * 2.0f - 1.0f : 0.0f;
 	float sy = fresh ? d->kit_stick_y * 2.0f - 1.0f : 0.0f;
 	// OpenXR requires thumbstick components in [-1, 1]. Clamp first, then apply a radial

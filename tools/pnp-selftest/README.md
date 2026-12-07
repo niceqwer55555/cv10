@@ -110,6 +110,21 @@ java -cp /tmp/realcap org.freedesktop.monado.openxr_runtime.RealCaptureStereoTes
 # 扫 motion4 的 534 对真机帧求深度轨迹，断言深度非锁死（跨度 > 0.15m）。
 # 结果：238/534 帧解出，深度 0.157-0.853m（跨度 0.697m），3/3 PASS。
 # 详见 Motion4DepthFollowTest.result.txt
+
+# ALVR 扳机/抓取死区回归（KitAnalogSelfTest，读真机 HID + 反射真实 kitAnalog）
+# 真机 HID 的 trigger/grip 原始 short 只有 0..4（×25 = 0..100），旧死区 100/500 把全部
+# 有效值吃掉，trigger/squeeze 恒 0；而上游用 0x22 bit0(gripTouch，motion3/4 中 34-44%
+# 时间为 1) 伪造扳机又导致常按。本测试断言：旧死区全 0、新死区有真实行程、握柄不误抓、
+# gripTouch 常高不触发。
+javac -d /tmp/kit \
+  $(find /tmp/cv10-stub -name '*.java') \
+  "$SRC/Cv10KitReport.java" "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" \
+  "$SRC/Cv10KitCalibration.java" "$SRC/Cv10KitPosePredictor.java" "$SRC/Cv10KitArmModel.java" \
+  "$SRC/Cv10KitVioFusion.java" "$SRC/Cv10KitHandClassifier.java" "$SRC/Cv10KitStereoPnp.java" \
+  "$SRC/Cv10KitTrackingService.java" tools/pnp-selftest/KitAnalogSelfTest.java
+java -cp /tmp/kit org.freedesktop.monado.openxr_runtime.KitAnalogSelfTest captures/6dof-20261206
+# 结果：7/7 PASS（旧死区 0/234680 非零；新死区 517 非零/447 满；gripTouch 73450 样本 0 误触发）。
+# 详见 KitAnalogSelfTest.result.txt
 ```
 
 **真 6DoF 自测（True6DoFSelfTest）** 需要一套最小 Android stub 才能编译（因为要驱动真实的

@@ -202,15 +202,24 @@ public final class Cv10KitTrackingService extends Service
     private static long lastRecenterEpoch;
     // Highest trigger/grip samples seen per hand. The HID's full-press range is undocumented
     // (kit-6dof-protocol.md marks it as unsampled), so normalize against the largest value
-    // observed: before the first hard pull this behaves like the old digital press, and after
-    // it the analog travel is linear without needing a factory calibration.
-    private static volatile float leftTriggerPeak, rightTriggerPeak;
-    private static volatile float leftGripPeak, rightGripPeak;
-    // Raw HID units (25 * signed sample). Resting noise measured 0..75 for the trigger and
-    // 0..100 for the grip, so these thresholds sit safely above it. The trigger full-press
-    // direction is not documented; kitAnalog() uses the magnitude so either polarity works.
-    private static final float KIT_TRIGGER_DEADZONE = 100f;
-    private static final float KIT_GRIP_DEADZONE = 500f;
+    // observed. Start at the measured full scale instead of zero: the raw field is a small
+    // short (0..4) scaled by 25, so a rising peak from 0 made the first touch read as a full
+    // press. 100 = 4 raw steps, the value every full pull reaches in the device captures.
+    private static final float KIT_ANALOG_FULL_SCALE = 100f;
+    private static volatile float leftTriggerPeak = KIT_ANALOG_FULL_SCALE, rightTriggerPeak = KIT_ANALOG_FULL_SCALE;
+    private static volatile float leftGripPeak = KIT_ANALOG_FULL_SCALE, rightGripPeak = KIT_ANALOG_FULL_SCALE;
+    // Raw HID units (25 * signed sample). The device captures show trigger/grip only ever take
+    // 0..4 raw steps (= 0..100) and that the old 100/500 deadzones sat at or above the whole
+    // range, so trigger and squeeze were permanently 0 over USB -- ALVR saw no pull at all.
+    // The value must therefore be scaled to the real 0..100 span:
+    //   trigger: one raw step of deadzone drops the 0/1 resting jitter but keeps the travel.
+    //   grip:    raw 3 is the resting grip of a hand merely holding the handle (motion4 holds
+    //            it at 3 for the whole capture); raw 4 is the real squeeze. Threshold above 3
+    //            so a held controller does not read as squeezed, at the cost of the 1..3 steps
+    //            which are only ever seen mid-squeeze and still reach 4 at the end.
+    // The trigger full-press direction is not documented; kitAnalog() uses the magnitude.
+    private static final float KIT_TRIGGER_DEADZONE = 25f;
+    private static final float KIT_GRIP_DEADZONE = 75f;
     private static long lastKitInputLogNs;
     // Full-pose calibration: the first valid pose of each hand (captured after the gravity and
     // yaw alignment) defines the standard orientation the render model is drawn in — pointing
@@ -3533,9 +3542,10 @@ public final class Cv10KitTrackingService extends Service
             out[12] = input.data.stickX;
             out[13] = tune.stickYInvert ? 1f - input.data.stickY : input.data.stickY;
             out[14] = input.data.buttons;
-            // The kit's physical trigger is reported by the grip-touch contact (record 0x22
-            // bit0), not by the 0x19 analog field, which stays at zero in the raw captures.
-            // Pack it above the 0x21 touch byte so native can treat it as the trigger contact.
+            // 0x22 bit0 is a grip/contact state, not the trigger: in the motion3/motion4
+            // captures (pushing the hand back and forth, no trigger press) it stays high for
+            // 34-44% of the samples. Pack it for diagnostics but do NOT let native turn it
+            // into a trigger. The analog trigger now reaches native through out[10].
             out[15] = input.data.touches | (input.data.gripTouch << 8);
         }
         if (tracked) {

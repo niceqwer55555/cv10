@@ -382,6 +382,52 @@ StereoDepthToggle 2/2、Motion4DepthFollow 3/3。
 
 ---
 
+### 3.12 ALVR 扳机/抓取永久为 0 的修复（2026-12-07，rc.115）
+
+**现象**：ALVR/SteamVR 能识别 kit 手柄、位姿可用，但**扳机（trigger）和抓取（squeeze）没有
+任何输入**；随后上游 `2cd9804` 用 record `0x22` bit0（gripTouch）伪造扳机后，又变成**扳机常按**。
+
+**根因（真机 HID 数据直接证明）**：`Cv10KitReport.Hand` 把 `0x19`/`0x1b` 读成
+`25 * short`，而真机捕获里 short **只取 0..4**（0/25/50/75/100），即整个可用量程是 **0..100**。
+但 `Cv10KitTrackingService` 的死区写成了 `KIT_TRIGGER_DEADZONE = 100`、`KIT_GRIP_DEADZONE = 500`
+——**等于或高于满量程**，`kitAnalog()` 的 `if (raw <= deadzone) return 0` 把每一个样本都吃掉，
+trigger/squeeze 在整段捕获里输出恒 0：
+
+```
+hid_motion  117340 样本：trigger 旧死区 nonzero = 0 / 117340
+hid_motion3 198108 样本：trigger 旧死区 nonzero = 0 / 198108
+（grip 同理，旧死区 500 从未被越过）
+```
+
+上游误把"0x19 一直是 0"当成固件不报扳机，改用 `0x22` bit0。但 `motion3`/`motion4`（用户只是
+前后推拉、并未按扳机）里该位 **34–44% 时间为 1**，把它驱动成 `trigger=1.0` 只会让扳机长期按下。
+
+**修复**：
+- `KIT_TRIGGER_DEADZONE: 100 → 25`（1 个原始步进，去掉 0/1 静息抖动，保留模拟行程）；
+- `KIT_GRIP_DEADZONE: 500 → 75`（3 个原始步进：raw 3 是"只是握着柄"的静息档，`motion4` 左手
+  整段停在 3；raw 4 才是真正发力抓握，所以阈值放在 3 之上，避免握持被当成抓取）；
+- trigger/grip 的 peak 初值由 0 改为已知满量程 `100`，否则第一次轻触会被当作满按（`span=raw-deadzone`
+  从 0 起算直接返回 1.0）；
+- 原生 `kit_update_inputs_locked()` 不再用 `0x100`(gripTouch) 强制 `trigger_value=1.0`，只用
+  `0x19` 模拟量 + 真实触点 `0x21` bit4；`trigger` 布尔改为 `value>0 || contact`。
+
+**真机数据验证**（`KitAnalogSelfTest`，7/7 PASS，喂 `captures/6dof-20261206` 的真实 HID）：
+
+| 检查 | 结果 |
+|---|---|
+| 旧死区（100/500）在全部真机样本上输出 0 | 0 / 234680 非零（复现 bug） |
+| 新 trigger 死区产生非零 + 满量程 + 中间行程 | 517 非零、447 满、有 0.33/0.67 档 |
+| 只是握柄（raw≤3）不报抓取 | `motion4` 155588 样本 0 误报 |
+| 真实发力抓握（raw=4）达到满量程 | 2091 样本 |
+| gripTouch 常高不伪造扳机 | 73450 样本 0 误触发 |
+
+**回归**：StereoPnp 40/40、StereoDepthTestData PASS、GyroDeadband 18/18、VioFusion 25/25、
+PnP 5/5、P3P 2/2、OpticalAssignment 22/22、StereoDepthToggle 2/2、Motion4DepthFollow 3/3、
+ControllerRecognition 21/21；True6DoF 14/20（既有 arm-model 位姿基线，与输入链无关，rc.110–114
+的位姿改动带来 12→14）。
+
+---
+
 ## 4. Native 驱动层（Monado C）
 
 ### 4.1 设备创建与默认 6DoF 判定（`cv10_device.c`）

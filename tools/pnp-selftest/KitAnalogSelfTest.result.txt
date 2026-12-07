@@ -1,0 +1,16 @@
+=== KitAnalogSelfTest (real HID captures) ===
+motion=117340 samples, motion3=198108, motion4=155876
+PASS  old deadzones (100/500) output 0 for every real sample
+  old-deadzone nonzero outputs: 0 / 234680
+PASS  new trigger deadzone produces nonzero values on a real pull
+PASS  new trigger deadzone reaches full scale
+PASS  new trigger deadzone keeps partial travel (analog, not digital)
+  new-trigger nonzero=517 full=447 partial=true
+PASS  a hand merely holding the handle (raw<=3) is not reported as squeezed
+  motion4 resting-grip samples=155588 wrongly-squeezed=0
+PASS  a real squeeze (raw step 4) reaches full squeeze
+  full-squeeze samples=2091
+PASS  gripTouch-high samples do not force the trigger on
+  gripTouch-high samples=73450 falsely triggered=0
+
+=== RESULT: passed=7 failed=0 ===
