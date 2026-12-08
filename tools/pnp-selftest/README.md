@@ -219,6 +219,24 @@ java -cp /tmp/src6dof org.freedesktop.monado.openxr_runtime.True6DoFSourceTest
   T2 3m SLAM 头位置漂移不进入位姿（0.0000m）、T3 位姿随曝光头四元数旋转（90° yaw）。
 - **4/4 通过**。与 `CameraDriftEndToEndSelfTest` 合起来构成"源头→发布"的完整真 6DoF 证据链。
 
+**CameraAcquireDriftSelfTest**（摄像头介入时序，反射驱动真实 `readHand()` + `fuseHandOptical()`，需 stub）
+复现原始 bug 报告"先无摄像头，把手柄放入摄像头后漂移"：
+```bash
+SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
+STUB=( $(find /tmp/cv10-stub -name '*.java' | sort) )
+CORE=( "$SRC/Cv10KitReport.java" "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" \
+  "$SRC/Cv10KitCalibration.java" "$SRC/Cv10KitPosePredictor.java" "$SRC/Cv10KitArmModel.java" \
+  "$SRC/Cv10KitVioFusion.java" "$SRC/Cv10KitHandClassifier.java" "$SRC/Cv10KitStereoPnp.java" \
+  "$SRC/Cv10KitOpticalAnchor.java" "$SRC/Cv10KitTrackingService.java" )
+javac -d /tmp/acq "${STUB[@]}" "${CORE[@]}" tools/pnp-selftest/CameraAcquireDriftSelfTest.java
+java -cp /tmp/acq org.freedesktop.monado.openxr_runtime.CameraAcquireDriftSelfTest
+```
+- 覆盖四阶段：A 无摄像头（头锁 Y=1.38）→ B 手柄进入摄像头，平滑收敛到光学位姿 Y≈-0.21
+  （单帧最大位移 0.043m，无瞬移）→ C 手柄静止于视野内、SLAM 头位置漂移 2.4m，位姿漂移
+  **0.0000m** → D 手部真实平移 +0.25m 被跟随 0.236m（仍是真 6DoF）。
+- **4/4 通过**。注意：测试每帧调用 `vio.predict()` 模拟运行期 `updateHand()` 的高频 IMU 路径——
+  否则卡尔曼 P 矩阵会收缩到 0、增益归零、滤波器冻结，手移动无法跟随（这是仿真正确性要求，非产品 bug）。
+
 **GyroDeadbandSelfTest**（手柄漂移修复，纯 JVM，无 Android 依赖）验证原厂
 `VrPoseState::predictPose` 抗漂移外推：
 ```bash

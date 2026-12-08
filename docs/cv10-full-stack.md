@@ -529,6 +529,17 @@ ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 a
 - T3 头偏航 90°（渐进）→ 固化世界点随曝光四元数旋转 0.15 m（证明光学位姿确实消费头朝向）。
 两份测试合起来构成"PnP 源头 → readHand 发布"的完整真 6DoF 证据链。
 
+**摄像头介入时序验证**：`tools/pnp-selftest/CameraAcquireDriftSelfTest.java` **4/4**。直接复现
+原始 bug 场景"先无摄像头，手柄放入摄像头后漂移"，驱动真实 `readHand()` + `fuseHandOptical()`：
+- A 无摄像头：控制器走头锁臂部锚点（Y=1.38）；
+- B 手柄进入摄像头：光学位姿首次 latch，低通平滑收敛到光学目标（Y≈-0.21），单帧最大位移
+  0.043 m，**无介入瞬移**；
+- C 手柄静止于视野内、SLAM 头位置漂移 2.4 m：发布位姿漂移 **0.0000 m**（介入后不漂移）；
+- D 手部真实平移 +0.25 m：跟随 0.236 m（介入后仍是真 6DoF）。
+排障要点：介入瞬间从臂部位置 (Y=1.38) 滑到光学位姿 (Y=-0.22) 是 `publishedPos` 的低通收敛
+（tau=0.45 s，约 1.3 s 走完），**不是 SLAM 漂移**；测试每帧须调 `vio.predict()` 模拟运行期
+`updateHand()` 的高频 IMU 路径，否则卡尔曼 P 收缩到 0、增益归零、滤波器冻结（仿真要求）。
+
 **开关**：`debug.cv10.lock_position`（默认 0 / 真 6DoF；`=1` 头锁）、`cv10.use_arm_model`、
 `cv10.vio_fusion`。排障看 `CV10_HAND_POSE` 的 `source`：`+OPTICAL` = 真 6DoF 光学位姿；
 `+ARM` = 头锁/臂模型回退。
