@@ -463,6 +463,35 @@ ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 a
 日志：`CV10 controller layout: <0|1|2> (kitCapable=<0|1>)`，回退时 `CV10 kit controllers unavailable, falling back to phone + CF20.`。
 自测：`tools/pnp-selftest/ControllerCombinationSelfTest.java`（23 项：默认双 kit、四模式回退、运行期策略、native/Java 常量一致）。
 
+### 3.14 摄像头介入漂移修复：曝光时刻头姿态锚定（2026-12-08）
+
+**现象**：摄像头/SLAM 介入前手柄稳定；介入后（视觉位姿开始输出）手柄在世界里持续缓慢滑动。
+
+**根因**（`fuseHandOptical` → `pnpToHmd`）：相机在曝光时刻 `t_e` 拍到手柄的相机系坐标
+`camP = R(Q(t_e))⁻¹·(P_hand − P_head)`，但旧代码：
+1. 用 `System.nanoTime()` 的**当前**头姿态 `Q(now)` 去旋转 `camP`——`now` 比曝光晚几十 ms，
+   头在这段时间转过的角度被错误地当成手部位移（每帧约 1 cm @0.5 rad/s/60 ms）；
+2. 还把**当前 SLAM 头位置** `P_head(now)` 加进世界位置，而 `zero` 是首帧锁定的——
+   SLAM 一启动其位置估计收敛/漂移，这个差值直接传导到手柄。
+
+两者叠加，仿真中静止手柄 2.4 s 漂 **71.7 cm**。
+
+**修复**（`Cv10KitOpticalAnchor.java`，纯 Java）：
+- 相机系点用 **曝光时刻**头四元数 `headQuatAtExposure(nowNs)`（从 native 每渲染帧喂入的
+  `headQuat[]` 历史按时间戳取，不用 SLAM `latest`）旋转进相对世界系：`R(Q(t_e))·camP = P_hand − P_head`；
+- **不加** SLAM 头位置，因此其漂移无法进入；
+- 首帧锁定 zero，之后发布 `grip + (rotated − zero)`；`grip` 仍是 latch 的一次性世界锚点。
+- 另有单帧光学位移 > 0.40 m 的瞬移守卫；VIO 高频 IMU 融合层保持不变。
+
+物理上：世界静止的手柄其 `camP` 随头偏航反向变化，用同一曝光姿态旋回后恒定 → 零漂移；
+手相对头的真实移动仍被跟踪；走路的头相对锚点由既有 arm-model/`cameraStale` 路径负责，不在本修复范围。
+
+**验证**：`tools/pnp-selftest/OpticalDriftSelfTest.java` **8/8**（纯 JVM，物理仿真）：
+- T1 复现旧路径 2.4 s 漂 71.7 cm；T2 新路径漂 0.000 cm（头偏航 0.6 rad/s + SLAM 位置漂移 0.02 m/s）；
+- T3 真实 8 cm 手动被跟随；T4 光学位移瞬移被拒绝；T5 深度重映射夹在 0.22–0.55 m；T6 reset 清 latch。
+- 回归：VioFusion 25/25、GyroDeadband 18/18、ControllerCombination 23/23、Phone3Dof 16/16、ControllerRecognition 21/21。
+- 诊断：`CV10_POS_DIAG` 现打印 `cam=` / `headQ=` / `grip=` / `target=` / `cur=` / `jump=`；排障看 `jump` 与 `headQ` 是否随头转同步。
+
 ---
 
 ## 4. Native 驱动层（Monado C）

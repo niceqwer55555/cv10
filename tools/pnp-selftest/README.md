@@ -175,6 +175,18 @@ java -cp /tmp/vio org.freedesktop.monado.openxr_runtime.VioFusionSelfTest
   （x=½at²、v=at）、低质量光学更新只轻推、NaN 输入拒绝且状态不被污染、跳钟忽略、reset。
 - **24/24 通过**，结果见下方与 full-stack 文档。
 
+**OpticalDriftSelfTest**（摄像头介入漂移修复，纯 JVM，无 Android 依赖）用物理仿真复现并
+验证修复：世界静止手柄 + 头偏航 + SLAM 位置漂移下，旧 `pnpToHmd`（当前姿态 + SLAM 位置）
+2.4 s 漂 71.7 cm；新 `Cv10KitOpticalAnchor`（曝光时刻姿态、不加头位置）零漂移。
+```bash
+SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
+javac -d /tmp/optdrift "$SRC/Cv10KitOpticalAnchor.java" \
+  tools/pnp-selftest/OpticalDriftSelfTest.java
+java -cp /tmp/optdrift org.freedesktop.monado.openxr_runtime.OpticalDriftSelfTest
+```
+- 覆盖：旧路径漂移复现、曝光锚定零漂移、真实手动跟随、光学位移瞬移拒绝、深度重映射边界、reset。
+- **8/8 通过**。
+
 **GyroDeadbandSelfTest**（手柄漂移修复，纯 JVM，无 Android 依赖）验证原厂
 `VrPoseState::predictPose` 抗漂移外推：
 ```bash
@@ -241,6 +253,8 @@ java -cp /tmp/gyro org.freedesktop.monado.openxr_runtime.GyroDeadbandSelfTest
 - `Cv10KitHandClassifier.java`（源码在 `src/.../openxr_runtime/`）— AI 光斑视觉左右分类：rig 残差比 + 位置先验，可注入 TFLite 模型，与 HID 分段交叉校验
 - `Cv10KitVioFusion.java`（源码在 `src/.../openxr_runtime/`）— 轻量 VIO：IMU 世界系加速度预测 + 光学位姿按质量校正的 6 状态 ESKF
 - `Cv10KitPosePredictor.java`（源码在 `src/.../openxr_runtime/`）— 原厂 predictPose 抗漂移外推：0.004 rad 静止死区 + 角度封顶，防手柄静止朝向漂移
+- `Cv10KitOpticalAnchor.java`（源码在 `src/.../openxr_runtime/`）— 摄像头介入漂移修复：用曝光时刻头姿态旋相机系点、不加 SLAM 头位置，首帧锁 zero
 - `VioFusionSelfTest.java` — 视觉分类 + VIO 融合 JVM 自测（24 断言）
+- `OpticalDriftSelfTest.java` — 摄像头介入漂移 JVM 自测（8 断言，物理仿真 71.7 cm→0）
 - `GyroDeadbandSelfTest.java` — 抗漂移外推 JVM 自测（18 断言，含 300 帧零漂移复现）
 - `PnpSelfTest.java` / `P3pSelfTest.java` / `HandImuSelfTest.java` — JVM 可运行自测

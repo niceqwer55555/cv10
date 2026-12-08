@@ -98,14 +98,17 @@ public final class Cv10KitTrackingService extends Service
     private static final Cv10KitVioFusion leftVio = new Cv10KitVioFusion();
     private static final Cv10KitVioFusion rightVio = new Cv10KitVioFusion();
     private static volatile TimedPose vioLeftPose, vioRightPose;
+    // Anti-drift optical anchoring: rotate each camera-frame hand fix by the head pose at the
+    // CAMERA EXPOSURE time (not "now") into a relative world frame, never adding SLAM's drifting
+    // head position. Stops the controller sliding once visual SLAM kicks in (see
+    // Cv10KitOpticalAnchor and tools/pnp-selftest/OpticalDriftSelfTest.java).
+    private static final Cv10KitOpticalAnchor leftOpticalAnchor = new Cv10KitOpticalAnchor();
+    private static final Cv10KitOpticalAnchor rightOpticalAnchor = new Cv10KitOpticalAnchor();
     // Orientation-only arm geometry (port of the native CF20 arm model): derives a stable wrist
     // position from head + hand rotation, with no optical input and no IMU double integration.
     // cv10.use_arm_model=0 restores the raw VIO/PnP translation.
     private static final Cv10KitArmModel leftArm = new Cv10KitArmModel();
     private static final Cv10KitArmModel rightArm = new Cv10KitArmModel();
-    // First optical position per hand = zero point. Optical motion is measured relative to it
-    // and added to the world-space grip baseline so the two hands stay properly separated.
-    private static volatile float[] opticalZeroLeft, opticalZeroRight;
     // World-space grip anchor, captured ONCE per session. syntheticGripPose() is head-locked
     // (it rotates the grip offset by the current head orientation), so calling it every frame
     // made the controllers follow head yaw instead of staying put in the world. Latch it.
@@ -947,6 +950,38 @@ public final class Cv10KitTrackingService extends Service
         }
         if (best < 0 || now - headTimeNs[best] > 2 * STALE_NS) return new float[] {0, 0, 0, 0, 0, 0, 1};
         return new float[] {0, 0, 0, headQuat[4 * best], headQuat[4 * best + 1],
+                headQuat[4 * best + 2], headQuat[4 * best + 3]};
+    }
+
+    /**
+     * Head orientation at a specific measurement time, from the native render-frame quaternion
+     * history. Unlike headPoseAt() this NEVER returns the fresh SLAM "latest" pose and never
+     * uses its (drifting) position — it is strictly the closest orientation sampled at/before
+     * {@code atNs}, which is what a camera frame exposed at that instant must be rotated by.
+     * Falls back to the oldest available sample if the history has not caught up yet, and to
+     * identity if there is no history at all.
+     */
+    private static float[] headQuatAtExposure(long atNs) {
+        int best = -1;
+        long bestGap = Long.MAX_VALUE;
+        for (int i = 0; i < HEAD_HISTORY; i++) {
+            long time = headTimeNs[i];
+            if (time == 0 || time > atNs) continue; // only use poses sampled at or before exposure
+            long gap = atNs - time;
+            if (gap < bestGap) { bestGap = gap; best = i; }
+        }
+        if (best < 0) {
+            // History may lag the first frame slightly; nearest sample overall is better than
+            // identity (which would mis-rotate the very first optical fix).
+            for (int i = 0; i < HEAD_HISTORY; i++) {
+                long time = headTimeNs[i];
+                if (time == 0) continue;
+                long gap = Math.abs(time - atNs);
+                if (gap < bestGap) { bestGap = gap; best = i; }
+            }
+        }
+        if (best < 0) return new float[] {0, 0, 0, 1};
+        return new float[] {headQuat[4 * best], headQuat[4 * best + 1],
                 headQuat[4 * best + 2], headQuat[4 * best + 3]};
     }
 
@@ -2792,7 +2827,6 @@ public final class Cv10KitTrackingService extends Service
     private static void fuseHandOptical(Cv10KitPnp.Pose pnp, boolean right, long nowNs) {
         if (pnp == null) return;
         Cv10KitVioFusion vio = right ? rightVio : leftVio;
-        Cv10KitReport.HmdPose optical = pnpToHmd(pnp);
         double total = Math.max(1, pnp.pairs);
         // inlier ratio alone is not enough: a fit can have 5/5 inliers yet a bad 20 px RMS and
         // yank the fused position, which shows up as a jump while the hand is held still.
@@ -2801,30 +2835,27 @@ public final class Cv10KitTrackingService extends Service
         double rmsFactor = 1.0 / (1.0 + Math.max(0, pnp.rmsPixels - 2.0) / 3.0);
         double quality = Math.max(0.02, Math.min(1.0, inlierRatio * rmsFactor));
         if (right) lastOpticalQualityRight = (float) quality; else lastOpticalQualityLeft = (float) quality;
-        // World-space grip is the ANCHOR for this hand (left/right separated by +/-0.22 m,
-        // grip z=-0.28). The PnP absolute position is measured from a camera on the headset
-        // shell and has no trustworthy world frame — using it directly put both hands near the
-        // face centre and they overlapped. Instead: record the FIRST optical position as a zero
-        // point, and treat subsequent optical motion RELATIVE to that zero as hand translation
-        // on top of the grip anchor. This keeps left/right separation AND tracks real motion.
-        // Latch the world-space grip anchor ONCE. Calling syntheticGripPose() per frame would
-        // re-rotate the grip by the current head yaw (head-locked), so the controllers would
-        // follow the head instead of remaining fixed in world space.
+        // Camera-frame hand point (depth remapped into a plausible grip range) and the head
+        // orientation at the CAMERA EXPOSURE time. Rotating the two together into a relative
+        // world frame cancels head yaw, and never adding SLAM's head position removes the
+        // position drift that used to drag the controller once visual SLAM engaged.
+        // See Cv10KitOpticalAnchor + OpticalDriftSelfTest (old path drifted 72 cm in 2.4 s).
+        float[] camPoint = Cv10KitOpticalAnchor.cameraPointFromPnp(pnp.t);
+        float[] headQ = headQuatAtExposure(nowNs);
+        // World-space grip is the ANCHOR (left/right separated by +/-0.20 m). Latch ONCE:
+        // syntheticGripPose() is head-locked, so recomputing it would make the controller
+        // follow head yaw. The anchor supplies the absolute offset; the optical delta supplies
+        // real translation on top of it.
         float[] grip = right ? gripAnchorRight : gripAnchorLeft;
         if (grip == null) {
             Cv10KitReport.HmdPose g = syntheticGripPose(right);
             grip = new float[] {g.x, g.y, g.z};
             if (right) gripAnchorRight = grip; else gripAnchorLeft = grip;
         }
-        float[] zero = right ? opticalZeroRight : opticalZeroLeft;
-        if (zero == null) {
-            if (right) opticalZeroRight = new float[] {optical.x, optical.y, optical.z};
-            else opticalZeroLeft = new float[] {optical.x, optical.y, optical.z};
-            zero = right ? opticalZeroRight : opticalZeroLeft;
-        }
-        float targetX = grip[0] + (optical.x - zero[0]);
-        float targetY = grip[1] + (optical.y - zero[1]);
-        float targetZ = grip[2] + (optical.z - zero[2]);
+        Cv10KitOpticalAnchor anchor = right ? rightOpticalAnchor : leftOpticalAnchor;
+        anchor.setGrip(grip);
+        float[] target = anchor.observe(camPoint, headQ);
+        float targetX = target[0], targetY = target[1], targetZ = target[2];
         double[] cur = vio.position();
         // Runaway guard: if the IMU integrator ever diverged (e.g. the controller clock bug
         // injected a huge dt/accel before it was classified broken), the position can hit the
@@ -2848,8 +2879,9 @@ public final class Cv10KitTrackingService extends Service
             lastPosDiagNs = posDiagNs;
             Log.i("CV10_POS_DIAG", (right ? "R" : "L") +
                     String.format(java.util.Locale.ROOT,
-                    " optical=(%.3f,%.3f,%.3f) zero=(%.3f,%.3f,%.3f) grip=(%.3f,%.3f,%.3f) target=(%.3f,%.3f,%.3f) cur=(%.3f,%.3f,%.3f) jump=%.3f q=%.2f acc=%b",
-                    optical.x, optical.y, optical.z, zero[0], zero[1], zero[2],
+                    " cam=(%.3f,%.3f,%.3f) headQ=(%.3f,%.3f,%.3f,%.3f) grip=(%.3f,%.3f,%.3f) target=(%.3f,%.3f,%.3f) cur=(%.3f,%.3f,%.3f) jump=%.3f q=%.2f acc=%b",
+                    camPoint[0], camPoint[1], camPoint[2],
+                    headQ[0], headQ[1], headQ[2], headQ[3],
                     grip[0], grip[1], grip[2], targetX, targetY, targetZ,
                     cur[0], cur[1], cur[2], jump, quality, jump < 0.15));
         }
@@ -2860,10 +2892,11 @@ public final class Cv10KitTrackingService extends Service
         }
         double[] fused = vio.position();
         // Rotation stays the hand's IMU orientation (set later in readHand); here we only carry
-        // the fused translation in a synthetic pose, matching the existing pnpToHmd contract.
+        // the fused translation in a synthetic pose. Orientation uses the exposure-time head
+        // quaternion (the frame the optics were solved in), matching the translation's frame.
         Cv10KitReport.HmdPose pose = Cv10KitReport.HmdPose.synthetic(
                 (float) fused[0], (float) fused[1], (float) fused[2],
-                new float[] {optical.qx, optical.qy, optical.qz, optical.qw});
+                new float[] {headQ[0], headQ[1], headQ[2], headQ[3]});
         TimedPose sample = new TimedPose(nowNs, pose);
         if (right) { pnpRightPose = sample; vioRightPose = sample; }
         else { pnpLeftPose = sample; vioLeftPose = sample; }
@@ -3608,7 +3641,8 @@ public final class Cv10KitTrackingService extends Service
                 vioLeftPose = vioRightPose = null;
                 leftVio.reset();
                 rightVio.reset();
-                opticalZeroLeft = opticalZeroRight = null;
+                leftOpticalAnchor.reset();
+                rightOpticalAnchor.reset();
                 gripAnchorLeft = gripAnchorRight = null;
                 leftAnchorFromOther = rightAnchorFromOther = false;
                 armWristZeroLeft = armWristZeroRight = null;
