@@ -521,6 +521,14 @@ ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 a
 - 回归全绿：OpticalDrift 8/8、Gyro 18/18、VioFusion 25/25、ControllerCombination 23/23、
   StereoDepthToggle 2/2、OpticalAssignment 22/22。
 
+**源头级补测**：`tools/pnp-selftest/True6DoFSourceTest.java` **4/4**。端到端测试是直接注入
+`pnpRightPose`，跳过了相机→PnP→位姿这一段；本测试反射驱动真实的 `fuseHandOptical()`，
+从 PnP 观测出发验证源头本身：
+- T1 相机系手平移 +0.25 m → 世界位姿平移 0.226 m（跟随物理位移，确证是真 6DoF 而非头锁）；
+- T2 注入 3 m SLAM 头位置漂移 → 位姿位移 0.0000 m（`headQuatAtExposure` 只取四元数、不叠头位置）；
+- T3 头偏航 90°（渐进）→ 固化世界点随曝光四元数旋转 0.15 m（证明光学位姿确实消费头朝向）。
+两份测试合起来构成"PnP 源头 → readHand 发布"的完整真 6DoF 证据链。
+
 **开关**：`debug.cv10.lock_position`（默认 0 / 真 6DoF；`=1` 头锁）、`cv10.use_arm_model`、
 `cv10.vio_fusion`。排障看 `CV10_HAND_POSE` 的 `source`：`+OPTICAL` = 真 6DoF 光学位姿；
 `+ARM` = 头锁/臂模型回退。

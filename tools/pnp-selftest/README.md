@@ -203,6 +203,22 @@ java -cp /tmp/e2e org.freedesktop.monado.openxr_runtime.CameraDriftEndToEndSelfT
   头锁模式下转头带动手（对比组）。
 - **4/4 通过**（T1–T4）。stub 目录由主文档的 Android stub 步骤生成。
 
+**True6DoFSourceTest**（源头级真 6DoF，反射驱动真实 `fuseHandOptical()`，需 stub）补上端到端
+测试的直接注入盲点——从 PnP 观测出发验证相机链路本身确实编码了真 6DoF：
+```bash
+SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
+STUB=( $(find /tmp/cv10-stub -name '*.java' | sort) )
+CORE=( "$SRC/Cv10KitReport.java" "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" \
+  "$SRC/Cv10KitCalibration.java" "$SRC/Cv10KitPosePredictor.java" "$SRC/Cv10KitArmModel.java" \
+  "$SRC/Cv10KitVioFusion.java" "$SRC/Cv10KitHandClassifier.java" "$SRC/Cv10KitStereoPnp.java" \
+  "$SRC/Cv10KitOpticalAnchor.java" "$SRC/Cv10KitTrackingService.java" )
+javac -d /tmp/src6dof "${STUB[@]}" "${CORE[@]}" tools/pnp-selftest/True6DoFSourceTest.java
+java -cp /tmp/src6dof org.freedesktop.monado.openxr_runtime.True6DoFSourceTest
+```
+- 覆盖：T1 相机系手位移被编码成世界 6DoF 位移（+0.25m 输入 → 0.226m 输出，非头锁）、
+  T2 3m SLAM 头位置漂移不进入位姿（0.0000m）、T3 位姿随曝光头四元数旋转（90° yaw）。
+- **4/4 通过**。与 `CameraDriftEndToEndSelfTest` 合起来构成"源头→发布"的完整真 6DoF 证据链。
+
 **GyroDeadbandSelfTest**（手柄漂移修复，纯 JVM，无 Android 依赖）验证原厂
 `VrPoseState::predictPose` 抗漂移外推：
 ```bash
