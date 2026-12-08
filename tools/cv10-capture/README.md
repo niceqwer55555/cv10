@@ -93,6 +93,33 @@ python tools/cv10-capture/autotune.py captures/<stamp> --apply --serial 192.168.
 调参结果会打印“静态段位置抖动”；如果采集期间手柄没有静止 2 秒以上，会明确告警，
 避免拿运动噪声当调参依据（此时只用深度序列校准）。
 
+## 一键自动诊断（推荐先跑）
+
+[auto-debug.ps1](auto-debug.ps1) 把“启动会话 → 采集 → 判定”合成一条命令，不需要人看眼镜：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\cv10-capture\auto-debug.ps1 `
+  -Serial 192.168.43.50:5555 -Seconds 30
+```
+
+没有活动会话时脚本会自动用 `am start` 打开 hello_xr；采集时临时把
+`debug.cv10.pose_log_ms` 设为 100 ms，让 [drift_check.py](drift_check.py) 有足够样本
+量化“静止时是否漂移”，结束后恢复 2 s。退出码 0/1 可直接用于自动回归。
+
+`drift_check.py` 只读 `logcat.txt`，输出 `drift.json`，重点指标：
+
+| 指标 | 含义 |
+|---|---|
+| shared-ring | 单环画面里两只手拿到同一个环的比例（左右手互抢，主要漂移源） |
+| jumps | 相邻样本（≤0.5 s）位移超过 8 cm 的次数 |
+| source flaps | 同一只手在光学/回退之间切换的次数（归属不稳） |
+| depth range | 每手光学深度极差（锁深失效会变大） |
+| overhead | 非光学样本位于头顶上方的比例（悬空） |
+| optical ratio | 每手实际拿到光学的样本占比（太低说明环不在视野） |
+
+`-Apply` 会扫描 `ring_radius / depth_window / track_gap_ms` 组合并按 drift 分数取最优；
+采集期间请把两只手柄都静止放在定位器视野内，否则运动本身会被计入 path。
+
 ## 无人调参闭环
 
 ```powershell

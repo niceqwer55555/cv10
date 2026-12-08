@@ -97,7 +97,12 @@ final class Cv10KitBlobDetector implements AutoCloseable {
     static Cv10KitBlobDetector create(Context context) {
         Cv10KitBlobDetector detector = new Cv10KitBlobDetector();
         try {
-            detector.interpreter = new Interpreter(loadModel(context));
+            // TFLite defaults to a single CPU thread. This detector runs on every camera frame
+            // (~70 Hz), so spread its convolutions over several big cores instead of pinning
+            // one core alongside the ALVR client's decoder/renderer.
+            Interpreter.Options options = new Interpreter.Options();
+            options.setNumThreads(4);
+            detector.interpreter = new Interpreter(loadModel(context), options);
             return detector;
         } catch (Throwable failure) {
             Log.w(TAG, "blob detector unavailable: " + failure);

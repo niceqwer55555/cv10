@@ -4,6 +4,7 @@
 # without rebuilding or restarting. Position offsets are in metres in the published
 # head/world frame; orientation offsets are model-local degrees.
 import subprocess
+import time
 import tkinter as tk
 import traceback
 import faulthandler
@@ -76,6 +77,7 @@ class Tuner:
         ttk.Button(buttons, text="读取当前", command=self.read_current).pack(side="left", padx=3)
         ttk.Button(buttons, text="位置归零", command=self.reset_position).pack(side="left", padx=3)
         ttk.Button(buttons, text="方向归零", command=self.reset_orientation).pack(side="left", padx=3)
+        ttk.Button(buttons, text="回中", command=self.recenter).pack(side="left", padx=3)
         ttk.Button(buttons, text="输出参数", command=self.dump_values).pack(side="left", padx=3)
         ttk.Label(buttons, text="外参").pack(side="left", padx=(12, 2))
         self.extrinsic = ttk.Combobox(buttons, width=4, values=["0", "1", "2"], state="readonly")
@@ -202,6 +204,14 @@ class Tuner:
 
     def reset_orientation(self):
         self._set_all(ORIENTATION, 0.0)
+
+    def recenter(self):
+        # A fresh epoch makes the runtime re-align both hand yaws to the head forward.
+        value = str(int(time.time() * 1000))
+        self.pending["debug.cv10.recenter"] = self.adb_cmd(
+            "setprop", "debug.cv10.recenter", value)
+        self._schedule_flush()
+        self.status.configure(text="已发送回中")
 
     def dump_values(self):
         lines = ["adb shell " + " ".join(

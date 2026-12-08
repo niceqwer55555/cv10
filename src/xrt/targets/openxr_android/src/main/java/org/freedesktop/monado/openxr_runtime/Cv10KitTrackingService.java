@@ -261,6 +261,7 @@ public final class Cv10KitTrackingService extends Service
     private static long lastTuneNs;
     private static long lastOpticalDiagNs;
     private static long lastEllipseDiagNs;
+    private static long lastRingDiagNs;
     private static long lastAssignDiagNs;
     private static long lastBlobCapDiagNs;
     private static long lastStereoDepthDiagNs;
@@ -288,7 +289,7 @@ public final class Cv10KitTrackingService extends Service
     private static final float LINK_CELLS = 4.0f;
     // Two 16-LED rings fit within this budget. Above it the frame is room lighting noise,
     // and the exhaustive circle RANSAC would block the tracking worker (O(n^3)).
-    private static final int MAX_SPOT_BLOBS = 48;
+    private static final int MAX_SPOT_BLOBS = 56;
 
     /** Runtime-tunable parameters, reloaded every second from the debug.cv10.* properties. */
     private static final class Tunables {
@@ -1028,9 +1029,23 @@ public final class Cv10KitTrackingService extends Service
         java.util.ArrayList<RingFix> fixes = spotFrame
                 ? findEllipseRings(blobs, k, t)
                 : collectRings(blobs, k, t, mask, LINK_CELLS);
-        // Ellipse fitting needs a recognisable arc; on frames with too few spots fall back to
-        // the circle RANSAC so a barely visible ring can still produce a fix.
-        if (spotFrame && fixes.isEmpty()) fixes = findSpotRings(blobs, k, t);
+        // Ellipse fitting needs a recognisable arc. A controller at the edge of camera0 (the
+        // right hand, typically) shows only a clipped arc and the ellipse fit rejects it while
+        // the other hand already produced one fix, so the old "only when fixes is empty" circle
+        // fallback never ran for it and that hand stayed pinned to the arm model. Always run the
+        // circle RANSAC and append rings whose centre is not already covered.
+        if (spotFrame) {
+            for (RingFix candidate : findSpotRings(blobs, k, t)) {
+                boolean duplicate = false;
+                for (RingFix existing : fixes) {
+                    if (Math.hypot(candidate.u - existing.u, candidate.v - existing.v) < 24) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) fixes.add(candidate);
+            }
+        }
         int stereoFixes = 0;
         int ledStereoFixes = 0;
         Cv10KitStereoPnp.RelativePose rel = stereoRel;
@@ -1412,7 +1427,7 @@ public final class Cv10KitTrackingService extends Service
             CircleFit best = bestCircle(blobs, used);
             if (best == null) break;
             for (int i = 0; i < n; i++) if (best.inliers[i]) used[i] = true;
-            if (best.r < 12 || best.count < 5) continue;
+            if (best.r < 10 || best.count < 5) continue;
             // A ring seen edge-on projects as an ellipse: the circle fit uses the mean radius,
             // which is far smaller than the true diameter, so the depth is overestimated (the
             // right controller's r=34 px fix put it at 0.33 m while the same ring at r=68 px
@@ -1436,8 +1451,10 @@ public final class Cv10KitTrackingService extends Service
             // ~12 cm to the glasses; the tracked left ring sits at 0.13 m.
             if (z < 0.12f || z > 0.9f) continue;
             float u = (float) best.cx, v = (float) best.cy;
-            if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8
-                    || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) continue;
+            // Allow the fitted centre to sit just outside the image: a ring on the right hand
+            // is often clipped by camera0's right edge, and its true centre lies off-frame.
+            if (u < -32 || u > Cv10KitReport.CAMERA_WIDTH + 32
+                    || v < -32 || v > Cv10KitReport.CAMERA_HEIGHT + 32) continue;
             float x = (float) ((u - k.cx) / k.fx) * z;
             float y = (float) ((v - k.cy) / k.fy) * z;
             double roll = Math.toRadians(t.camRoll);
@@ -1476,7 +1493,7 @@ public final class Cv10KitTrackingService extends Service
                     double ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
                     double uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
                     double r = Math.hypot(ax - ux, ay - uy);
-                    if (r < 12 || r > 240) continue;
+                    if (r < 10 || r > 240) continue;
                     double tol = Math.max(2.0, 0.04 * r);
                     boolean[] in = new boolean[n];
                     int count = 0;
@@ -1507,11 +1524,12 @@ public final class Cv10KitTrackingService extends Service
                         double next = m + 1 < angles.size() ? angles.get(m + 1) : angles.get(0) + 2 * Math.PI;
                         largestGap = Math.max(largestGap, next - cur);
                     }
-                    // A partial arc has an ill-conditioned radius, but the cam1 view of a real
-                    // ring is often a short arc (the two cameras are 50 deg apart). Keep the
-                    // original 106 deg floor here so stereo can still pair them; the stereo
-                    // reprojection and depth checks below reject wrong pairs.
-                    if (2 * Math.PI - largestGap < Math.toRadians(106)) continue;
+                    // A controller held at the edge of the stereo FOV only shows a partial arc.
+                    // The old 106 deg floor rejected it outright, so that hand fell back to the
+                    // arm model (rotation only, position pinned). 50 deg still needs 5+ LEDs on
+                    // a coherent circle; the PnP/assignment and stereo reprojection gates below
+                    // reject wrong pairings.
+                    if (2 * Math.PI - largestGap < Math.toRadians(50)) continue;
                     if (best == null || count > best.count
                             || (count == best.count && rms < best.residual)) {
                         best = new CircleFit(ux, uy, r, rms, count, in);
@@ -1557,20 +1575,66 @@ public final class Cv10KitTrackingService extends Service
         }
         if (pts.size() < 5) return fixes;
         double focus = 0.5 * (k.fx + k.fy);
-        for (java.util.List<Cv10KitBlobDetector.Blob> group : splitRingClusters(pts)) {
+        java.util.List<java.util.List<Cv10KitBlobDetector.Blob>> groups = splitRingClusters(pts);
+        long ringDiagNs = System.nanoTime();
+        boolean ringDiag = ringDiagNs - lastRingDiagNs > 2_000_000_000L;
+        if (ringDiag) {
+            lastRingDiagNs = ringDiagNs;
+            StringBuilder sizes = new StringBuilder();
+            for (java.util.List<Cv10KitBlobDetector.Blob> g : groups) sizes.append(' ').append(g.size());
+            Log.i("CV10_RING_DIAG", "pts=" + pts.size() + " groups=" + groups.size() + " n=" + sizes);
+        }
+        for (java.util.List<Cv10KitBlobDetector.Blob> group : groups) {
             EllipseFit e = fitEllipse(group);
-            if (e == null) continue;
-            if (e.a < 20 || e.a > 200 || e.b / e.a < 0.3) continue;
+            if (e == null) {
+                if (ringDiag) {
+                    StringBuilder xs = new StringBuilder();
+                    for (Cv10KitBlobDetector.Blob b : group) {
+                        if (xs.length() > 0) xs.append(' ');
+                        xs.append(String.format(java.util.Locale.ROOT, "(%.0f,%.0f)",
+                                b.pixelX(), b.pixelY()));
+                    }
+                    Log.i("CV10_RING_DIAG", "fit=null n=" + group.size() + " " + xs);
+                }
+                continue;
+            }
+            // The CV10 ring is horizontal around the grip, so a naturally held controller
+            // projects it almost edge-on (b/a well below the old 0.3 floor, often ~0.1).
+            // Its major axis still gives the true depth, so accept thin ellipses down to 0.10
+            // and small far rings down to 12 px.
+            if (e.a < 12 || e.a > 200 || e.b / e.a < 0.10) {
+                if (ringDiag) {
+                    Log.i("CV10_RING_DIAG", String.format(java.util.Locale.ROOT,
+                            "reject ab n=%d center=(%.0f,%.0f) a=%.1f b=%.1f ratio=%.2f",
+                            group.size(), e.cx, e.cy, e.a, e.b, e.b / e.a));
+                }
+                continue;
+            }
             double gap = ellipseGapDeg(e, group);
             // A real ring's visible arc has one gap (the far side); a fit through points of
             // two different rings wraps the ellipse around the space between them and shows
-            // two or three large gaps instead.
-            if (gap > 150.0) continue;
+            // two or three large gaps instead. An edge-on ring clipped by the frame edge can
+            // leave only ~130 deg visible, so allow up to a 230 deg gap.
+            if (gap > 230.0) {
+                if (ringDiag) {
+                    Log.i("CV10_RING_DIAG", String.format(java.util.Locale.ROOT,
+                            "reject gap n=%d a=%.1f ratio=%.2f gap=%.0f",
+                            group.size(), e.a, e.b / e.a, gap));
+                }
+                continue;
+            }
             float z = (float) (focus * t.ringRadius * t.depthScale / e.a);
-            if (z < 0.10f || z > 0.9f) continue;
+            if (z < 0.10f || z > 1.1f) {
+                if (ringDiag) {
+                    Log.i("CV10_RING_DIAG", String.format(java.util.Locale.ROOT,
+                            "reject z n=%d a=%.1f z=%.3f focus=%.0f",
+                            group.size(), e.a, z, focus));
+                }
+                continue;
+            }
             float u = (float) e.cx, v = (float) e.cy;
-            if (u < 8 || u > Cv10KitReport.CAMERA_WIDTH - 8
-                    || v < 8 || v > Cv10KitReport.CAMERA_HEIGHT - 8) continue;
+            if (u < -32 || u > Cv10KitReport.CAMERA_WIDTH + 32
+                    || v < -32 || v > Cv10KitReport.CAMERA_HEIGHT + 32) continue;
             float x = (float) ((u - k.cx) / k.fx) * z;
             float y = (float) ((v - k.cy) / k.fy) * z;
             double roll = Math.toRadians(t.camRoll);
@@ -1726,7 +1790,8 @@ public final class Cv10KitTrackingService extends Service
         if (l1 <= 1e-12 || l2 <= 1e-12) return null;
         double a = Math.sqrt(-val / l1), b = Math.sqrt(-val / l2);
         if (a < b) { double tmp = a; a = b; b = tmp; }
-        if (!(a >= 15 && a <= 220) || b / a < 0.2) return null;
+        // Edge-on rings project with b/a near 0.1; requiring 0.2 rejected every natural grip.
+        if (!(a >= 12 && a <= 220) || b / a < 0.10) return null;
         if (cx < -60 || cx > 700 || cy < -60 || cy > 540) return null;
         double angle = 0.5 * Math.atan2(bq, 1 - cq);
         EllipseFit fit = new EllipseFit(cx, cy, a, b, angle, 0);
@@ -1973,6 +2038,15 @@ public final class Cv10KitTrackingService extends Service
         private float gxBias, gyBias, gzBias;
         private float lastAx, lastAy, lastAz;
         private int steadyFrames;
+        // Second, much faster bias path for the kit: a gyro that keeps reporting the SAME
+        // non-zero vector with essentially no variance, while the accelerometer reads pure
+        // gravity, is showing its zero-rate offset — a real hand never holds one exact rate
+        // for a fifth of a second. The slow steady-state EMA above only cancels ~90 % of it,
+        // and the leftover 0.005 rad/s is what still shows up as ~18 deg/min of yaw drift.
+        private float gyroMeanX, gyroMeanY, gyroMeanZ;
+        private float gyroDevAvg;
+        private int biasLockFrames;
+        private boolean biasLocked;
         // A controller that is powered off can keep streaming an unchanged IMU payload. The
         // HID arrival stays fresh, so inputFresh alone cannot detect it; integrating the frozen
         // gyro vector spins the controller. Track identical consecutive payloads instead.
@@ -2005,10 +2079,11 @@ public final class Cv10KitTrackingService extends Service
             if (nowDiag - gyroDiagNs > 500_000_000L) {
                 gyroDiagNs = nowDiag;
                 Log.i("CV10_GYRO_RAW", side + String.format(java.util.Locale.ROOT,
-                        " gyro=(%.3f,%.3f,%.3f) mag=%.3f acc=(%.2f,%.2f,%.2f) clock=%d",
+                        " gyro=(%.3f,%.3f,%.3f) mag=%.3f acc=(%.2f,%.2f,%.2f) bias=(%.4f,%.4f,%.4f) dev=%.4f lock=%d clock=%d",
                         sample.gx, sample.gy, sample.gz,
                         Math.sqrt(sample.gx * sample.gx + sample.gy * sample.gy + sample.gz * sample.gz),
-                        sample.ax, sample.ay, sample.az, sample.deviceNs));
+                        sample.ax, sample.ay, sample.az,
+                        gxBias, gyBias, gzBias, gyroDevAvg, biasLockFrames, sample.deviceNs));
             }
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
         }
@@ -2042,12 +2117,34 @@ public final class Cv10KitTrackingService extends Service
                     (ay-lastAy)*(ay-lastAy) + (az-lastAz)*(az-lastAz));
             lastAx = ax; lastAy = ay; lastAz = az;
             float gyroMag = (float) Math.sqrt(gx*gx + gy*gy + gz*gz);
+            // Constant-vector bias lock. Track how much the gyro wanders around its own
+            // running mean: near zero variance means the reading is a fixed offset, not motion.
+            float kMean = 0.02f;
+            gyroMeanX += kMean * (gx - gyroMeanX);
+            gyroMeanY += kMean * (gy - gyroMeanY);
+            gyroMeanZ += kMean * (gz - gyroMeanZ);
+            float dev = (Math.abs(gx - gyroMeanX) + Math.abs(gy - gyroMeanY)
+                    + Math.abs(gz - gyroMeanZ)) / 3f;
+            gyroDevAvg += kMean * (dev - gyroDevAvg);
+            boolean biasStill = accelIsGravity && gyroDevAvg < 0.004f && gyroMag < 0.06f;
+            biasLockFrames = biasStill ? Math.min(biasLockFrames + 1, 4000) : 0;
+            if (biasLockFrames >= 25) {
+                // ~0.12 s of a motionless, rock-steady reading: take the mean as the zero
+                // offset outright. The slow EMA above only nulls ~90 % of it, and the
+                // remaining 0.005 rad/s integrates into ~18 deg/min of visible yaw drift.
+                gxBias = gyroMeanX;
+                gyBias = gyroMeanY;
+                gzBias = gyroMeanZ;
+                if (!biasLocked) { biasLocked = true; }
+            } else if (!biasStill) {
+                biasLocked = false;
+            }
             // Huawei Gyro_Cali: sf_steady_detection + sf_update_gyro_offset. Only learn the
             // zero bias after a run of stationary frames, otherwise a slow hand motion is
             // mistaken for a constant bias and permanently tilts the orientation.
             boolean steady = Math.abs(norm - 9.80665f) < 0.4f && accDelta < 2.0f && gyroMag < 0.15f;
             steadyFrames = steady ? Math.min(steadyFrames + 1, 1000) : 0;
-            if (steadyFrames >= 40) {
+            if (steadyFrames >= 40 && biasLockFrames < 25) {
                 // Converge the zero bias quickly during the first ~0.2 s of stillness, then
                 // track it slowly. The old single 0.01 rate left a residual bias for many
                 // seconds of motion, which integrated into visible yaw drift.
@@ -2158,6 +2255,10 @@ public final class Cv10KitTrackingService extends Service
             x = 0; y = 0; z = 0; w = 1f; lastNs = 0;
             axWorld = ayWorld = azWorld = 0f;
             gxBias = gyBias = gzBias = 0f;
+            gyroMeanX = gyroMeanY = gyroMeanZ = 0f;
+            gyroDevAvg = 0f;
+            biasLockFrames = 0;
+            biasLocked = false;
             lastAx = lastAy = lastAz = 0f;
             steadyFrames = 0;
             wxWorld = wyWorld = wzWorld = 0f;
@@ -2332,11 +2433,12 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /**
-     * Hand orientation in the handle (trigger-forward) frame: HID calibration plus the one-time
-     * yaw alignment onto the head's forward direction. Every consumer (published grip/aim, PnP
-     * prior, arm model) goes through here so they all share the same world yaw reference.
+     * Hand orientation in the handle (trigger-forward) frame before the optional rest
+     * calibration: HID calibration, the one-time yaw alignment onto the head's forward
+     * direction and the fixed model-space offsets. Published poses left-multiply the latched
+     * rest inverse on top of this core.
      */
-    private static float[] handQuat(RigOrientation imu, boolean right) {
+    private static float[] handQuatCore(RigOrientation imu, boolean right) {
         float[] q = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
         if (tune.oemExtrinsic != 0) {
             float[] thi = right ? RIGHT_OEM_THI : LEFT_OEM_THI;
@@ -2379,16 +2481,6 @@ public final class Cv10KitTrackingService extends Service
             q = quatMul(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
                     q[0], q[1], q[2], q[3]);
         }
-        // Explicit rest calibration (debug.cv10.hand_calibrate=1 while both handles lie flat,
-        // front forward, buttons up). Every pose is then published relative to that rest
-        // attitude, so the model lies flat exactly like the physical handle regardless of the
-        // IMU mounting angle. This replaces two old guesses that fought each other: an
-        // auto-latched "zero" taken at startup (freezing whatever crooked attitude the handle
-        // happened to have) and a fixed +90 deg left-hand pitch patch.
-        float[] restCal = right ? rightHandRestCal : leftHandRestCal;
-        if (restCal != null) {
-            q = quatMul(q[0], q[1], q[2], q[3], restCal[0], restCal[1], restCal[2], restCal[3]);
-        }
         // Fixed MODEL-SPACE pitch offset: the launcher's handle mesh is modelled with the LED
         // ring up. Apply it on the right of q (q * pitch) so the correction stays in the
         // handle's own frame; applying it on the left rotates in world space and turns a
@@ -2411,6 +2503,22 @@ public final class Cv10KitTrackingService extends Service
             float a = (float) Math.toRadians(calYaw) * 0.5f;
             q = quatMul(q[0], q[1], q[2], q[3],
                     0f, (float) Math.sin(a), 0f, (float) Math.cos(a));
+        }
+        return q;
+    }
+
+    /**
+     * Published hand orientation. The optional rest calibration stores inv(core) at the flat
+     * rest attitude and is right-multiplied: at rest the published pose is identity, and a real
+     * world rotation dR of the handle yields exactly dR. (Right multiplication by inv(raw IMU),
+     * the old bug, ignored the extrinsic/offsets; a LEFT-multiplied inverse instead conjugates
+     * every motion axis, so waving the handle moved the model the wrong way.)
+     */
+    private static float[] handQuat(RigOrientation imu, boolean right) {
+        float[] q = handQuatCore(imu, right);
+        float[] restCal = right ? rightHandRestCal : leftHandRestCal;
+        if (restCal != null) {
+            q = quatMul(q[0], q[1], q[2], q[3], restCal[0], restCal[1], restCal[2], restCal[3]);
         }
         // Manual recenter: rotate the published yaw onto the head forward. Applied last so
         // it cancels any accumulated yaw drift without touching the model-space offsets.
@@ -2451,12 +2559,8 @@ public final class Cv10KitTrackingService extends Service
     private static void calibrateHandRest(boolean right) {
         RigOrientation imu = right ? rightHandImu : leftHandImu;
         if (!imu.initialized()) return;
-        float[] q = new float[] {imu.qx(), imu.qy(), imu.qz(), imu.qw()};
-        float len = (float) Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-        if (len < 1e-6f) return;
-        float[] inv = new float[] {-q[0] / len, -q[1] / len, -q[2] / len, q[3] / len};
-        if (right) rightHandRestCal = inv; else leftHandRestCal = inv;
-        // The rest attitude defines the handle's forward axis; skip the startup yaw guess.
+        // The rest attitude defines the handle's forward axis; skip the startup yaw guess so the
+        // latched reference is exactly what handQuatCore() produces from here on.
         if (right) {
             rightHandYawAligned = true;
             rightHandYawAlign = 0f;
@@ -2464,6 +2568,13 @@ public final class Cv10KitTrackingService extends Service
             leftHandYawAligned = true;
             leftHandYawAlign = 0f;
         }
+        float[] q = handQuatCore(imu, right);
+        float len = (float) Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        if (len < 1e-6f) return;
+        // Inverse of the full core attitude at rest (extrinsic + offsets). handQuat() right-
+        // multiplies it, so the rest pose is identity and real world motion passes through.
+        float[] inv = new float[] {-q[0] / len, -q[1] / len, -q[2] / len, q[3] / len};
+        if (right) rightHandRestCal = inv; else leftHandRestCal = inv;
         Log.i("CV10_HAND_CAL", (right ? "R" : "L") + " rest attitude latched");
     }
 
@@ -2480,8 +2591,8 @@ public final class Cv10KitTrackingService extends Service
             w = rotateByQuat(0f, (float) Math.sin(align * 0.5f), 0f, (float) Math.cos(align * 0.5f),
                     w[0], w[1], w[2]);
         }
-        // A fixed right-multiplied rest calibration does not change world angular velocity, so
-        // no restCal term is needed here (unlike the old zeroInv/90 deg patches).
+        // A constant right-multiplied rest calibration does not change world angular velocity,
+        // so no restCal term is needed here.
         return w;
     }
 
@@ -3440,7 +3551,16 @@ public final class Cv10KitTrackingService extends Service
                             hd[0] + local[0], hd[1] + local[1], hd[2] + local[2]};
                 }
                 double[] basePos;
-                if (opticalBase != null) {
+                // Translation must follow the hand between optical fixes. The VIO filter
+                // dead-reckons from the last optical correction at HID rate (ZUPT + runaway
+                // guard), so publish its live position here. The old code froze the hand at
+                // the last opticalBase until the ring was fitted again — with the right ring
+                // rarely fitting, that read as "the controller is stuck in space".
+                TimedPose liveVio = right ? vioRightPose : vioLeftPose;
+                boolean vioBase = vioFusionEnabled() && !cameraStale && fresh(liveVio, now);
+                if (vioBase) {
+                    basePos = new double[] {liveVio.pose.x, liveVio.pose.y, liveVio.pose.z};
+                } else if (opticalBase != null) {
                     // The ring dropped out of view: keep the controller where the last optical
                     // fix placed it. The previous 5-second expiry snapped it back to the
                     // head-anchored grip (tens of centimetres away), which looked like the
@@ -3485,9 +3605,9 @@ public final class Cv10KitTrackingService extends Service
                 // swings the hand up to 6 cm with every wrist rotation and glides it back when
                 // the ring reappears: on device that reads as "the controller always floats".
                 // Keep the last optical position and wait for the ring instead.
-                float axUse = (opticalBase != null || cameraStale) ? 0f : ax;
-                float ayUse = (opticalBase != null || cameraStale) ? 0f : ay;
-                float azUse = (opticalBase != null || cameraStale) ? 0f : az;
+                float axUse = (vioBase || opticalBase != null || cameraStale) ? 0f : ax;
+                float ayUse = (vioBase || opticalBase != null || cameraStale) ? 0f : ay;
+                float azUse = (vioBase || opticalBase != null || cameraStale) ? 0f : az;
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         (float) (basePos[0] + axUse), (float) (basePos[1] + ayUse), (float) (basePos[2] + azUse),
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
@@ -3551,8 +3671,8 @@ public final class Cv10KitTrackingService extends Service
                     double dx = target[0] - smooth[0], dy = target[1] - smooth[1], dz = target[2] - smooth[2];
                     double jump = Math.sqrt(dx * dx + dy * dy + dz * dz);
                     // Re-acquiring a ring after it left the view can differ by tens of centimetres.
-                    // Glide those over ~0.45 s; normal tracking noise keeps the responsive 0.15 s.
-                    double tau = jump > 0.25 ? 0.45 : 0.15;
+                    // Glide those over ~0.35 s; normal tracking noise keeps the responsive 60 ms.
+                    double tau = jump > 0.25 ? 0.35 : 0.06;
                     alpha = (float) (1.0 - Math.exp(-dtn / tau));
                 }
                 smooth[0] += alpha * (target[0] - smooth[0]);
@@ -4050,6 +4170,10 @@ public final class Cv10KitTrackingService extends Service
                 status = "Camera unavailable — HID-IMU tracking (no optical 6DoF).";
             }
             byte[] report = hid.read(50);
+            // A USB request can complete with zero bytes (ZLP or a device reset mid-transfer).
+            // Treat anything shorter than a report header as "no report" instead of feeding it
+            // to the parsers/diagnostics.
+            if (report != null && report.length < 34) report = null;
             long arrival = System.nanoTime();
             if (arrival - lastHidDumpCheckNs > 1_000_000_000L) {
                 lastHidDumpCheckNs = arrival;
@@ -4091,7 +4215,11 @@ public final class Cv10KitTrackingService extends Service
                 continue;
             }
             if (arrival - lastHidArrival > INPUT_TIMEOUT_NS || arrival - lastStereoArrival > INPUT_TIMEOUT_NS) {
-                throw new IOException("Timed out waiting for synchronized locator HID and external Y8 frames.");
+                // The UVC stream can stall after a USB re-enumeration while the locator HID and
+                // the hand IMUs keep reporting. Killing the worker here made both controllers
+                // disappear until the kit was physically re-plugged; fall back to HID-IMU
+                // tracking instead so orientation, buttons and the arm model stay usable.
+                cameraFailure = "External Y8 frames stopped.";
             }
             if (frame == null) frame = stereo.getAndSet(null);
             if (frame == null || frame.frame.deviceNs > lastImu) continue;
@@ -4121,7 +4249,9 @@ public final class Cv10KitTrackingService extends Service
                     if (ledFrame) {
                         // Raw-pixel spots: the 16 px heatmap merges 4-6 neighbouring LEDs into
                         // one cell, leaving too few points to fit the ring radius reliably.
-                        blobs = Cv10KitBlobDetector.detectSpots(frame.camera0, 60);
+                        // 50 (was 60): the right controller's ring is dimmer and often only a
+                        // few grey levels above the old floor at arm's length.
+                        blobs = Cv10KitBlobDetector.detectSpots(frame.camera0, 50);
                         blobs = removeDenseLines(blobs);
                         // A real LED frame has ~14-32 controller dots. A room light strip or a
                         // screen reflection can put 100-180 spots on one "dark" frame, and the
@@ -4196,7 +4326,7 @@ public final class Cv10KitTrackingService extends Service
                         // Only the LED frames are meaningful for this (same raw-spot detector).
                         java.util.List<Cv10KitBlobDetector.Blob> blobs1 = null;
                         if (stereoPnpEnabled() && stereoRel != null) {
-                            blobs1 = Cv10KitBlobDetector.detectSpots(frame.camera1, 60);
+                            blobs1 = Cv10KitBlobDetector.detectSpots(frame.camera1, 50);
                             if (blobs1.size() < 4) blobs1 = null;
                             long cam1DiagNs = System.nanoTime();
                             if (cam1DiagNs - lastCam1DiagNs > 2_000_000_000L) {
@@ -4336,7 +4466,8 @@ public final class Cv10KitTrackingService extends Service
             if (nullDiagNs - lastHandNullDiagNs > 2_000_000_000L) {
                 lastHandNullDiagNs = nullDiagNs;
                 Log.i("CV10_HAND_IMU", (right ? "R" : "L") + " hand()=NULL reportLen=" + report.length +
-                        " hdr=" + String.format("%02x", report[0x30] & 0xff));
+                        " hdr=" + (report.length > 0x30
+                                ? String.format("%02x", report[0x30] & 0xff) : "short"));
             }
             return previous;
         }
