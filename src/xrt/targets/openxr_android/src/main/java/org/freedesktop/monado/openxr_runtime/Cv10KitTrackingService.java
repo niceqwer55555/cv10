@@ -348,11 +348,12 @@ public final class Cv10KitTrackingService extends Service
         // Used by tools/cv10-tune to place the rendered controller interactively.
         float posXLeft = 0f, posYLeft = 0f, posZLeft = 0f;
         float posXRight = 0f, posYRight = 0f, posZRight = 0f;
-        // Debug: ignore optical position entirely and park the hands at the fixed arm anchor,
-        // so camera fixes cannot move the controller while orientation is being tuned.
-        // Enabled by default for the current tuned setup; set debug.cv10.lock_position=0 to
-        // restore camera-driven 6DoF translation.
-        boolean lockPosition = true;
+        // Debug: park the hands at the fixed head-locked arm anchor, ignoring optical position.
+        // OFF by default: controllers are TRUE 6DoF (optical translation follows the real hand)
+        // and stay drift-free via Cv10KitOpticalAnchor (exposure-time pose, no SLAM position).
+        // Set debug.cv10.lock_position=1 to force the head-locked 3DoF-style fallback (e.g. while
+        // tuning orientation, or if a device has no usable optical fix at all).
+        boolean lockPosition = false;
         // Debug.cv10.recenter epoch (milliseconds). A new value re-aligns both hand yaws.
         long recenterEpoch = 0;
         // Factory per-hand IMU->handle extrinsic. The raw hand IMU axes are not the handle
@@ -446,9 +447,9 @@ public final class Cv10KitTrackingService extends Service
             t.posXRight = property("debug.cv10.pos_x_r", 0f);
             t.posYRight = property("debug.cv10.pos_y_r", 0f);
             t.posZRight = property("debug.cv10.pos_z_r", 0f);
-            // Default is position-locked (fixed to the arm, following the headset); only an
-            // explicit property overrides it. An empty property used to evaluate to false here,
-            // contradicting the field default and silently re-enabling camera-driven translation.
+            // Default is TRUE 6DoF (camera-driven optical translation follows the real hand).
+            // Only an explicit property overrides it; an empty property keeps the field default
+            // so the device does not silently fall back to head-locked position.
             String lockPosProp = systemProperty("debug.cv10.lock_position").trim();
             if (!lockPosProp.isEmpty()) {
                 t.lockPosition = "1".equals(lockPosProp);
@@ -3158,7 +3159,22 @@ public final class Cv10KitTrackingService extends Service
             OpticalTrack track = right ? rightOptical : leftOptical;
             if (handImuOrientationEnabled() && track.valid(now) && !cameraStale
                     && imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
-                float[] pos = track.position(now);
+                // TRUE 6DoF position source: prefer the anti-drift optical pose written by
+                // fuseHandOptical()/Cv10KitOpticalAnchor. It rotates the camera-frame point by the
+                // head pose at CAMERA EXPOSURE and never adds SLAM's drifting head position, so a
+                // physically still hand stays put when visual SLAM engages. OpticalTrack.position()
+                // below is cameraToWorld(headPoseAt()), which DOES add SLAM position drift; use it
+                // only as a fallback when there is no fresh PnP/VIO solve this frame.
+                float[] pos = null;
+                TimedPose optSample = right ? pnpRightPose : pnpLeftPose;
+                if (!fresh(optSample, now)) {
+                    optSample = vioFusionEnabled() ? (right ? vioRightPose : vioLeftPose) : null;
+                }
+                if (fresh(optSample, now)) {
+                    Cv10KitReport.HmdPose op = optSample.pose;
+                    pos = new float[] {op.x, op.y, op.z};
+                }
+                if (pos == null) pos = track.position(now);
                 // Deadband against the last PUBLISHED position. A resting controller's circle
                 // fit still wanders one or two centimetres as the visible LED subset changes;
                 // alpha-beta smoothing only turns that noise into a slow visible drift. Real

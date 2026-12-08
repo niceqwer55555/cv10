@@ -492,6 +492,39 @@ ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 a
 - 回归：VioFusion 25/25、GyroDeadband 18/18、ControllerCombination 23/23、Phone3Dof 16/16、ControllerRecognition 21/21。
 - 诊断：`CV10_POS_DIAG` 现打印 `cam=` / `headQ=` / `grip=` / `target=` / `cur=` / `jump=`；排障看 `jump` 与 `headQ` 是否随头转同步。
 
+### 3.15 恢复真 6DoF：默认关闭头锁，发布时间改用抗漂移光学位姿（2026-12-08）
+
+§3.14 修好了光学位姿本身的漂移，但**默认配置并没有用到它**。运行时有两套光学位置源：
+
+| 来源 | 写出的位姿 | 是否含 SLAM 位置漂移 |
+|---|---|---|
+| `fuseHandOptical` → `Cv10KitOpticalAnchor` | `pnpRightPose` / `vioRightPose` | **否**（曝光时刻姿态旋回、不叠 SLAM 位置）= §3.14 的修复 |
+| `measureOpticalHands` → `OpticalTrack.position()` | `cameraToWorld(headPoseAt())` | **是**（`head[0..2]` 直接加 SLAM 位置） |
+
+**问题**：上游把 `Tunables.lockPosition` 默认设为 `true`，`readHand` 里
+`cameraStale = lockPosition || 相机失联>1 s` 恒为真 → `opticalFixed` 分支整条被跳过，
+控制器永远走头锁臂部锚点（`worldAnchor = 头位姿 + 固定偏移`，`axUse/ayUse/azUse=0`）。
+结果：控制器贴着头、手在真实空间移动时手柄不跟着走——退化为 3DoF 式头锁，而非真 6DoF。
+
+**修复**（`Cv10KitTrackingService.java`）：
+1. `Tunables.lockPosition` 默认改为 `false`：`debug.cv10.lock_position` 未设置时保持真 6DoF；
+   显式 `=1` 才强制头锁（3DoF 式 fallback，供方向调校或无光学fix的设备）。
+2. `readHand` 的 `opticalFixed` 分支优先采用 §3.14 的**抗漂移位姿** `pnpRightPose`（无则 `vioRightPose`），
+   仅当两者都不 fresh 时才回退到含漂移的 `OpticalTrack.position()`。
+   这样真 6DoF 发布的位置不再被 SLAM 位置漂移拖走，也不会退化到头锁。
+
+**验证**：`tools/pnp-selftest/CameraDriftEndToEndSelfTest.java` **4/4**（反射驱动真实 `readHand`）:
+- T1 静止手 + 0.6 m 伪光学漂移 → 位移 < 5 cm（抗漂移保留）；
+- T2 手真实平移 +0.30 m → 跟随 0.25 m（是真 6DoF，不是头锁）；
+- T3 头偏航 90° → 静止手位移 < 5 cm；
+- T4 `lockPosition=1` 头锁 → 头偏航 90° 带动手移动（对比组，证明开关有效）。
+- 回归全绿：OpticalDrift 8/8、Gyro 18/18、VioFusion 25/25、ControllerCombination 23/23、
+  StereoDepthToggle 2/2、OpticalAssignment 22/22。
+
+**开关**：`debug.cv10.lock_position`（默认 0 / 真 6DoF；`=1` 头锁）、`cv10.use_arm_model`、
+`cv10.vio_fusion`。排障看 `CV10_HAND_POSE` 的 `source`：`+OPTICAL` = 真 6DoF 光学位姿；
+`+ARM` = 头锁/臂模型回退。
+
 ---
 
 ## 4. Native 驱动层（Monado C）
@@ -667,6 +700,7 @@ G4 OpenXR      SIMPLE_CONTROLLER 纳入 oculus/touch binding → ALVR 拿到 gri
 | `cv10.hand_classifier` | `1` | AI 光斑视觉左右分类（与 HID 分段交叉校验）开关 |
 | `cv10.hand_imu_orientation` | `1` | 每手 IMU 朝向回退（Level 3）开关 |
 | `cv10.synthetic_grip` | `1` | 头锚合成 grip（Level 4）开关；全关则手柄未 tracked |
+| `debug.cv10.lock_position` | `0` | 位置锁定（头锁/3DoF 式）开关；默认 0 = 真 6DoF（光学位姿抗漂移），置 `1` 强制头锁臂部锚点 |
 | `cv10.pnp_fake` | `0` | 置 1 注入伪造光斑，离线演练上报链（真机关闭） |
 
 ---

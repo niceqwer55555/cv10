@@ -187,6 +187,22 @@ java -cp /tmp/optdrift org.freedesktop.monado.openxr_runtime.OpticalDriftSelfTes
 - 覆盖：旧路径漂移复现、曝光锚定零漂移、真实手动跟随、光学位移瞬移拒绝、深度重映射边界、reset。
 - **8/8 通过**。
 
+**CameraDriftEndToEndSelfTest**（真 6DoF 端到端，反射驱动真实 `readHand()`，需 stub）验证默认
+真 6DoF 配置既抗漂移又跟随真实手移动，并对比头锁 fallback：
+```bash
+SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
+STUB=( $(find /tmp/cv10-stub -name '*.java' | sort) )
+CORE=( "$SRC/Cv10KitReport.java" "$SRC/Cv10KitPnp.java" "$SRC/Cv10KitP3p.java" \
+  "$SRC/Cv10KitCalibration.java" "$SRC/Cv10KitPosePredictor.java" "$SRC/Cv10KitArmModel.java" \
+  "$SRC/Cv10KitVioFusion.java" "$SRC/Cv10KitHandClassifier.java" "$SRC/Cv10KitStereoPnp.java" \
+  "$SRC/Cv10KitOpticalAnchor.java" "$SRC/Cv10KitTrackingService.java" )
+javac -d /tmp/e2e "${STUB[@]}" "${CORE[@]}" tools/pnp-selftest/CameraDriftEndToEndSelfTest.java
+java -cp /tmp/e2e org.freedesktop.monado.openxr_runtime.CameraDriftEndToEndSelfTest
+```
+- 覆盖：真6DoF 静止手无视 0.6m 伪光学漂移、真实 +0.30m 手位移跟随、90° 转头手不动、
+  头锁模式下转头带动手（对比组）。
+- **4/4 通过**（T1–T4）。stub 目录由主文档的 Android stub 步骤生成。
+
 **GyroDeadbandSelfTest**（手柄漂移修复，纯 JVM，无 Android 依赖）验证原厂
 `VrPoseState::predictPose` 抗漂移外推：
 ```bash
