@@ -1544,6 +1544,95 @@ public final class Cv10KitTrackingService extends Service
                 }
             }
         }
+        // Kasa algebraic least-squares fallback. Three-point RANSAC has very poor recall on a
+        // short clipped arc: with only 5-7 spots along one side of a ring, almost no random
+        // triple survives the rms gate (452/501 real push-pull frames found NO circle). A direct
+        // algebraic fit uses every spot at once and recovers those arcs in one shot. Real capture
+        // cam_1900: 6 spots -> center(577,224) r=67 rms=4.8 arc=216deg, a valid ring that RANSAC
+        // missed entirely. Reject the degenerate near-collinear case (huge radius) via the same
+        // r gate, and require a real inlier arc so a random cloud cannot become a false ring.
+        if (best == null) {
+            double sx = 0, sy = 0;
+            int m = 0;
+            for (int i = 0; i < n; i++) {
+                if (used[i]) continue;
+                sx += blobs.get(i).pixelX(); sy += blobs.get(i).pixelY(); m++;
+            }
+            if (m >= 5) {
+                sx /= m; sy /= m;
+                double suu = 0, svv = 0, suv = 0;
+                for (int i = 0; i < n; i++) {
+                    if (used[i]) continue;
+                    double u = blobs.get(i).pixelX() - sx;
+                    double v = blobs.get(i).pixelY() - sy;
+                    suu += u * u; svv += v * v; suv += u * v;
+                }
+                // Kasa algebraic circle fit on centred coords: minimize ||u^2+v^2 + a u + b v||^2.
+                // The unconstrained constant term is recovered by adding the mean squared radius
+                // of the fitted centre, which makes this equivalent to the full 3-parameter fit
+                // yet only needs a 2x2 solve (centred coords have zero first moments).
+                double[][] ata2 = {{suu, suv}, {suv, svv}};
+                double[] atb2 = new double[2];
+                for (int i = 0; i < n; i++) {
+                    if (used[i]) continue;
+                    double u = blobs.get(i).pixelX() - sx;
+                    double v = blobs.get(i).pixelY() - sy;
+                    double q = u * u + v * v;
+                    atb2[0] -= u * q;
+                    atb2[1] -= v * q;
+                }
+                double det = ata2[0][0] * ata2[1][1] - ata2[0][1] * ata2[1][0];
+                if (Math.abs(det) > 1e-9) {
+                    double aa = (atb2[0] * ata2[1][1] - atb2[1] * ata2[0][1]) / det;
+                    double bb = (ata2[0][0] * atb2[1] - ata2[1][0] * atb2[0]) / det;
+                    double ux = sx - aa / 2, uy = sy - bb / 2;
+                    double rad2 = (aa * aa + bb * bb) / 4;
+                    for (int i = 0; i < n; i++) {
+                        if (used[i]) continue;
+                        double u = blobs.get(i).pixelX() - ux;
+                        double v = blobs.get(i).pixelY() - uy;
+                        rad2 += (u * u + v * v) / m;
+                    }
+                    double rad = Math.sqrt(Math.max(0, rad2));
+                    if (rad >= 10 && rad <= 240) {
+                        boolean[] in = new boolean[n];
+                        int count = 0, sum = 0;
+                        double tol = Math.max(3.5, 0.08 * rad);
+                        for (int i = 0; i < n; i++) {
+                            if (used[i]) continue;
+                            double dr = Math.abs(Math.hypot(blobs.get(i).pixelX() - ux,
+                                    blobs.get(i).pixelY() - uy) - rad);
+                            if (dr <= tol) { in[i] = true; count++; sum += dr * dr; }
+                        }
+                        if (count >= 4) {
+                            double rms = Math.sqrt((double) sum / count);
+                            if (rms <= Math.max(4.0, 0.12 * rad)) {
+                                angles.clear();
+                                for (int i = 0; i < n; i++) {
+                                    if (!in[i]) continue;
+                                    angles.add(Math.atan2(blobs.get(i).pixelY() - uy,
+                                            blobs.get(i).pixelX() - ux));
+                                }
+                                java.util.Collections.sort(angles);
+                                double largestGap = 0;
+                                for (int i = 0; i < angles.size(); i++) {
+                                    double cur = angles.get(i);
+                                    double next = i + 1 < angles.size()
+                                            ? angles.get(i + 1) : angles.get(0) + 2 * Math.PI;
+                                    largestGap = Math.max(largestGap, next - cur);
+                                }
+                                // With only 4 inliers a random cloud can span >50 deg, so require
+                                // a long coherent arc for the weak case; 5+ inliers keep 50 deg.
+                                double minArc = count <= 4 ? 140.0 : 50.0;
+                                if (2 * Math.PI - largestGap >= Math.toRadians(minArc)) {
+                                    best = new CircleFit(ux, uy, rad, rms, count, in);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return best;
     }
 
@@ -1771,10 +1860,29 @@ public final class Cv10KitTrackingService extends Service
 
     private static EllipseFit fitEllipseOnce(java.util.List<Cv10KitBlobDetector.Blob> pts) {
         if (pts == null || pts.size() < 5) return null;
+        // Fit in NORMALIZED coordinates (zero mean, unit RMS radius). The old code fitted
+        // x^2 + Bxy + Cy^2 + Dx + Ey + F = 0 on raw pixels with the x^2 coefficient pinned
+        // to 1. That conic form is orientation-dependent: an edge-on ring whose major axis
+        // is near-vertical has almost no x-spread, so the x^2 term collapses, den = 4C-B^2
+        // goes <= 0 and a perfectly valid ring is rejected as "not an ellipse". Real captures
+        // showed 48/123 push-pull groups lost exactly this way. Normalizing makes the point
+        // cloud isotropic so no orientation is singular; we map the conic back afterwards.
+        double mx = 0, my = 0;
+        for (Cv10KitBlobDetector.Blob b : pts) { mx += b.pixelX(); my += b.pixelY(); }
+        mx /= pts.size();
+        my /= pts.size();
+        double ss = 0;
+        for (Cv10KitBlobDetector.Blob b : pts) {
+            double dx = b.pixelX() - mx, dy = b.pixelY() - my;
+            ss += dx * dx + dy * dy;
+        }
+        double scale = Math.sqrt(ss / pts.size());
+        if (scale < 1e-6) return null;
         double[][] ata = new double[5][5];
         double[] atb = new double[5];
         for (Cv10KitBlobDetector.Blob b : pts) {
-            double x = b.pixelX(), y = b.pixelY();
+            double x = (b.pixelX() - mx) / scale;
+            double y = (b.pixelY() - my) / scale;
             double[] row = {x * y, y * y, x, y, 1.0};
             for (int i = 0; i < 5; i++) {
                 atb[i] += row[i] * -x * x;
@@ -1783,7 +1891,15 @@ public final class Cv10KitTrackingService extends Service
         }
         double[] sol = solveLinear5(ata, atb);
         if (sol == null) return null;
-        double bq = sol[0], cq = sol[1], dq = sol[2], eq = sol[3], fq = sol[4];
+        // Normalized conic: X^2 + B'XY + C'Y^2 + D'X + E'Y + F' = 0 with X=(x-mx)/s, Y=(y-my)/s.
+        // Expanding and multiplying by s^2 gives raw-pixel coefficients below (x^2 coeff = 1).
+        double Bn = sol[0], Cn = sol[1], Dn = sol[2], En = sol[3], Fn = sol[4];
+        double bq = Bn;
+        double cq = Cn;
+        double dq = -2 * mx - Bn * my + Dn * scale;
+        double eq = -Bn * mx - 2 * Cn * my + En * scale;
+        double fq = mx * mx + Bn * mx * my + Cn * my * my
+                - Dn * scale * mx - En * scale * my + Fn * scale * scale;
         double den = 4 * cq - bq * bq;
         if (den <= 1e-12) return null;  // not an ellipse
         double cx = (bq * eq - 2 * cq * dq) / den;
@@ -1799,7 +1915,7 @@ public final class Cv10KitTrackingService extends Service
         if (a < b) { double tmp = a; a = b; b = tmp; }
         // Edge-on rings project with b/a near 0.1; requiring 0.2 rejected every natural grip.
         if (!(a >= 12 && a <= 220) || b / a < 0.10) return null;
-        if (cx < -60 || cx > 700 || cy < -60 || cy > 540) return null;
+        if (cx < -80 || cx > 720 || cy < -80 || cy > 560) return null;
         double angle = 0.5 * Math.atan2(bq, 1 - cq);
         EllipseFit fit = new EllipseFit(cx, cy, a, b, angle, 0);
         double sum = 0;
@@ -1808,7 +1924,10 @@ public final class Cv10KitTrackingService extends Service
             sum += d * d;
         }
         double rms = Math.sqrt(sum / pts.size());
-        if (rms > 5.0) return null;
+        // A fixed 5 px gate rejects real 5-8 spot arcs whose blob centroids carry a few px of
+        // noise; allow a scale-relative residual so a 40 px ring tolerates ~4 px but a 90 px
+        // ring tolerates ~9 px. Wrong-ring fits still fail the gap/center/z gates downstream.
+        if (rms > Math.max(4.0, 0.12 * a)) return null;
         return new EllipseFit(cx, cy, a, b, angle, rms);
     }
 

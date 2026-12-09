@@ -570,7 +570,7 @@ ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 a
 CameraDriftEndToEnd 4/4、True6DoFSource 4/4、CameraAcquireDrift 4/4、KitAnalog 7/7。
 见 `tools/pnp-selftest/TrackingLatencySelfTest.java`。
 
-### 3.17 6DoF 圆环识别脆弱点分析（数据支撑，未改识别阈值）
+### 3.17 6DoF 圆环识别脆弱点分析（数据支撑）
 
 `RingRecognitionDiag` 在真机 LED 帧上驱动真实 `detectSpots→findEllipseRings/findSpotRings`：
 - **单目 ring fit 对手朝向极敏感**：face-on 的 motion3 圆 RANSAC 48/72 帧识别出环；
@@ -583,6 +583,28 @@ CameraDriftEndToEnd 4/4、True6DoFSource 4/4、CameraAcquireDrift 4/4、KitAnalo
   gap 150→230°、中心可在图外 32px）并无条件追加圆 RANSAC。fix 仍是突发式的，dropout 期间
   靠 IMU 递推——这正是 §3.16 的 A/B/C 要解决的滞后窗口。详见
   `tools/pnp-selftest/RingRecognitionDiag.result.txt`。
+
+### 3.18 圆环识别修复：归一化椭圆拟合 + Kasa 圆兜底（2026-12-09）
+
+`RingRejectDiag` 逐 gate 统计拒因，推翻了"阈值太严"的初始猜测——后级 ab/gap/z/center
+门限全是 0 拒绝。真正的失败在两个几何层：
+
+1. **`fitEllipseOnce` 圆锥参数化奇异**（motion4 48/123、motion3 41/108 组）：直接最小二乘
+   把 x² 系数钉为 1 并在原始像素坐标（x≈500）上求解，edge-on 环长轴近竖直时 x 二阶矩坍缩，
+   `den=4C−B²≤0` → 有效环被误判"非椭圆"；叠加固定 5px rms 门槛（motion4 74/123 组）。
+   **修复**：先平移到质心、缩放至单位 RMS 半径，在归一化坐标拟合圆锥再反归一化回像素，
+   点云各向同性后任意朝向都不奇异；rms 门槛改尺度自适应 `max(4, 0.12·a)`。
+2. **`bestCircle` 三点 RANSAC 对裁切短弧召回极低**（motion4 452/501 帧找不到圆）：5–7 点
+   近共线弧上随机三点组合几乎都过不了 rms 门。真机 `cam_1900.y8` 的 6 点可拟合出
+   center=(577,224) r=67 rms=4.8 弧覆盖 216° 的有效环，却被完全漏掉。
+   **修复**：三点 RANSAC 全失败时追加 **Kasa 代数最小二乘圆兜底**（一次用上全部未用点），
+   inlier≥4（4 点时要求弧≥140° 防误检）、tol/rms 尺度自适应；只在 `best==null` 时触发，
+   不覆盖已有正确结果。
+
+**效果与验证**：motion4 圆 RANSAC 识别 7→10 帧，cam_1900/1905 裁切弧恢复出 0.16–0.17 m
+合理深度，face-on 场景 48/72 不退化。反漂移/真 6DoF/双目深度全套回归绿（21 断言），
+`RingRecognitionFixSelfTest` 3/3 真机断言通过。深度主力仍是 §3.17 的双目 `solveGeometric`；
+本修复提升的是单目 fallback 与左右 ownership 的鲁棒性，不改动 A/B/C（§3.16）与抗漂移语义。
 
 ---
 

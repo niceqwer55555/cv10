@@ -1,0 +1,39 @@
+6DoF 圆环识别拒因诊断 + 修复效果（真机 captures/6dof-20261206，2026-12-09）
+================================================================================
+
+方法：RingRejectDiag 反射调用真实 splitRingClusters / fitEllipse / ellipseGapDeg，
+并逐 gate 复刻 fitEllipseOnce 的判定，对 motion3(face-on) / motion4(推拉) LED 帧分组统计拒因。
+
+【修复前拒因分布】
+[motion4] groups=123  fit_null=118  too_few=12  ab=0  gap=0  z=0  center=0  ACCEPT=5
+   fitEllipseOnce: {rms=74, den_nonellipse=48, OK=1}
+[motion3] groups=108  fit_null=99   too_few=1   ab=0  gap=0  z=0  center=0  ACCEPT=9
+   fitEllipseOnce: {rms=53, den_nonellipse=41, a_range=9, b_ratio=2, OK=3}
+
+结论：后级阈值（ab/gap/z/center）零拒绝。失败集中在 fitEllipseOnce 内部两点：
+  (1) den_nonellipse —— 原始像素坐标 + x² 系数钉为 1 的圆锥参数化，edge-on 环奇异；
+  (2) rms —— 固定 5px 门槛对 5-8 点真机弧过严。
+
+【根因证据：被漏掉的有效环】
+cam_1900.y8 的 6 点 (579,154)(619,174)(527,196)(505,222)(553,284)(573,293)
+  -> 最小二乘圆 center=(577,224) r=67 rms=4.8 弧覆盖 216°（完全有效）
+  -> 但三点 RANSAC bestCircle=NULL，findSpotRings=0（452/501 帧同样找不到圆）
+
+【修复】
+1. fitEllipseOnce：归一化坐标拟合 + 反归一化；rms 自适应 max(4, 0.12a)。
+2. bestCircle：RANSAC 全失败时 Kasa 代数最小二乘圆兜底（inlier>=4，4 点弧>=140°，
+   tol=max(3.5,0.08r)，rms<=max(4,0.12r)）；仅 best==null 时触发。
+
+【修复后识别率（RingRecognitionDiag）】
+             修复前 -> 修复后
+motion4 圆:  7/89  ->  10/89   （cam_1900/1905 裁切弧恢复，z=0.16~0.17m）
+motion4 椭圆: 2/89 ->  4/89
+motion3 圆:  48/72 ->  48/72   （face-on 不退化）
+motion3 椭圆: 7/72 ->  7/72
+
+注意：motion4 平均仅 6.3 blob/帧，是硬件可见性上限（手在视野边缘/推拉），单目算法
+无法凭空造点；深度主力仍是双目 solveGeometric（238/534 帧，见 §3.17）。本修复提升
+单目 fallback 与左右 ownership 的鲁棒性。
+
+【回归】StereoDepth 2/2, KitAnalog 7/7, CameraDrift 4/4, True6DoF 4/4,
+CameraAcquire 4/4（21 断言全绿）；RingRecognitionFixSelfTest 3/3 真机断言通过。

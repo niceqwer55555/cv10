@@ -197,6 +197,22 @@ LED 帧上驱动真实 `detectSpots`→`findEllipseRings`/`findSpotRings`，统�
   motion4 仅 7/89），被图像边缘裁切/edge-on 是主因；双目 LED 视差几何 `solveGeometric`
   才是 motion4 深度的主力（238/534 帧）。详见 `RingRecognitionDiag.result.txt`。
 
+**圆环识别修复（本轮）**：拒因诊断（`RingRejectDiag`）显示问题不在后级阈值（ab/gap/z/center
+全 0），而在两个几何层：
+1. `fitEllipseOnce` 用原始像素坐标、把 x² 系数钉为 1，edge-on 环（长轴近竖直）时 x 二阶矩
+   坍缩 → `den=4C−B²≤0` 误判"非椭圆"（motion4 48/123 组），且固定 5px rms 门槛过严。
+   **修复**：先在零均值/单位半径的归一化坐标里做圆锥拟合再反归一化，各向同性不再有奇异朝向；
+   rms 门槛改尺度自适应 `max(4, 0.12a)`。
+2. `bestCircle` 三点定圆 RANSAC 对 5–7 点裁切短弧召回极低（motion4 452/501 帧找不到圆），
+   cam_1900 的 6 点明明能拟合成 r=67/rms=4.8/弧216° 的有效环却被漏掉。
+   **修复**：RANSAC 全失败时追加 Kasa 代数最小二乘圆兜底（一次用上全部点），放宽 inlier/
+   rms 门槛，4 点弱拟合要求弧≥140° 防误检。
+
+- 效果：motion4 圆 RANSAC 识别 7→10 帧，cam_1900/1905 等裁切弧恢复出合理深度（0.16–0.17 m）；
+  face-on 场景 48/72 不退化。全套回归绿：StereoDepth 2/2、KitAnalog 7/7、
+  CameraDrift/True6DoF/CameraAcquire 各 4/4。**3/3 真机断言自测**通过。
+- `RingRecognitionFixSelfTest`（断言，需 stub + 真实 BlobDetector）固化上述三帧，防止回退。
+
 **OpticalDriftSelfTest**（摄像头介入漂移修复，纯 JVM，无 Android 依赖）用物理仿真复现并
 验证修复：世界静止手柄 + 头偏航 + SLAM 位置漂移下，旧 `pnpToHmd`（当前姿态 + SLAM 位置）
 2.4 s 漂 71.7 cm；新 `Cv10KitOpticalAnchor`（曝光时刻姿态、不加头位置）零漂移。
@@ -329,6 +345,8 @@ java -cp /tmp/gyro org.freedesktop.monado.openxr_runtime.GyroDeadbandSelfTest
 - `VioFusionSelfTest.java` — 视觉分类 + VIO 融合 JVM 自测（25 断言）
 - `TrackingLatencySelfTest.java` — 平移慢诊断：A/B/C 修复前后滞后对比（6 断言）
 - `RingRecognitionDiag.java` — 真机 LED 帧圆环识别率诊断（反射驱动真实识别链）
+- `RingRejectDiag.java` — 逐 gate 拒因诊断（定位到 den_nonellipse / rms 为主因）
+- `RingRecognitionFixSelfTest.java` — 圆环识别修复真机断言自测（3 断言，裁切弧恢复+无退化）
 - `OpticalDriftSelfTest.java` — 摄像头介入漂移 JVM 自测（8 断言，物理仿真 71.7 cm→0）
 - `GyroDeadbandSelfTest.java` — 抗漂移外推 JVM 自测（18 断言，含 300 帧零漂移复现）
 - `PnpSelfTest.java` / `P3pSelfTest.java` / `HandImuSelfTest.java` — JVM 可运行自测
