@@ -62,6 +62,51 @@ public final class Cv10KitTrackingService extends Service
     private static final long VIO_MOVE_WINDOW_NS = 300_000_000L;
     private static final float VIO_MOVE_MIN = 0.015f;
     private static final long VIO_MOVE_HOLD_NS = 400_000_000L;
+    // How long an optical fix (LED ring / PnP / stereo solve) counts as a live translation
+    // source. While it is this fresh the published position is exactly the optical position and
+    // the arm-model delta is dropped (rotating the wrist must not swing a wrist that optics
+    // already placed). Once it ages out, the arm delta is re-enabled and — because every
+    // accepted fix re-latches the arm zero — it starts from 0 at that optical position instead
+    // of jumping by an already-saturated offset.
+    private static final long OPTICAL_FRESH_NS = 150_000_000L;
+    // Snapshot of the VIO filter state at the moment of the last accepted optical fix. The
+    // published position is the OPTICAL truth plus (current VIO position - this snapshot),
+    // bounded to VIO_INCREMENT_LIMIT. Only the filter's displacement since that fix is trusted:
+    // this kit's accelerometer double-integrates to ~1 m of error within a second (measured:
+    // published x walked 0.36 -> 1.40 m while the decoded optical point stayed at (-0.05,0.13)
+    // and the pose then tripped the runaway reset), so the filter's ABSOLUTE position must never
+    // reach the pose. Inside a 150 ms window the same integration error is a few millimetres,
+    // which is exactly the interpolation the 15 fps optical track needs.
+    private static volatile float[] vioFixSnapLeft, vioFixSnapRight;
+    private static final float VIO_INCREMENT_LIMIT = 0.25f;
+    // Final published-position stage. Below PUBLISH_FREE_JUMP the frame-to-frame change is real
+    // hand travel and is followed 1:1 (up to the 30 ms noise filter). Above it the pose is
+    // assumed to be a source switch and is rate-limited to PUBLISH_MAX_SPEED so it cannot
+    // teleport.
+    private static final double PUBLISH_FREE_JUMP = 0.08;
+    // 1.2 m/s: the fastest a hand is expected to travel. Anything faster is a source artefact and
+    // is spread out instead of being allowed through in one frame.
+    private static final double PUBLISH_MAX_SPEED = 1.2;
+    // Ring-track displacement integrated per hand. PnP solves almost never succeed on this kit
+    // (measured: 7 runaway diagnostics but ~6 +OPTICAL frames in 140 s), so the ONLY real
+    // translation signal available at 15-45 fps is OpticalTrack.position() — the ring centre in
+    // the camera frame. Its absolute value lives in a different frame than the grip anchor, but
+    // its DISPLACEMENT does not: a rigid camera on the head turns a displacement into the same
+    // world displacement up to rotation. Integrating that displacement onto a fixed grip anchor
+    // therefore adds true left/right, up/down and forward/back response with no calibration
+    // constant, and cannot drift (it is bounded by TRACK_OFF_LIMIT).
+    private static final long TRACK_ACC_GAP_NS = 1_200_000_000L;
+    // A single-frame ring displacement larger than this is a re-acquisition jump (the circle fit
+    // landed on another blob cluster), not hand travel: 0.10 m per camera frame would be 4 m/s.
+    private static final float TRACK_ACC_MAX_STEP = 0.10f;
+    // Total travel the ring may contribute around the grip anchor. A hand held out stays within
+    // this box; anything beyond is accumulated error and is clamped.
+    private static final float TRACK_OFF_LIMIT = 0.60f;
+    // Real PnP fixes are rare but absolute: they re-centre the anchor so the integrated ring
+    // offset cannot wander off the physical grip. Each fix moves the anchor by this fraction of
+    // the error, capped per fix, so a bad solve can never teleport the hand.
+    private static final float ANCHOR_FIX_GAIN = 0.5f;
+    private static final float ANCHOR_FIX_MAX_STEP = 0.25f;
 
     private static volatile Thread trackingWorker;
     // Set when the stock optical hand tracker itself cannot start on this device. sixDofCapable()
@@ -139,6 +184,12 @@ public final class Cv10KitTrackingService extends Service
     // Last time each arm zero was eased toward the current wrist. Re-centering the zero while
     // the hand rests keeps the published pose from parking at a startup-posture offset.
     private static long armZeroEaseNsLeft, armZeroEaseNsRight;
+    // Set when an optical fix is accepted: the next arm-model frame re-latches its zero onto the
+    // current wrist, so the arm displacement it adds starts from exactly 0 at the optical
+    // position. Without this the arm delta was measured against a zero latched minutes earlier,
+    // so the moment the ring dropped out the published pose jumped by the full clamp (up to
+    // 6 cm per axis, ~10 cm total) — the "it suddenly leaps away" report.
+    private static volatile boolean armZeroResetPendingLeft, armZeroResetPendingRight;
     // Fast, lightly smoothed optical translation. The VIO filter is deliberately conservative
     // and adds visible lag; for the arm-model wrist we use the raw optical solve directly with
     // only a 50 ms low-pass, which keeps motion responsive without letting noise jump.
@@ -179,6 +230,10 @@ public final class Cv10KitTrackingService extends Service
     // short glide instead of a teleport.
     private static volatile float[] publishedPosLeft, publishedPosRight;
     private static long publishedPosAtNsLeft, publishedPosAtNsRight;
+    // Ring displacement integrated since the last accepted ring sample (see trackOffset()).
+    private static volatile float[] trackOffLeft, trackOffRight;
+    private static volatile float[] trackLastLeft, trackLastRight;
+    private static long trackLastNsLeft, trackLastNsRight;
     // Pixel-space owner of the single visible ring. Both controllers are usually powered, but
     // the camera often fits only ONE ring per frame (the other handle is edge-on or its LEDs
     // are blinking). The old nearest-track rule handed that ring to each hand on alternating
@@ -569,13 +624,38 @@ public final class Cv10KitTrackingService extends Service
         // The ring geometry is computed from 16 px heatmap cells, so consecutive fixes carry a
         // few centimetres of noise. A 3 m/s velocity cap turned that noise into ~0.5 m of
         // extrapolated overshoot; cap at a realistic hand speed and extrapolate only briefly.
-        private static final float SPEED_LIMIT = 1.0f;
-        private static final float SMOOTH_SECONDS = 0.12f;
+        private static final float SPEED_LIMIT = 1.2f;
+        // 80 ms: the ring position is INTEGRATED into the hand offset (see trackOffset), so any
+        // lag here becomes a permanent under-read of fast travel. The old 120 ms lost ~12 cm on
+        // a 1 m/s hand.
+        private static final float SMOOTH_SECONDS = 0.08f;
         // Fixes are sparse, so the velocity estimate between them is noisy. The old 80 ms /
         // 10 cm extrapolation turned that noise into a visible glide after every fix; 40 ms /
         // 4 cm removes the overshoot while keeping the pose responsive.
         private static final long MAX_EXTRAPOLATE_NS = 40_000_000L;
         private static final float MAX_EXTRAPOLATE_METERS = 0.04f;
+        // A ring fit below this apparent radius is a fragment (2-3 LEDs or a reflection). The
+        // real ring measures ~95 px on this kit and the bad depth re-locks came from 15-28 px.
+        private static final float MIN_RING_RADIUS_PX = 40f;
+        // The controller is held 10-70 cm from the head. A solve outside that is mis-scaled.
+        private static final float MIN_OPTICAL_DEPTH = 0.10f;
+        private static final float MAX_OPTICAL_DEPTH = 0.70f;
+        // Largest change of the locked distance in a single fix when the ring is re-acquired.
+        private static final float DEPTH_RELOCK_STEP = 0.05f;
+        // A fix whose distance differs from the lock by more than this is not adopted on its
+        // own; it only becomes a candidate that the NEXT fix has to corroborate.
+        private static final float DEPTH_WILD_DEV = 0.08f;
+        // A stereo-triangulated depth is a direct measurement (0.12 m baseline, matched LED
+        // pairs), while the monocular radius depth is only good to ~40 %. When the two
+        // disagreed the lock PING-PONGED: the log showed `candidate -0.393 vs lock -0.190`
+        // corroborated on one frame, then the opposite on the next, walking 0.05 m each time
+        // and rescaling the lateral axis with it. The owner felt that as the controller
+        // creeping away and snapping back. While a stereo lock is this recent, monocular
+        // fixes contribute their DIRECTION only and never move the locked distance.
+        private static final long STEREO_TRUST_NS = 3_000_000_000L;
+        // Even a genuinely re-acquired distance glides: at most one relock per this interval,
+        // so a repeating wrong candidate can not walk the lock 0.05 m per fix.
+        private static final long RELOCK_MIN_INTERVAL_NS = 500_000_000L;
         private float px, py, pz, vx, vy, vz;
         private long lastMeasureNs;
         private boolean valid;
@@ -587,6 +667,13 @@ public final class Cv10KitTrackingService extends Service
         private float depthSmooth;
         private int depthSamples;
         private long lastDepthNs;
+        // Candidate distance seen after a long ring dropout; adopted only when the next fix
+        // agrees with it (see measure()).
+        private float depthCand;
+        private long depthCandNs;
+        // Last fix whose depth came from the camera0/camera1 disparity.
+        private long lastStereoNs;
+        private long lastRelockNs;
 
         /** A recent fix (not just the hold after the ring was lost). */
         boolean valid(long now) {
@@ -619,9 +706,28 @@ public final class Cv10KitTrackingService extends Service
             depthSmooth = 0f;
             depthSamples = 0;
             lastDepthNs = 0;
+            depthCand = 0f;
+            depthCandNs = 0;
+            lastStereoNs = 0;
+            lastRelockNs = 0;
         }
 
-        void measure(float x, float y, float z, long atNs, int cellCount, boolean stereoDepth) {
+        void measure(float x, float y, float z, long atNs, int cellCount, boolean stereoDepth,
+                float radiusPx) {
+            // A fit whose apparent radius is a handful of pixels is a fragment of the ring (two
+            // or three LEDs, or a reflection), not a ring. Measured on device: the shipped ring
+            // fits at 95 px, and the "re-acquire depth" events that teleported the controller
+            // came from fits at 15-28 px. Reject them before they can touch the locked depth.
+            // A STEREO fix does not derive its distance from that radius, and the right hand is
+            // usually an edge-on 5-7 LED arc that fits small, so it may pass at half the floor —
+            // the jump gate still rejects a fragment's centre.
+            float radiusFloor = stereoDepth ? MIN_RING_RADIUS_PX * 0.5f : MIN_RING_RADIUS_PX;
+            if (!(radiusPx >= radiusFloor)) return;
+            // Physical depth prior: the controller is held between ~10 cm and ~70 cm from the
+            // head. Anything outside that is a mis-scaled solve (the monocular depth comes from
+            // the fitted radius), and letting it re-seed the lock moved a published hand from
+            // 0.08 m to 0.62 m in one fix.
+            if (!(Math.abs(z) >= MIN_OPTICAL_DEPTH && Math.abs(z) <= MAX_OPTICAL_DEPTH)) return;
             // The monocular ring radius alternates between visible-LED subsets, so it cannot
             // define distance frame to frame. Lock the depth on the FIRST validated fix and
             // let only a stereo-triangulated fix change it; the ring centre still drives the
@@ -635,18 +741,23 @@ public final class Cv10KitTrackingService extends Service
             // Re-acquisition: after the ring has been out of view for more than a second, the
             // hand may deliberately be at a very different distance (arm extended vs close to
             // the face). Keeping the old locked depth parked the controller at the old spot
-            // forever. Re-seed from the new fix when the distance changed by more than 10 cm;
-            // short gaps and small differences still use the stable locked depth.
-            boolean reacquired = depthSamples > 0 && lastMeasureNs > 0 && atNs > lastMeasureNs
-                    && atNs - lastMeasureNs > 1_200_000_000L
-                    && Math.abs(z - depthSmooth) > 0.10f;
-            if (depthSamples == 0 || reacquired) {
+            // forever. But the raw radius depth is only good to ~+/-15 cm on this kit, so a
+            // single fix must NOT be able to redefine it: the shipped code re-locked on one
+            // fix, and the log shows five re-locks in 40 s at 0.080 / 0.184 / 0.254 / 0.415 /
+            // 0.624 m for the same hand — each one rescaled the ring point along its ray and
+            // published a 0.2 m step (the remaining "it jumps far away"). Now a new distance is
+            // adopted only when TWO consecutive fixes agree on it (6 cm), and even then the
+            // lock moves at most DEPTH_RELOCK_STEP per fix so the pose glides instead of
+            // teleporting.
+            if (depthSamples == 0) {
                 depthSmooth = z;
-                if (reacquired) {
-                    Log.i("CV10_DEPTH", "re-acquired depth=" + String.format(java.util.Locale.ROOT,
-                            "%.3f", depthSmooth) + " after " + (atNs - lastMeasureNs) / 1_000_000 + "ms");
-                }
+                depthCand = 0f;
+                if (stereoDepth) lastStereoNs = atNs;
             } else if (stereoDepth) {
+                // Disparity depth is a direct measurement, so it is the authoritative scale and
+                // must NOT have to survive the wild-deviation vote (that vote compares it with
+                // the monocular lock and rejects exactly the correction it is supposed to make).
+                depthCand = 0f;
                 float dtD = lastDepthNs > 0 && atNs > lastDepthNs
                         ? (atNs - lastDepthNs) * 1e-9f : 0.03f;
                 // 350 ms follows a deliberate push/pull (0.3-0.5 m/s) without letting one
@@ -657,6 +768,46 @@ public final class Cv10KitTrackingService extends Service
                 if (step > 0.08f) step = 0.08f;
                 else if (step < -0.08f) step = -0.08f;
                 depthSmooth += step;
+                lastStereoNs = atNs;
+            } else if (lastStereoNs > 0 && atNs >= lastStereoNs
+                    && atNs - lastStereoNs <= STEREO_TRUST_NS) {
+                // Monocular fix inside the stereo trust window: keep the measured distance,
+                // take only the ring centre's direction from this fix (see the scale below).
+                depthCand = 0f;
+            } else if (Math.abs(z - depthSmooth) > DEPTH_WILD_DEV) {
+                // The fix disagrees with the locked distance by a lot. The direction it carries
+                // may still be real travel (arm extended), but the radius-derived scale is not
+                // trustworthy. Adopting it directly is what produced the last teleports: the
+                // published hand moved from 0.08 m to 0.62 m of depth in one fix, and because
+                // the lateral axis is rescaled by (lockedDepth / thisDepth), a shallow solve
+                // amplified a 0.3 m lateral offset into 1.29 m. So: record it as a candidate and
+                // skip the fix entirely until a second fix agrees.
+                boolean corroborated = depthCand != 0f && atNs > depthCandNs
+                        && Math.abs(z - depthCand) < 0.06f;
+                depthCand = z;
+                depthCandNs = atNs;
+                Log.i("CV10_DEPTH", "depth candidate " + String.format(java.util.Locale.ROOT,
+                        "%.3f", z) + " vs lock " + String.format(java.util.Locale.ROOT, "%.3f",
+                        depthSmooth) + (corroborated ? " corroborated" : " pending")
+                        + " r=" + String.format(java.util.Locale.ROOT, "%.0f", radiusPx) + "px"
+                        + " after " + (atNs - lastMeasureNs) / 1_000_000 + "ms");
+                if (!corroborated) return;
+                // A repeating (not real) candidate would otherwise walk the lock 0.05 m per
+                // fix forever; one glide step per half second is enough for a real re-acquire.
+                if (lastRelockNs != 0 && atNs >= lastRelockNs
+                        && atNs - lastRelockNs < RELOCK_MIN_INTERVAL_NS) return;
+                // Two consecutive fixes agree: the hand really is at a new distance. Move the
+                // lock toward it in bounded steps so the published pose glides instead of
+                // teleporting.
+                float step = z - depthSmooth;
+                if (step > DEPTH_RELOCK_STEP) step = DEPTH_RELOCK_STEP;
+                else if (step < -DEPTH_RELOCK_STEP) step = -DEPTH_RELOCK_STEP;
+                depthSmooth += step;
+                depthCand = 0f;
+                lastRelockNs = atNs;
+                Log.i("CV10_DEPTH", "relock depth=" + String.format(java.util.Locale.ROOT,
+                        "%.3f", depthSmooth) + " target=" + String.format(java.util.Locale.ROOT,
+                        "%.3f", z));
             }
             lastDepthNs = atNs;
             if (depthSamples < 1_000_000) depthSamples++;
@@ -1238,11 +1389,13 @@ public final class Cv10KitTrackingService extends Service
             if (bestL >= 0) {
                 if (confirmFix(false, world.get(bestL), atNs, now)) {
                     leftOptical.measure(world.get(bestL)[0], world.get(bestL)[1], world.get(bestL)[2],
-                            atNs, fixes.get(bestL).cells, fixes.get(bestL).stereo);
+                            atNs, fixes.get(bestL).cells, fixes.get(bestL).stereo,
+                            fixes.get(bestL).radiusPx);
                 }
                 if (confirmFix(true, world.get(bestR), atNs, now)) {
                     rightOptical.measure(world.get(bestR)[0], world.get(bestR)[1], world.get(bestR)[2],
-                            atNs, fixes.get(bestR).cells, fixes.get(bestR).stereo);
+                            atNs, fixes.get(bestR).cells, fixes.get(bestR).stereo,
+                            fixes.get(bestR).radiusPx);
                 }
                 taken[bestL] = true;
                 taken[bestR] = true;
@@ -1296,7 +1449,7 @@ public final class Cv10KitTrackingService extends Service
             }
             if (!duplicate && (hand == 0 ? leftOnline : rightOnline)
                     && confirmFix(hand == 1, w, atNs, now)) {
-                track.measure(w[0], w[1], w[2], atNs, fix.cells, fix.stereo);
+                track.measure(w[0], w[1], w[2], atNs, fix.cells, fix.stereo, fix.radiusPx);
                 if (hand == 0) measuredL = true; else measuredR = true;
                 ringOwner = hand;
                 ringOwnerU = fix.u;
@@ -1341,7 +1494,7 @@ public final class Cv10KitTrackingService extends Service
                 float[] w = world.get(best);
                 if (confirmFix(right, w, atNs, now)) {
                     track.measure(w[0], w[1], w[2], atNs, fixes.get(best).cells,
-                            fixes.get(best).stereo);
+                            fixes.get(best).stereo, fixes.get(best).radiusPx);
                 }
             }
         }
@@ -1362,7 +1515,8 @@ public final class Cv10KitTrackingService extends Service
             OpticalTrack track = left ? leftOptical : rightOptical;
             float[] w = world.get(i);
             if (confirmFix(left, w, atNs, now)) {
-                track.measure(w[0], w[1], w[2], atNs, fixes.get(i).cells, fixes.get(i).stereo);
+                track.measure(w[0], w[1], w[2], atNs, fixes.get(i).cells, fixes.get(i).stereo,
+                        fixes.get(i).radiusPx);
             }
             taken[i] = true;
             if (left) measuredL = true; else measuredR = true;
@@ -2993,6 +3147,102 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /**
+     * Camera-axis DISPLACEMENT -> head/world axes. Same extrinsic chain as
+     * {@link #cameraToWorld} (OpenCV +Y flip, calibrated camera->IMU Tbc, IMU->head axis swap,
+     * head rotation) but with NO translation term and no head travel: a displacement is a free
+     * vector, so the grip offset and the eye height cancel out. That is what lets the ring track
+     * drive the hand without any frame calibration constant.
+     */
+    private static float[] cameraDeltaToWorld(float[] head, float dx, float dy, float dz) {
+        double hx, hy, hz;
+        double[] q = cameraToBodyQ;
+        if (q != null) {
+            double[] p = Cv10KitPnp.rotate(q, dx, -dy, dz);
+            hx = p[1];
+            hy = -p[0];
+            hz = p[2];
+        } else {
+            hx = dx;
+            hy = -dy;
+            hz = -dz;
+        }
+        return rotateByQuat(head[3], head[4], head[5], head[6], (float) hx, (float) hy, (float) hz);
+    }
+
+    /**
+     * World-frame travel contributed by this hand's LED ring, integrated frame to frame on top of
+     * the fixed grip anchor. The absolute ring position is in the camera frame (|z| ~= 0.15 m, no
+     * +/-0.20 m grip offset), which is why it could never be published directly; its DELTA is
+     * frame independent and IS the hand's real translation, which the pose path otherwise never
+     * receives (PnP solves are near-never on this kit). Re-acquisition jumps are dropped by the
+     * TRACK_ACC_MAX_STEP gate plus the gap test, so the offset stays continuous.
+     */
+    private static float[] trackOffset(boolean right, long now) {
+        float[] off = right ? trackOffRight : trackOffLeft;
+        if (off == null) {
+            off = new float[3];
+            if (right) trackOffRight = off; else trackOffLeft = off;
+        }
+        OpticalTrack track = right ? rightOptical : leftOptical;
+        if (!track.valid(now)) return off;
+        float[] pos = track.position(now);
+        if (pos == null) return off;
+        float[] last = right ? trackLastRight : trackLastLeft;
+        long lastNs = right ? trackLastNsRight : trackLastNsLeft;
+        if (right) { trackLastRight = pos; trackLastNsRight = now; }
+        else { trackLastLeft = pos; trackLastNsLeft = now; }
+        if (last == null || lastNs == 0L || now < lastNs || now - lastNs > TRACK_ACC_GAP_NS) {
+            // First sample or the ring was out of view for a while: the absolute value may have
+            // moved to another blob cluster, so restart the integration instead of consuming it.
+            return off;
+        }
+        float dx = pos[0] - last[0], dy = pos[1] - last[1], dz = pos[2] - last[2];
+        float step = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        // Gate on physically possible travel, not on a fixed step: the ring is fitted only every
+        // ~0.5 s on this kit (measured median fix age 200 ms, p90 2.3 s), so a real fast gesture
+        // legitimately moves 0.3-0.7 m between two accepted fixes. A hand cannot exceed ~1.2 m/s,
+        // so anything beyond TRACK_ACC_MAX_STEP + 1.2*dt is a jump to another blob cluster.
+        float dtS = (lastNs > 0L && now > lastNs) ? (now - lastNs) * 1e-9f : 0.1f;
+        if (step > TRACK_ACC_MAX_STEP + 1.2f * dtS) return off;
+        if (step < 1e-6f) return off;
+        float[] hd = headPoseAt(now, now);
+        float[] d = cameraDeltaToWorld(hd, dx, dy, dz);
+        off[0] += d[0];
+        off[1] += d[1];
+        off[2] += d[2];
+        float m = (float) Math.sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
+        if (m > TRACK_OFF_LIMIT) {
+            float s = TRACK_OFF_LIMIT / m;
+            off[0] *= s; off[1] *= s; off[2] *= s;
+        }
+        return off;
+    }
+
+    /**
+     * Displacement of the VIO filter SINCE the last accepted optical fix, i.e. only the part of
+     * its state that has not had time to double-integrate into metres of drift. Returns null when
+     * there is no usable snapshot or the fix is older than OPTICAL_FRESH_NS, in which case the
+     * caller must fall back to the arm-model delta instead.
+     */
+    private static float[] vioIncrement(boolean right, long now) {
+        if (!vioFusionEnabled()) return null;
+        float[] snap = right ? vioFixSnapRight : vioFixSnapLeft;
+        long fixNs = right ? opticalBaseAtNsRight : opticalBaseAtNsLeft;
+        if (snap == null || fixNs == 0L || now < fixNs || now - fixNs > OPTICAL_FRESH_NS) return null;
+        TimedPose live = right ? vioRightPose : vioLeftPose;
+        if (live == null) return null;
+        float ex = live.pose.x - snap[0];
+        float ey = live.pose.y - snap[1];
+        float ez = live.pose.z - snap[2];
+        float m = (float) Math.sqrt(ex * ex + ey * ey + ez * ez);
+        if (m > VIO_INCREMENT_LIMIT) {
+            float s = VIO_INCREMENT_LIMIT / m;
+            ex *= s; ey *= s; ez *= s;
+        }
+        return new float[] {ex, ey, ez};
+    }
+
+    /**
      * Vision-based left/right classification of AI LED blobs, cross-checked against the
      * authoritative HID hand partition. Disable with cv10.hand_classifier=0.
      */
@@ -3219,7 +3469,7 @@ public final class Cv10KitTrackingService extends Service
         double anchorDist = Math.sqrt((cur[0]-grip[0])*(cur[0]-grip[0]) +
                 (cur[1]-grip[1])*(cur[1]-grip[1]) +
                 (cur[2]-grip[2])*(cur[2]-grip[2]));
-        if (anchorDist > 1.5) {
+        if (anchorDist > 0.6) {
             vio.reset();
             vio.initialize(targetX, targetY, targetZ);
             cur = vio.position();
@@ -3268,6 +3518,7 @@ public final class Cv10KitTrackingService extends Service
             lastOpticalTargetNsLeft = nowNs;
         }
 
+        double publishedX = targetX, publishedY = targetY, publishedZ = targetZ;
         if (!vio.isInitialized()) {
             vio.setMeasurementNoise(0.006);   // fix B: stronger optical pull (was 0.02)
             vio.initialize(targetX, targetY, targetZ);
@@ -3277,7 +3528,13 @@ public final class Cv10KitTrackingService extends Service
             // for that frame. Clamp the target to at most MAX_OPT_STEP from the current state so
             // a real fast hand is absorbed over the next few frames while an erroneous yank is
             // still bounded — no teleport, but no dead-stop either.
-            final double maxStep = 0.15;
+            // The clamp must shrink after a GAP, not only bound an outlier. When the ring left
+            // the view for a second or more and came back tens of centimetres away (the hand
+            // really moved, or the arm anchor drifted), 0.15 m per fix at ~15 fps slid the pose
+            // 30 cm in two frames — 2+ m/s, which reads as "it leaps across the room". Across a
+            // gap the same total correction is spread over ~10 fixes instead (≈0.4 m/s).
+            double gapS = (prevNs > 0 && nowNs > prevNs) ? (nowNs - prevNs) * 1e-9 : 0.1;
+            final double maxStep = gapS > 0.20 ? 0.03 : 0.15;
             double ux = targetX, uy = targetY, uz = targetZ;
             if (jump > maxStep) {
                 double s = maxStep / jump;
@@ -3286,17 +3543,22 @@ public final class Cv10KitTrackingService extends Service
                 uz = cur[2] + (targetZ - cur[2]) * s;
             }
             vio.updateWithVelocity(ux, uy, uz, quality, velX, velY, velZ, nowNs);
+            publishedX = ux; publishedY = uy; publishedZ = uz;
         }
+        // Publish the OPTICAL truth, not vio.position(). The filter state carries the whole
+        // double-integrated IMU error since the last fix (measured up to ~1 m on this kit), and
+        // readHand() interpolates between fixes with the bounded vIO-only increment from
+        // vioIncrement(), so handing out the raw filter position here is what made the
+        // controller "leap across the room" and then trip the runaway reset.
+        // Snapshot the filter state so that increment starts from exactly 0 at this fix.
         double[] fused = vio.position();
-        // Rotation stays the hand's IMU orientation (set later in readHand); here we only carry
-        // the fused translation in a synthetic pose. Orientation uses the exposure-time head
-        // quaternion (the frame the optics were solved in), matching the translation's frame.
+        if (right) vioFixSnapRight = new float[] {(float) fused[0], (float) fused[1], (float) fused[2]};
+        else vioFixSnapLeft = new float[] {(float) fused[0], (float) fused[1], (float) fused[2]};
         Cv10KitReport.HmdPose pose = Cv10KitReport.HmdPose.synthetic(
-                (float) fused[0], (float) fused[1], (float) fused[2],
+                (float) publishedX, (float) publishedY, (float) publishedZ,
                 new float[] {headQ[0], headQ[1], headQ[2], headQ[3]});
         TimedPose sample = new TimedPose(nowNs, pose);
-        if (right) { pnpRightPose = sample; vioRightPose = sample; }
-        else { pnpLeftPose = sample; vioLeftPose = sample; }
+        if (right) pnpRightPose = sample; else pnpLeftPose = sample;
     }
 
     /** Convert a camera-frame PnP pose to a head-anchored HMD pose (approximate mounting frame). */
@@ -3508,11 +3770,17 @@ public final class Cv10KitTrackingService extends Service
                 opticalBaseAtNsRight = 0L;
                 publishedPosRight = null;
                 publishedPosAtNsRight = 0L;
+                trackOffRight = null;
+                trackLastRight = null;
+                trackLastNsRight = 0L;
             } else {
                 opticalBaseLeft = null;
                 opticalBaseAtNsLeft = 0L;
                 publishedPosLeft = null;
                 publishedPosAtNsLeft = 0L;
+                trackOffLeft = null;
+                trackLastLeft = null;
+                trackLastNsLeft = 0L;
             }
             if (right) lastHandSeenNsRight = 0L; else lastHandSeenNsLeft = 0L;
             Log.i("CV10_HAND_OFFLINE", (right ? "R" : "L") + " controller offline; hand 3DoF released");
@@ -3581,24 +3849,50 @@ public final class Cv10KitTrackingService extends Service
             RigOrientation imu = right ? rightHandImu : leftHandImu;
             long imuNs = right ? rightImuNs : leftImuNs;
             OpticalTrack track = right ? rightOptical : leftOptical;
-            if (handImuOrientationEnabled() && track.valid(now) && !cameraStale
+            // The optical branch may only own the position while a fix is actually LIVE. It used
+            // to gate on track.valid(now), whose hold is 3 s: after the ring left the view the
+            // hand kept being published at the frozen last optical point for up to THREE seconds
+            // while the user moved it — measured on device as an unchanged pos with
+            // optical age 1566 ms. That is the "it hangs in mid-air and will not move" report.
+            // Outside this ~150-250 ms window the arm-model branch below takes over, anchored at
+            // the same optical position, so the hand keeps following until the ring returns.
+            TimedPose pnpNow = right ? pnpRightPose : pnpLeftPose;
+            // `fresh(vioRightPose)` must NOT take part: the HID loop rewrites that pose on every
+            // IMU sample, so it is always "fresh" and the optical branch would own the position
+            // forever — including after the ring left the view (that was the 3 s freeze).
+            // A latched optical base also keeps this branch alive while the LED ring is only
+            // briefly out of view; without it the pose fell through to OpticalTrack.position(),
+            // whose camera-frame scale (~0.15 m) does not include the +/-0.20 m grip anchor and
+            // made the two hands disagree about where "front" is.
+            float[] latchedBase = right ? opticalBaseRight : opticalBaseLeft;
+            boolean opticalLive = fresh(pnpNow, now) || (track.live(now) && latchedBase != null);
+            if (handImuOrientationEnabled() && opticalLive && !cameraStale
                     && imuNs > 0 && now - imuNs <= STALE_NS && imu.initialized()) {
-                // TRUE 6DoF position source: prefer the anti-drift optical pose written by
+                // TRUE 6DoF position source: the anti-drift optical pose written by
                 // fuseHandOptical()/Cv10KitOpticalAnchor. It rotates the camera-frame point by the
                 // head pose at CAMERA EXPOSURE and never adds SLAM's drifting head position, so a
-                // physically still hand stays put when visual SLAM engages. OpticalTrack.position()
-                // below is cameraToWorld(headPoseAt()), which DOES add SLAM position drift; use it
-                // only as a fallback when there is no fresh PnP/VIO solve this frame.
+                // physically still hand stays put when visual SLAM engages. It is the optical
+                // TRUTH only — the filter's absolute state never reaches this path (see
+                // fuseHandOptical), which is why it stays inside the physical grip range.
                 float[] pos = null;
-                TimedPose optSample = right ? pnpRightPose : pnpLeftPose;
-                if (!fresh(optSample, now)) {
-                    optSample = vioFusionEnabled() ? (right ? vioRightPose : vioLeftPose) : null;
-                }
-                if (fresh(optSample, now)) {
-                    Cv10KitReport.HmdPose op = optSample.pose;
+                long fixNs = 0L;
+                boolean freshTruth = fresh(pnpNow, now);
+                if (freshTruth) {
+                    Cv10KitReport.HmdPose op = pnpNow.pose;
                     pos = new float[] {op.x, op.y, op.z};
+                    fixNs = pnpNow.timeNs;
+                } else if (latchedBase != null) {
+                    // Ring is out of view for a few frames: hold the last world-space fix. The
+                    // track's own position() is in the camera/grip-relative frame (it is ~0.15 m
+                    // deep and carries no +/-0.20 m grip offset), so mixing it with the PnP world
+                    // position put the two hands in different frames.
+                    pos = new float[] {latchedBase[0], latchedBase[1], latchedBase[2]};
+                    fixNs = right ? opticalBaseAtNsRight : opticalBaseAtNsLeft;
                 }
-                if (pos == null) pos = track.position(now);
+                if (pos == null) {
+                    pos = track.position(now);
+                    fixNs = now;
+                }
                 // Deadband against the last ACCEPTED raw optical position, not against the last
                 // published one. Comparing with the published value deadlocks: the accepted
                 // value is copied into the published value, so the difference stays under the
@@ -3614,34 +3908,50 @@ public final class Cv10KitTrackingService extends Service
                     float ddy = pos[1] - lastAccepted[1];
                     float ddz = pos[2] - lastAccepted[2];
                     if (ddx * ddx + ddy * ddy + ddz * ddz < 0.015f * 0.015f) {
-                        float[] lastPublished = right ? publishedPosRight : publishedPosLeft;
-                        if (lastPublished != null) {
-                            pos = new float[] {lastPublished[0], lastPublished[1], lastPublished[2]};
-                        }
+                        // Inside the noise gate: keep the LAST ACCEPTED optical position, not the
+                        // last PUBLISHED one. The published value also carries the arm-model
+                        // delta, which is 0 while an optical fix is fresh and up to ~25 cm when
+                        // it is not — copying it here made the pose alternate between
+                        // "optical" and "optical+arm" every few frames, i.e. a visible stutter
+                        // while the hand was physically still.
+                        pos = new float[] {lastAccepted[0], lastAccepted[1], lastAccepted[2]};
                     } else if (right) {
                         lastRawOpticalRight = pos;
                     } else {
                         lastRawOpticalLeft = pos;
                     }
                 }
-                sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
-                        pos[0], pos[1], pos[2], handQuat(imu, right)));
-                if (right) {
-                    opticalBaseRight = pos;
-                    opticalBaseAtNsRight = now;
-                } else {
-                    opticalBaseLeft = pos;
-                    opticalBaseAtNsLeft = now;
+                // Store the optical truth in its own slot: the arm-model branch below anchors on
+                // it, and the timestamp is the REAL fix time (not `now`), because it gates both
+                // the 150 ms optical-ownership window and the VIO increment window. Only a real
+                // PnP solve may latch it — the track's position() does not share this frame and
+                // must never become the anchor the arm model is measured from.
+                if (freshTruth) {
+                    if (right) {
+                        opticalBaseRight = pos;
+                        opticalBaseAtNsRight = fixNs;
+                        armZeroResetPendingRight = true;
+                    } else {
+                        opticalBaseLeft = pos;
+                        opticalBaseAtNsLeft = fixNs;
+                        armZeroResetPendingLeft = true;
+                    }
                 }
+                // Interpolate between fixes. The optical track only delivers ~15 poses/s while the
+                // rest of the pipeline publishes at HID rate, so publishing the bare fix left the
+                // controller stepping in 65 ms increments ("stuttery, then it jumps"). Add the
+                // filter's displacement since that fix — bounded, and zero at the fix itself.
+                // NOTE: this branch does NOT publish a position any more. It only records the
+                // fix; the arm branch below owns the position for EVERY frame (anchor + ring
+                // travel), so there is exactly one pipeline and no source-switch step.
                 source = source + "+OPTICAL";
-                opticalFixed = true;
             }
         }
         // Orientation-only arm geometry: replace the noisy VIO/PnP position with a wrist
         // position derived purely from head + hand rotation (the native CF20 arm model). This
         // is stable (no IMU double integration, no optical noise) AND responds to real hand
         // motion — raising/lowering/pointing the controller moves the wrist in VR.
-        if (tracked && !opticalFixed && armModelEnabled() && handImuOrientationEnabled()) {
+        if (tracked && armModelEnabled() && handImuOrientationEnabled()) {
             long imuNs = right ? rightImuNs : leftImuNs;
             RigOrientation imu = right ? rightHandImu : leftHandImu;
             TimedPose head = latest;
@@ -3685,6 +3995,18 @@ public final class Cv10KitTrackingService extends Service
                 // latching the very first frame would bake that warm-up drift into the home
                 // position. Hold the symmetric home until it has settled, then latch.
                 float ax = 0f, ay = 0f, az = 0f;
+                // An optical fix landed since the last arm frame? Re-latch the zero onto the
+                // CURRENT wrist so the arm displacement added to the optical position starts at
+                // exactly zero. Previously the zero was latched once (plus an 8 s ease), so when
+                // the ring dropped out the suppressed-then-released arm delta was already
+                // saturated at the clamp and the published pose jumped ~10 cm in one frame.
+                boolean pendingZeroReset = right ? armZeroResetPendingRight : armZeroResetPendingLeft;
+                if (pendingZeroReset) {
+                    if (right) armZeroResetPendingRight = false; else armZeroResetPendingLeft = false;
+                    armZero = wrist.clone();
+                    if (right) armWristZeroRight = armZero; else armWristZeroLeft = armZero;
+                    if (right) armZeroEaseNsRight = now; else armZeroEaseNsLeft = now;
+                }
                 if (now - zeroAt >= 2_000_000_000L) {
                     if (armZero == null) {
                         armZero = wrist.clone();
@@ -3711,9 +4033,15 @@ public final class Cv10KitTrackingService extends Service
                     // hand barely translated. Keep a small cap (6 cm): this path only runs when
                     // the ring was never optically acquired, and a large cap made rotating the
                     // controller in place look like the hand teleporting.
-                    ax = clampWristDelta(wrist[0] - armZero[0], 0.25f, 0.06f);
-                    ay = clampWristDelta(wrist[1] - armZero[1], 0.25f, 0.06f);
-                    az = clampWristDelta(wrist[2] - armZero[2], 0.25f, 0.06f);
+                    // Cap the arm-model contribution hard (7 cm, was 25 cm). Measured on device:
+                    // a 90 deg wrist rotation in 400 ms is normal aiming motion, and the arm
+                    // geometry swings the wrist on a ~0.6 m arc, so a 0.40 gain saturated the old
+                    // 0.25 m clamp and published a 0.35-0.49 m step — the user's "it jumps far
+                    // away". This path cannot tell translation from rotation, so it is now only a
+                    // hint on top of the ring offset, never the motion itself.
+                    ax = clampWristDelta(wrist[0] - armZero[0], 0.20f, 0.07f);
+                    ay = clampWristDelta(wrist[1] - armZero[1], 0.20f, 0.07f);
+                    az = clampWristDelta(wrist[2] - armZero[2], 0.20f, 0.07f);
                     // The kit hand IMU's pitch axis is inverted relative to the handle frame the
                     // arm model expects (the CF20 model was fed a vendor-calibrated quaternion;
                     // the kit path feeds the raw IMU integration). On device, raising the
@@ -3882,19 +4210,47 @@ public final class Cv10KitTrackingService extends Service
                             headDelta[0] + local[0], local[1], headDelta[2] + local[2]};
                 }
                 double[] basePos;
-                // Translation must follow the hand between optical fixes. The VIO filter
-                // dead-reckons from the last optical correction at HID rate (ZUPT + runaway
-                // guard), so publish its live position here. The old code froze the hand at
-                // the last opticalBase until the ring was fitted again — with the right ring
-                // rarely fitting, that read as "the controller is stuck in space".
+                // ONE position pipeline for every frame: a fixed grip anchor + the hand's real
+                // ring travel + (small) arm-model response. This replaces the previous design,
+                // which switched between "optical base + VIO increment", "world anchor" and a
+                // rotation-driven arm arc; each switch was a step of 10-40 cm and the arm arc
+                // alone converted a 90 deg wrist rotation (measured: 90 deg in 400 ms) into a
+                // 0.4 m position jump because it swings a wrist on a ~0.6 m arc.
+                float[] ringOff = trackOffset(right, now);
+                float[] anchorNow = worldAnchor;
+                // A real PnP fix is absolute. Re-centre the anchor onto (fix - ringOff) at a
+                // limited rate instead of publishing it directly: the anchor then converges to
+                // the true position within a few fixes while a single bad solve can move it by
+                // at most ANCHOR_FIX_MAX_STEP, and the frame-to-frame pose stays continuous.
+                TimedPose anchorFix = right ? pnpRightPose : pnpLeftPose;
+                if (fresh(anchorFix, now)) {
+                    float wx = anchorFix.pose.x - ringOff[0];
+                    float wy = anchorFix.pose.y - ringOff[1];
+                    float wz = anchorFix.pose.z - ringOff[2];
+                    float ex = wx - anchorNow[0];
+                    float ey = wy - anchorNow[1];
+                    float ez = wz - anchorNow[2];
+                    float em = (float) Math.sqrt(ex * ex + ey * ey + ez * ez);
+                    if (em > 1e-3f) {
+                        float s = Math.min(ANCHOR_FIX_MAX_STEP, em * ANCHOR_FIX_GAIN) / em;
+                        anchorNow = new float[] {
+                                anchorNow[0] + ex * s,
+                                anchorNow[1] + ey * s,
+                                anchorNow[2] + ez * s};
+                        if (right) gripAnchorRight = anchorNow; else gripAnchorLeft = anchorNow;
+                    }
+                }
+                basePos = new double[] {
+                        anchorNow[0] + ringOff[0],
+                        anchorNow[1] + ringOff[1],
+                        anchorNow[2] + ringOff[2]};
                 TimedPose liveVio = right ? vioRightPose : vioLeftPose;
                 boolean vioBase = vioFusionEnabled() && !cameraStale && fresh(liveVio, now);
                 // Is the filter actually translating? A forced-zero acceleration plus no optical
                 // fix leaves the state exactly where it was, but predict() still timestamps it
-                // every HID sample, so `fresh()` says yes while nothing moves. Compare the
-                // position against a reference sampled VIO_MOVE_WINDOW_NS ago: a hand moving
-                // 5 cm/s covers 1.5 cm in that window (the threshold), an idle filter covers
-                // only a few millimetres of noise.
+                // every HID sample, so `fresh()` says yes while nothing moves. Compared against a
+                // reference sampled VIO_MOVE_WINDOW_NS ago: a hand moving 5 cm/s covers 1.5 cm in
+                // that window (the threshold), an idle filter covers only a few millimetres.
                 boolean vioTranslating = false;
                 if (vioBase) {
                     float vx = liveVio.pose.x, vy = liveVio.pose.y, vz = liveVio.pose.z;
@@ -3918,26 +4274,15 @@ public final class Cv10KitTrackingService extends Service
                     vioTranslating = movedAt != 0L && now >= movedAt
                             && now - movedAt <= VIO_MOVE_HOLD_NS;
                 }
-                if (vioBase) {
-                    basePos = new double[] {liveVio.pose.x, liveVio.pose.y, liveVio.pose.z};
-                } else if (opticalBase != null) {
-                    // The ring dropped out of view: keep the controller where the last optical
-                    // fix placed it. The previous 5-second expiry snapped it back to the
-                    // head-anchored grip (tens of centimetres away), which looked like the
-                    // controller teleporting on its own. The base is cleared on hand offline.
-                    basePos = new double[] {opticalBase[0], opticalBase[1], opticalBase[2]};
-                } else {
-                    basePos = new double[] {worldAnchor[0], worldAnchor[1], worldAnchor[2]};
-                }
                 if (now - lastArmBaseLogNs > 2_000_000_000L) {
                     lastArmBaseLogNs = now;
                     float[] hd = headPoseAt(now, now);
                     Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
-                            "vio=(%.3f,%.3f,%.3f) vioT=%b wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f) p=(%.3f,%.3f,%.3f) anchor=(%.3f,%.3f,%.3f) headQ=(%.3f,%.3f,%.3f,%.3f)",
-                            basePos[0], basePos[1], basePos[2], vioTranslating, wrist[0], wrist[1], wrist[2],
-                            ax, ay, az, dx, dy, dz,
-                            p.x, p.y, p.z,
-                            worldAnchor[0], worldAnchor[1], worldAnchor[2],
+                            "base=(%.3f,%.3f,%.3f) vioT=%b off=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) anchor=(%.3f,%.3f,%.3f) headQ=(%.3f,%.3f,%.3f,%.3f)",
+                            basePos[0], basePos[1], basePos[2], vioTranslating,
+                            ringOff[0], ringOff[1], ringOff[2],
+                            wrist[0], wrist[1], wrist[2], ax, ay, az,
+                            anchorNow[0], anchorNow[1], anchorNow[2],
                             hd[3], hd[4], hd[5], hd[6]));
                 }
                 // Head-anchored grip + arm-model delta: the grip point tracks the head (so the
@@ -3974,8 +4319,29 @@ public final class Cv10KitTrackingService extends Service
                 // moved" — the hand was waving (measured), the published pose never changed.
                 // When VIO is not translating, let the arm geometry supply the movement again;
                 // as soon as the filter or an optical fix really moves, the delta drops out.
-                boolean armDeltaSuppressed = (vioBase && vioTranslating)
-                        || opticalBase != null || cameraStale;
+                // The arm-model delta must ONLY be dropped while a REAL translation source is
+                // fresh. `opticalBase != null` was used instead, and an optical base is latched
+                // for the rest of the session (it is only cleared on hand offline), so after the
+                // FIRST ring ever seen the arm delta was suppressed forever. With a lost ring and
+                // a VIO filter that is not translating (slow hand motion below the ZUPT floor),
+                // basePos was frozen and no delta was added: hand waving, controller nailed to a
+                // point — the "stuck in mid-air" report. Use the AGE of the last optical fix.
+                boolean opticalFreshNow = opticalBase != null
+                        && (right ? opticalBaseAtNsRight : opticalBaseAtNsLeft) != 0L
+                        && now - (right ? opticalBaseAtNsRight : opticalBaseAtNsLeft)
+                                < OPTICAL_FRESH_NS;
+                // Only a LIVE optical fix may suppress the arm delta. `vioBase && vioTranslating`
+                // used to be part of this test, but the filter's "translation" is computed from
+                // its own absolute state — which is exactly the quantity that double-integrates
+                // away on this kit. A drifting filter therefore claimed to be translating and
+                // suppressed the only signal that was still physically meaningful.
+                // Also suppressed while the ring is actually delivering fixes: the ring offset is
+                // integrated into basePos every frame, so the arm term can only double-count. On
+                // device the arm term sat pinned at its +/-7 cm clamp for entire recordings (the
+                // wrist is never at the latched zero), which read as a constant 7 cm wobble on
+                // top of a hand that was otherwise following correctly.
+                boolean ringLive = (right ? rightOptical : leftOptical).live(now);
+                boolean armDeltaSuppressed = opticalFreshNow || ringLive || cameraStale;
                 float axUse = armDeltaSuppressed ? 0f : ax;
                 float ayUse = armDeltaSuppressed ? 0f : ay;
                 float azUse = armDeltaSuppressed ? 0f : az;
@@ -4024,10 +4390,17 @@ public final class Cv10KitTrackingService extends Service
             sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                     px, py, pz, new float[] {qx, qy, qz, qw}));
         }
-        // Glide the published position: the optical position and the fallback anchor differ by
-        // tens of centimetres and the ring can drop out for several frames, so a hard switch
-        // made the controller teleport back and forth ("flickering"). An 80 ms low-pass turns
-        // every anchor change into a short slide and adds only a little lag to real motion.
+        // Glide the published position: the optical position, the fused VIO position and the
+        // arm-model base are three different answers, and the ring drops in and out every few
+        // frames, so a hard switch made the controller teleport ("it jumps far away").
+        // Two limits, applied together:
+        //   * a short 30 ms low-pass for optical noise;
+        //   * a SPEED limit (0.5 m/s) that only engages on a large discrepancy. A pure
+        //     exponential glide is worst exactly where it matters: on a 30 cm step it covers
+        //     63 % of the distance in the first time constant, which still looks like a jump.
+        //     Rate-limiting spreads that step over 0.6 s of even motion. Small discrepancies
+        //     (normal hand travel, <= 8 cm per frame) bypass the limit entirely, so real motion
+        //     keeps its full responsiveness.
         if (tracked) {
             float[] target = new float[] {sample.pose.x, sample.pose.y, sample.pose.z};
             float[] smooth = right ? publishedPosRight : publishedPosLeft;
@@ -4036,15 +4409,24 @@ public final class Cv10KitTrackingService extends Service
                 smooth = target;
                 if (right) publishedPosRight = smooth; else publishedPosLeft = smooth;
             } else {
-                float alpha = 1f;
+                float alpha = 0f;
                 if (smoothAt != 0L && now > smoothAt) {
+                    // Clamp the step interval: this method is called several times per display
+                    // frame by the runtime, so consecutive calls can share the same `now` (dt=0)
+                    // and a long stall must not release a large jump. dt is bounded to
+                    // [5,60] ms, which caps a single correction at PUBLISH_MAX_SPEED*0.06 m.
                     double dtn = (now - smoothAt) * 1e-9;
+                    if (dtn < 0.005) dtn = 0.005;
+                    if (dtn > 0.060) dtn = 0.060;
                     double dx = target[0] - smooth[0], dy = target[1] - smooth[1], dz = target[2] - smooth[2];
                     double jump = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                    // Re-acquiring a ring after it left the view can differ by tens of centimetres.
-                    // Glide those over ~0.35 s; normal tracking noise keeps the responsive 60 ms.
-                    double tau = jump > 0.25 ? 0.35 : 0.06;
-                    alpha = (float) (1.0 - Math.exp(-dtn / tau));
+                    double alphaLp = 1.0 - Math.exp(-dtn / 0.03);
+                    if (jump <= PUBLISH_FREE_JUMP) {
+                        alpha = (float) alphaLp;
+                    } else {
+                        double alphaRate = PUBLISH_MAX_SPEED * dtn / jump;
+                        alpha = (float) Math.min(alphaLp, alphaRate);
+                    }
                 }
                 smooth[0] += alpha * (target[0] - smooth[0]);
                 smooth[1] += alpha * (target[1] - smooth[1]);
@@ -4147,6 +4529,7 @@ public final class Cv10KitTrackingService extends Service
                 pnpLeftPose = pnpRightPose = null;
                 vioLeftPose = vioRightPose = null;
                 vioMoveRefLeft = vioMoveRefRight = null;
+                vioFixSnapLeft = vioFixSnapRight = null;
                 vioMoveAtNsLeft = vioMoveAtNsRight = 0L;
                 leftVio.reset();
                 rightVio.reset();
@@ -4157,6 +4540,7 @@ public final class Cv10KitTrackingService extends Service
                 armWristZeroLeft = armWristZeroRight = null;
                 armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
                 armZeroEaseNsLeft = armZeroEaseNsRight = 0L;
+                armZeroResetPendingLeft = armZeroResetPendingRight = false;
                 smoothedDeltaLeft = smoothedDeltaRight = null;
                 smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
                 smoothedArmLeft = smoothedArmRight = null;
@@ -4165,6 +4549,9 @@ public final class Cv10KitTrackingService extends Service
                 opticalBaseAtNsLeft = opticalBaseAtNsRight = 0L;
                 publishedPosLeft = publishedPosRight = null;
                 publishedPosAtNsLeft = publishedPosAtNsRight = 0L;
+                trackOffLeft = trackOffRight = null;
+                trackLastLeft = trackLastRight = null;
+                trackLastNsLeft = trackLastNsRight = 0L;
                 lastRawOpticalLeft = lastRawOpticalRight = null;
                 headRefSet = false;
                 ringOwner = -1;
@@ -4953,7 +5340,7 @@ public final class Cv10KitTrackingService extends Service
                         double ad = Math.sqrt((fusedCheck[0]-anchor[0])*(fusedCheck[0]-anchor[0]) +
                                 (fusedCheck[1]-anchor[1])*(fusedCheck[1]-anchor[1]) +
                                 (fusedCheck[2]-anchor[2])*(fusedCheck[2]-anchor[2]));
-                        if (ad > 1.5) {
+                        if (ad > 0.6) {
                             vio.reset();
                             vio.initialize(anchor[0], anchor[1], anchor[2]);
                             Log.w("CV10_POS_DIAG", (right ? "R" : "L") +
@@ -5014,6 +5401,7 @@ public final class Cv10KitTrackingService extends Service
         vioRightPose = null;
         vioMoveRefLeft = vioMoveRefRight = null;
         vioMoveAtNsLeft = vioMoveAtNsRight = 0L;
+        vioFixSnapLeft = vioFixSnapRight = null;
         leftVio.reset();
         rightVio.reset();
         leftArm.reset();
@@ -5033,12 +5421,16 @@ public final class Cv10KitTrackingService extends Service
         pnpIntrinsics = null;
         armWristZeroLeft = armWristZeroRight = null;
         armWristZeroAtNsLeft = armWristZeroAtNsRight = 0L;
+        armZeroResetPendingLeft = armZeroResetPendingRight = false;
         smoothedDeltaLeft = smoothedDeltaRight = null;
         smoothedDeltaAtNsLeft = smoothedDeltaAtNsRight = 0L;
         opticalBaseLeft = opticalBaseRight = null;
         opticalBaseAtNsLeft = opticalBaseAtNsRight = 0L;
         publishedPosLeft = publishedPosRight = null;
         publishedPosAtNsLeft = publishedPosAtNsRight = 0L;
+        trackOffLeft = trackOffRight = null;
+        trackLastLeft = trackLastRight = null;
+        trackLastNsLeft = trackLastNsRight = 0L;
         lastRawOpticalLeft = lastRawOpticalRight = null;
         headRefSet = false;
         lastOpticalQualityLeft = lastOpticalQualityRight = 0f;

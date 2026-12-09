@@ -30,7 +30,10 @@ package org.freedesktop.monado.openxr_runtime;
  */
 final class Cv10KitVioFusion {
     private static final int N = 6;
-    private static final double MAX_SPEED = 8.0;      // m/s, generous for a hand
+    // A hand peaks near 3 m/s; anything above 1.6 m/s in this state is integrated bias, not
+    // motion. The old 8 m/s ceiling let a runaway integration feed itself and walk the position
+    // metres away between optical fixes (measured 0.36 -> 1.40 m in three seconds).
+    private static final double MAX_SPEED = 1.6;      // m/s
     private static final double MAX_POS = 30.0;       // m, generous for a room
 
     // state
