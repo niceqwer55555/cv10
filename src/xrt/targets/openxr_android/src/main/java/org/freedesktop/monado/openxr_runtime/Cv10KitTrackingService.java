@@ -48,6 +48,20 @@ public final class Cv10KitTrackingService extends Service
     // display time. Rotation stays at 15 ms: gyro prediction over 86 ms would over-shoot.
     private static final long PREDICT_POS_NS = 80_000_000L;
     private static final long INPUT_TIMEOUT_NS = 5_000_000_000L;
+    // Gravity-compensated linear-acceleration floor (m/s^2) fed to the hand VIO filter. The
+    // stationary attitude-error floor measures ~0.1-0.2, real hand translation 0.6-4, so 0.30
+    // keeps the filter still when the hand rests without discarding lateral movement. Live-tunable
+    // with "setprop debug.cv10.accel_floor <m/s^2>".
+    private static final float ACCEL_RESIDUAL_FLOOR = 0.30f;
+    private static volatile float accelResidualFloor = ACCEL_RESIDUAL_FLOOR;
+    // A VIO filter that only ever receives a forced-zero acceleration and no optical fixes holds
+    // its position exactly, yet still publishes a "fresh" pose every HID sample — so freshness
+    // cannot distinguish "the hand is moving" from "the filter is frozen". Measure the actual
+    // displacement over this window instead; below VIO_MOVE_MIN the arm model is re-enabled so
+    // the hand still responds to being moved.
+    private static final long VIO_MOVE_WINDOW_NS = 300_000_000L;
+    private static final float VIO_MOVE_MIN = 0.015f;
+    private static final long VIO_MOVE_HOLD_NS = 400_000_000L;
 
     private static volatile Thread trackingWorker;
     // Set when the stock optical hand tracker itself cannot start on this device. sixDofCapable()
@@ -141,6 +155,26 @@ public final class Cv10KitTrackingService extends Service
     // places.
     private static volatile float[] opticalBaseLeft, opticalBaseRight;
     private static long opticalBaseAtNsLeft, opticalBaseAtNsRight;
+    // Head position at the moment the first hand pose was produced. Every hand position is
+    // expressed RELATIVE to this point. Before this reference existed the PnP path published
+    // `head absolute position + camera point`, and with no visual SLAM the native fallback head
+    // sits at a ~1.08 m eye height, so a hand solved by PnP landed at y=+0.86 while the optical
+    // track (grip-relative metres) put the other hand at y=-0.12. A hand that switched between
+    // the two sources jumped ~1 m vertically and then stayed there — the "controller hangs in
+    // the air and will not move" report. Deltas keep headset travel (the hand follows the user
+    // walking) without injecting the absolute eye height.
+    private static volatile float headRefX, headRefY, headRefZ;
+    private static volatile boolean headRefSet;
+    // Reference sample of the fused VIO position, refreshed every VIO_MOVE_WINDOW_NS, so the
+    // published-pose path can tell a filter that is really translating from one that is frozen
+    // on a forced-zero acceleration (see VIO_MOVE_MIN).
+    private static volatile float[] vioMoveRefLeft, vioMoveRefRight;
+    // Last ACCEPTED raw optical position per hand (not the published one). The deadband must
+    // compare against this so slow hand travel can accumulate past the gate; see the optical
+    // branch in readHand().
+    private static volatile float[] lastRawOpticalLeft, lastRawOpticalRight;
+    private static long vioMoveRefAtNsLeft, vioMoveRefAtNsRight;
+    private static long vioMoveAtNsLeft, vioMoveAtNsRight;
     // Final position low-pass shared by the optical and fallback paths, so switching anchors is a
     // short glide instead of a teleport.
     private static volatile float[] publishedPosLeft, publishedPosRight;
@@ -478,6 +512,11 @@ public final class Cv10KitTrackingService extends Service
                 t.oemExtrinsic = 0;
             }
             t.poseLogMs = (int) property("debug.cv10.pose_log_ms", t.poseLogMs);
+            // Live-tunable linear-acceleration floor (see ACCEL_RESIDUAL_FLOOR). The rest value
+            // depends on this unit's accelerometer bias, so it must be adjustable on device
+            // without a rebuild: setprop debug.cv10.accel_floor <m/s^2>.
+            accelResidualFloor = property("debug.cv10.accel_floor", accelResidualFloor);
+            if (!(accelResidualFloor > 0f) || accelResidualFloor > 4f) accelResidualFloor = 0.30f;
             t.invertY = "1".equals(systemProperty("debug.cv10.invert_y").trim());
             t.stickYInvert = "1".equals(systemProperty("debug.cv10.stick_y_invert").trim());
             if (t.poseLogMs < 50) t.poseLogMs = 50;
@@ -2162,6 +2201,8 @@ public final class Cv10KitTrackingService extends Service
         // world-frame accel which the VIO integrates into position drift. Learning/cancelling
         // the bias at rest is the upstream fix for that drift.
         private float gxBias, gyBias, gzBias;
+        // Accelerometer zero offset, BODY frame (learned while motionless, see integrate()).
+        private float accBiasX, accBiasY, accBiasZ;
         private float lastAx, lastAy, lastAz;
         private int steadyFrames;
         // Second, much faster bias path for the kit: a gyro that keeps reporting the SAME
@@ -2327,18 +2368,50 @@ public final class Cv10KitTrackingService extends Service
             // alignUp() maps that up axis to world +Y. So rotate the body reading into world,
             // then remove the +Y gravity to recover linear acceleration. Guard implausible
             // magnitudes (the Mahony path only trusts 5..15 m/s^2).
-            // When |a| is ~1 g the accelerometer is reading (almost) pure gravity. The
-            // residual after subtracting 9.81 is only attitude-estimate error / noise, but
-            // integrating it drives unbounded position drift (seen as pos slamming to the
-            // +/-30 m clamp). Force it to zero in this regime — real hand translation always
-            // tilts |a| away from 1 g, and those motion samples are kept in full below.
-            if (accelIsGravity) {
-                axWorld = ayWorld = azWorld = 0f;
-            } else if (norm > 2f && norm < 30f) {
-                float[] world = rotateByQuat(x, y, z, w, ax, ay, az);
-                axWorld = world[0];
-                ayWorld = world[1] - 9.81f;
-                azWorld = world[2];
+            // Gate on the gravity-compensated RESIDUAL, not on |a|.
+            // The old test zeroed the whole sample whenever |a| sat in the 8.3..11.3 "pure
+            // gravity" band, on the assumption that real hand translation always tilts |a| away
+            // from 1 g. That is only true for VERTICAL motion: 1 m/s^2 of lateral acceleration
+            // on top of 9.81 gives |a| = 9.86, deep inside the band. So every normal
+            // left/right/forward/back movement was forced to zero, the VIO filter never
+            // integrated it, the published position stayed fixed, and the arm-model delta was
+            // suppressed because a "fresh" VIO base existed — the hand literally hung in space
+            // and could not be moved (measured on device: world accel 0.000 for 40 s while the
+            // controller was being waved). Removing the 9.81 along the estimated up axis leaves
+            // the true linear acceleration; a real hand movement is 0.6-4 m/s^2 while the
+            // stationary attitude-error floor is ~0.1-0.2 m/s^2, so a small residual floor
+            // removes creep without eating translation.
+            float resid = 0f;
+            if (norm > 2f && norm < 30f) {
+                // Learn the accelerometer's own zero offset, in the BODY frame, while the hand is
+                // still. This unit reads ~1.1 m/s^2 of horizontal error at rest (measured with the
+                // controller sitting on the desk: world residual (0.46,-0.03,-0.97), |a|=9.84).
+                // The old code hid that by zeroing every near-1g sample, which also zeroed real
+                // lateral motion; feeding it into the filter unremoved would instead integrate a
+                // constant 1 m/s^2 into ~0.1 m/s of creep every 100 ms. Learning it in body frame
+                // means it stays correct when the wrist rotates, and only a genuinely motionless
+                // hand (biasStill: 1 g, near-zero gyro variance) may teach it — otherwise a slow
+                // deliberate movement would be mistaken for bias and cancelled out.
+                if (biasStill) {
+                    float[] worldRaw = rotateByQuat(x, y, z, w, ax, ay, az);
+                    float[] b = rotateByQuat(-x, -y, -z, w,
+                            worldRaw[0], worldRaw[1] - 9.81f, worldRaw[2]);
+                    accBiasX += kMean * (b[0] - accBiasX);
+                    accBiasY += kMean * (b[1] - accBiasY);
+                    accBiasZ += kMean * (b[2] - accBiasZ);
+                }
+                float[] world = rotateByQuat(x, y, z, w,
+                        ax - accBiasX, ay - accBiasY, az - accBiasZ);
+                resid = (float) Math.sqrt(world[0] * world[0]
+                        + (world[1] - 9.81f) * (world[1] - 9.81f)
+                        + world[2] * world[2]);
+                if (resid >= accelResidualFloor) {
+                    axWorld = world[0];
+                    ayWorld = world[1] - 9.81f;
+                    azWorld = world[2];
+                } else {
+                    axWorld = ayWorld = azWorld = 0f;
+                }
             } else {
                 axWorld = ayWorld = azWorld = 0f;
             }
@@ -2349,8 +2422,9 @@ public final class Cv10KitTrackingService extends Service
                 if (wDiagNs - lastWorldAccelDiagNs > 500_000_000L) {
                     lastWorldAccelDiagNs = wDiagNs;
                     Log.i("CV10_ACCEL_RAW", String.format(java.util.Locale.ROOT,
-                            "raw=(%.2f,%.2f,%.2f) norm=%.2f gravOnly=%b world=(%.3f,%.3f,%.3f)",
-                            ax, ay, az, norm, accelIsGravity, axWorld, ayWorld, azWorld));
+                            "raw=(%.2f,%.2f,%.2f) norm=%.2f gravOnly=%b resid=%.3f accBias=(%.2f,%.2f,%.2f) world=(%.3f,%.3f,%.3f)",
+                            ax, ay, az, norm, accelIsGravity, resid,
+                            accBiasX, accBiasY, accBiasZ, axWorld, ayWorld, azWorld));
                 }
             }
         }
@@ -2381,6 +2455,7 @@ public final class Cv10KitTrackingService extends Service
             x = 0; y = 0; z = 0; w = 1f; lastNs = 0;
             axWorld = ayWorld = azWorld = 0f;
             gxBias = gyBias = gzBias = 0f;
+            accBiasX = accBiasY = accBiasZ = 0f;
             gyroMeanX = gyroMeanY = gyroMeanZ = 0f;
             gyroDevAvg = 0f;
             biasLockFrames = 0;
@@ -2478,7 +2553,16 @@ public final class Cv10KitTrackingService extends Service
                     " perm=" + usb.hasPermission(device));
             if (device.getVendorId() != Cv10KitReport.VENDOR_ID ||
                     device.getProductId() != Cv10KitReport.PRODUCT_ID) continue;
-            if (!usb.hasPermission(device)) return false;
+            if (!usb.hasPermission(device)) {
+                // Android drops USB device permissions when the app is reinstalled, and this
+                // runtime is reinstalled on every build. Without it the probe returns false, the
+                // native side sets use_kit=0 and the whole session silently falls back to the
+                // 3DoF path — the kit controllers are never created, so they "disappear". Ask
+                // here instead of relying on the user finding the kit card in the device page:
+                // the system dialog shows over the running session and one tap restores 6DoF.
+                requestUsbPermission(context, usb, device);
+                return false;
+            }
             // Capability is complete. Auto-start the locator with both hands so
             // a session opened without the UI button still receives 6DoF data.
             // Gate on handsRequested(), not trackingRequested(): the service may already
@@ -2498,6 +2582,31 @@ public final class Cv10KitTrackingService extends Service
             return true;
         }
         return false;
+    }
+
+    private static long lastUsbPermRequestNs;
+
+    /**
+     * Ask the system for access to the 6DoF kit. Android revokes USB device permissions when the
+     * APK is reinstalled, and a revoked permission is indistinguishable from "no kit" for the rest
+     * of the pipeline (use_kit=0, no controllers). Rate-limited so a repeatedly failing session
+     * cannot spam the dialog.
+     */
+    private static void requestUsbPermission(Context context, UsbManager usb, UsbDevice device) {
+        long now = System.nanoTime();
+        if (lastUsbPermRequestNs != 0L && now - lastUsbPermRequestNs < 10_000_000_000L) return;
+        lastUsbPermRequestNs = now;
+        try {
+            Intent callback = new Intent(context.getPackageName() + ".KIT_USB_PERMISSION")
+                    .setPackage(context.getPackageName());
+            PendingIntent pending = PendingIntent.getBroadcast(context, 0, callback,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            usb.requestPermission(device, pending);
+            Log.i("CV10_6DOF_PROBE", "usb permission requested vid=" + device.getVendorId()
+                    + " pid=" + device.getProductId());
+        } catch (Throwable t) {
+            Log.i("CV10_6DOF_PROBE", "usb permission request failed: " + t);
+        }
     }
 
     // The OpenXR service and this service both use the application process.
@@ -2810,7 +2919,12 @@ public final class Cv10KitTrackingService extends Service
         }
         float[] w = rotateByQuat(head[3], head[4], head[5], head[6],
                 (float) hx, (float) (hy + tune.handYOffset), (float) hz);
-        return new float[] {head[0] + w[0], head[1] + w[1], head[2] + w[2], side};
+        // Grip-relative frame, exactly like pnpToHmd(): head travel only, never the head's
+        // absolute eye height. Adding head[1] here made the optical track sit ~1 m above the
+        // PnP path once the two head sources disagreed (fallback y=0 vs a real 1.08 m), so a
+        // hand that changed source jumped a metre and then stayed there.
+        float[] headDelta = headDeltaFrom(head[0], head[1], head[2]);
+        return new float[] {headDelta[0] + w[0], w[1], headDelta[2] + w[2], side};
     }
 
     /** Head-anchored grip: to each side, a little below the eyes and comfortably in front. */
@@ -2827,8 +2941,11 @@ public final class Cv10KitTrackingService extends Service
         // to sit "behind the view". Both icons stay inside the lens at this offset.
         float lx = right ? 0.20f : -0.20f, ly = -0.22f, lz = -0.45f;
         float[] world = rotateByQuat(qx, qy, qz, qw, lx, ly, lz);
+        // Same grip-relative frame as the optical track and the PnP path: head travel yes,
+        // head absolute eye height no (see headDeltaFrom).
+        float[] headDelta = headDeltaFrom(hx, hy, hz);
         return Cv10KitReport.HmdPose.synthetic(
-                hx + world[0], hy + world[1], hz + world[2],
+                headDelta[0] + world[0], world[1], headDelta[2] + world[2],
                 new float[] {qx, qy, qz, qw});
     }
 
@@ -3183,6 +3300,28 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /** Convert a camera-frame PnP pose to a head-anchored HMD pose (approximate mounting frame). */
+    /**
+     * Head travel since the first published hand pose, in metres. Hand positions live in a
+     * grip-relative frame whose origin is the eye plane at that moment; adding the head's
+     * ABSOLUTE position (SLAM/fallback eye height ~1.08 m) instead put one hand 1 m above the
+     * other whenever the two hands used different position sources. The delta keeps the
+     * follow-the-headset behaviour the user asked for and drops the constant eye height.
+     */
+    private static float[] headDeltaFrom(float hx, float hy, float hz) {
+        // A missing head pose arrives as the all-zero fallback. Do NOT latch that as the
+        // reference: the first real pose carries a ~1.08 m eye height and the whole hand frame
+        // would jump by exactly that amount.
+        if (hx == 0f && hy == 0f && hz == 0f) return new float[] {0f, 0f, 0f};
+        if (!headRefSet) {
+            headRefX = hx;
+            headRefY = hy;
+            headRefZ = hz;
+            headRefSet = true;
+            return new float[] {0f, 0f, 0f};
+        }
+        return new float[] {hx - headRefX, hy - headRefY, hz - headRefZ};
+    }
+
     private static Cv10KitReport.HmdPose pnpToHmd(Cv10KitPnp.Pose pnp) {
         float hx = 0f, hy = 0f, hz = 0f, qx = 0f, qy = 0f, qz = 0f, qw = 1f;
         TimedPose head = latest;
@@ -3213,8 +3352,14 @@ public final class Cv10KitTrackingService extends Service
         // Camera +Z is forward, HMD -Z is forward; +Y is down in camera, up in HMD.
         float[] world = rotateByQuat(qx, qy, qz, qw,
                 (float) tx, (float) -ty, (float) -tz);
+        // Publish relative to the head reference, NOT head absolute + camera point. With no
+        // visual SLAM the native fallback head sits at a ~1.08 m eye height, so the old
+        // `hx + world[0]` produced y=+0.86 for one hand while the grip-relative optical track
+        // produced y=-0.12 for the other. A hand switching source jumped ~1 m and stayed there.
+        float[] headDelta = headDeltaFrom(hx, hy, hz);
         return Cv10KitReport.HmdPose.synthetic(
-                hx + world[0], hy + world[1], hz + world[2], new float[] {qx, qy, qz, qw});
+                headDelta[0] + world[0], headDelta[1] + world[1], headDelta[2] + world[2],
+                new float[] {qx, qy, qz, qw});
     }
 
     /** Load the optional debug.inject replay CSV once; empty property disables it. */
@@ -3454,17 +3599,29 @@ public final class Cv10KitTrackingService extends Service
                     pos = new float[] {op.x, op.y, op.z};
                 }
                 if (pos == null) pos = track.position(now);
-                // Deadband against the last PUBLISHED position. A resting controller's circle
-                // fit still wanders one or two centimetres as the visible LED subset changes;
-                // alpha-beta smoothing only turns that noise into a slow visible drift. Real
-                // hand motion is well above 1.5 cm, so it still follows 1:1.
-                float[] lastPublished = right ? publishedPosRight : publishedPosLeft;
-                if (lastPublished != null) {
-                    float ddx = pos[0] - lastPublished[0];
-                    float ddy = pos[1] - lastPublished[1];
-                    float ddz = pos[2] - lastPublished[2];
+                // Deadband against the last ACCEPTED raw optical position, not against the last
+                // published one. Comparing with the published value deadlocks: the accepted
+                // value is copied into the published value, so the difference stays under the
+                // 1.5 cm gate forever and a hand moving slower than ~1.5 cm per frame never
+                // moves the controller again ("it hangs in space and will not move"). Measuring
+                // against the last accepted sample lets slow travel accumulate until it crosses
+                // the gate while a resting controller's +/-1 cm circle-fit wander still cannot.
+                float[] lastAccepted = right ? lastRawOpticalRight : lastRawOpticalLeft;
+                if (lastAccepted == null) {
+                    if (right) lastRawOpticalRight = pos; else lastRawOpticalLeft = pos;
+                } else {
+                    float ddx = pos[0] - lastAccepted[0];
+                    float ddy = pos[1] - lastAccepted[1];
+                    float ddz = pos[2] - lastAccepted[2];
                     if (ddx * ddx + ddy * ddy + ddz * ddz < 0.015f * 0.015f) {
-                        pos = new float[] {lastPublished[0], lastPublished[1], lastPublished[2]};
+                        float[] lastPublished = right ? publishedPosRight : publishedPosLeft;
+                        if (lastPublished != null) {
+                            pos = new float[] {lastPublished[0], lastPublished[1], lastPublished[2]};
+                        }
+                    } else if (right) {
+                        lastRawOpticalRight = pos;
+                    } else {
+                        lastRawOpticalLeft = pos;
                     }
                 }
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
@@ -3712,11 +3869,17 @@ public final class Cv10KitTrackingService extends Service
                     // Head-relative arm anchor: follow the headset and keep the hand at arm's
                     // length in front of it, instead of a world-fixed point that the user
                     // leaves behind when walking or turning.
+                    // Only the head's TRAVEL and orientation may enter here. The head's
+                    // absolute position carries the SLAM/fallback eye height (~1.08 m); adding
+                    // it parked this hand at y=+0.86 while the optical track (grip-relative)
+                    // put the other hand at y=-0.12, i.e. one controller hung a metre above
+                    // the other and never came down. Keep the local vertical offset alone.
                     float[] hd = headPoseAt(now, now);
                     float[] local = rotateByQuat(hd[3], hd[4], hd[5], hd[6],
                             right ? 0.20f : -0.20f, -0.22f, -0.45f);
+                    float[] headDelta = headDeltaFrom(hd[0], hd[1], hd[2]);
                     worldAnchor = new float[] {
-                            hd[0] + local[0], hd[1] + local[1], hd[2] + local[2]};
+                            headDelta[0] + local[0], local[1], headDelta[2] + local[2]};
                 }
                 double[] basePos;
                 // Translation must follow the hand between optical fixes. The VIO filter
@@ -3726,6 +3889,35 @@ public final class Cv10KitTrackingService extends Service
                 // rarely fitting, that read as "the controller is stuck in space".
                 TimedPose liveVio = right ? vioRightPose : vioLeftPose;
                 boolean vioBase = vioFusionEnabled() && !cameraStale && fresh(liveVio, now);
+                // Is the filter actually translating? A forced-zero acceleration plus no optical
+                // fix leaves the state exactly where it was, but predict() still timestamps it
+                // every HID sample, so `fresh()` says yes while nothing moves. Compare the
+                // position against a reference sampled VIO_MOVE_WINDOW_NS ago: a hand moving
+                // 5 cm/s covers 1.5 cm in that window (the threshold), an idle filter covers
+                // only a few millimetres of noise.
+                boolean vioTranslating = false;
+                if (vioBase) {
+                    float vx = liveVio.pose.x, vy = liveVio.pose.y, vz = liveVio.pose.z;
+                    float[] ref = right ? vioMoveRefRight : vioMoveRefLeft;
+                    long refNs = right ? vioMoveRefAtNsRight : vioMoveRefAtNsLeft;
+                    if (ref == null || now < refNs || now - refNs > VIO_MOVE_WINDOW_NS) {
+                        ref = new float[] {vx, vy, vz};
+                        if (right) { vioMoveRefRight = ref; vioMoveRefAtNsRight = now; }
+                        else { vioMoveRefLeft = ref; vioMoveRefAtNsLeft = now; }
+                    }
+                    float mdx = vx - ref[0], mdy = vy - ref[1], mdz = vz - ref[2];
+                    if (mdx * mdx + mdy * mdy + mdz * mdz >= VIO_MOVE_MIN * VIO_MOVE_MIN) {
+                        // Latch the moment real translation was seen. The reference is reset every
+                        // window, so a steady 10 cm/s hand covers 3 cm per window and crosses the
+                        // 1.5 cm threshold only in the second half of each one — without this hold
+                        // the arm-delta suppression would flicker on/off every 300 ms and the
+                        // published position would jerk.
+                        if (right) vioMoveAtNsRight = now; else vioMoveAtNsLeft = now;
+                    }
+                    long movedAt = right ? vioMoveAtNsRight : vioMoveAtNsLeft;
+                    vioTranslating = movedAt != 0L && now >= movedAt
+                            && now - movedAt <= VIO_MOVE_HOLD_NS;
+                }
                 if (vioBase) {
                     basePos = new double[] {liveVio.pose.x, liveVio.pose.y, liveVio.pose.z};
                 } else if (opticalBase != null) {
@@ -3741,8 +3933,8 @@ public final class Cv10KitTrackingService extends Service
                     lastArmBaseLogNs = now;
                     float[] hd = headPoseAt(now, now);
                     Log.i("CV10_ARM_BASE", (right ? "R " : "L ") + String.format(java.util.Locale.ROOT,
-                            "vio=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f) p=(%.3f,%.3f,%.3f) anchor=(%.3f,%.3f,%.3f) headQ=(%.3f,%.3f,%.3f,%.3f)",
-                            basePos[0], basePos[1], basePos[2], wrist[0], wrist[1], wrist[2],
+                            "vio=(%.3f,%.3f,%.3f) vioT=%b wrist=(%.3f,%.3f,%.3f) armDelta=(%.3f,%.3f,%.3f) rawOpt=(%.3f,%.3f,%.3f) p=(%.3f,%.3f,%.3f) anchor=(%.3f,%.3f,%.3f) headQ=(%.3f,%.3f,%.3f,%.3f)",
+                            basePos[0], basePos[1], basePos[2], vioTranslating, wrist[0], wrist[1], wrist[2],
                             ax, ay, az, dx, dy, dz,
                             p.x, p.y, p.z,
                             worldAnchor[0], worldAnchor[1], worldAnchor[2],
@@ -3773,9 +3965,20 @@ public final class Cv10KitTrackingService extends Service
                 // swings the hand up to 6 cm with every wrist rotation and glides it back when
                 // the ring reappears: on device that reads as "the controller always floats".
                 // Keep the last optical position and wait for the ring instead.
-                float axUse = (vioBase || opticalBase != null || cameraStale) ? 0f : ax;
-                float ayUse = (vioBase || opticalBase != null || cameraStale) ? 0f : ay;
-                float azUse = (vioBase || opticalBase != null || cameraStale) ? 0f : az;
+                // The arm-model delta is suppressed whenever a real translation source exists, so
+                // a wrist rotation cannot swing the published position (that read as teleporting).
+                // But a STALE VIO base is not a translation source: with both the accelerometer
+                // residual and the optical ring unavailable the filter holds its last position
+                // forever, and suppressing the arm delta on top of that froze the controller
+                // outright. This is what the user described as "it hangs in space and cannot be
+                // moved" — the hand was waving (measured), the published pose never changed.
+                // When VIO is not translating, let the arm geometry supply the movement again;
+                // as soon as the filter or an optical fix really moves, the delta drops out.
+                boolean armDeltaSuppressed = (vioBase && vioTranslating)
+                        || opticalBase != null || cameraStale;
+                float axUse = armDeltaSuppressed ? 0f : ax;
+                float ayUse = armDeltaSuppressed ? 0f : ay;
+                float azUse = armDeltaSuppressed ? 0f : az;
                 sample = new TimedPose(now, Cv10KitReport.HmdPose.synthetic(
                         (float) (basePos[0] + axUse), (float) (basePos[1] + ayUse), (float) (basePos[2] + azUse),
                         new float[] {p.qx, p.qy, p.qz, p.qw}));
@@ -3943,6 +4146,8 @@ public final class Cv10KitTrackingService extends Service
                 leftPose = rightPose = null;
                 pnpLeftPose = pnpRightPose = null;
                 vioLeftPose = vioRightPose = null;
+                vioMoveRefLeft = vioMoveRefRight = null;
+                vioMoveAtNsLeft = vioMoveAtNsRight = 0L;
                 leftVio.reset();
                 rightVio.reset();
                 leftOpticalAnchor.reset();
@@ -3960,6 +4165,8 @@ public final class Cv10KitTrackingService extends Service
                 opticalBaseAtNsLeft = opticalBaseAtNsRight = 0L;
                 publishedPosLeft = publishedPosRight = null;
                 publishedPosAtNsLeft = publishedPosAtNsRight = 0L;
+                lastRawOpticalLeft = lastRawOpticalRight = null;
+                headRefSet = false;
                 ringOwner = -1;
                 ringOwnerU = ringOwnerV = 0f;
                 ringOwnerNs = 0L;
@@ -4805,6 +5012,8 @@ public final class Cv10KitTrackingService extends Service
         pnpRightPose = null;
         vioLeftPose = null;
         vioRightPose = null;
+        vioMoveRefLeft = vioMoveRefRight = null;
+        vioMoveAtNsLeft = vioMoveAtNsRight = 0L;
         leftVio.reset();
         rightVio.reset();
         leftArm.reset();
@@ -4830,6 +5039,8 @@ public final class Cv10KitTrackingService extends Service
         opticalBaseAtNsLeft = opticalBaseAtNsRight = 0L;
         publishedPosLeft = publishedPosRight = null;
         publishedPosAtNsLeft = publishedPosAtNsRight = 0L;
+        lastRawOpticalLeft = lastRawOpticalRight = null;
+        headRefSet = false;
         lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
         lastOpticalTargetLeft = lastOpticalTargetRight = null;
         lastOpticalTargetNsLeft = lastOpticalTargetNsRight = 0L;
