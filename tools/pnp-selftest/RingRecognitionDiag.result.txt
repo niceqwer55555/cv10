@@ -1,0 +1,33 @@
+6DoF LED-ring recognition diagnostic on REAL CV10 capture (captures/6dof-20261206).
+Drives the shipped Cv10KitBlobDetector.detectSpots(y8,50) -> removeDenseLines ->
+findEllipseRings / findSpotRings via reflection (cam0 only, one Intrinsics from
+calibration.txt cam0_k = 234.9 235.0 320.6 252.0). Only LED/short-exposure frames
+(frameMean <= 15) are sampled; every 80th frame.
+
+[motion4] LEDframes=89 avgBlobs=6.3 blobs>56=0
+   ellipse fixes: 0 rings=87  1 ring=2  >=2 rings=0
+   circle-RANSAC: 0 rings=82  1 ring=7
+[motion3] LEDframes=72 avgBlobs=10.9 blobs>56=0
+   ellipse fixes: 0 rings=64  1 ring=7  >=2 rings=1
+   circle-RANSAC: 0 rings=19  1 ring=48
+
+Sample motion4 frame cam_2116.y8 (ellipse found 0): 8 spots all in x=508..590,
+y=164..215 -> a ring clipped by camera0's RIGHT edge (image width 640), seen
+near edge-on. This is exactly the case commit c0aa907 relaxed the gates for
+(minor/major 0.3->0.10, arc 106->50 deg, gap 150->230 deg, centre up to 32px
+outside the image) and added unconditional circle-RANSAC fallback.
+
+Interpretation:
+- Single-camera ring fitting is fragile whenever the hand is edge-on or near a
+  frame edge. motion3 (ring face-on) resolves 48/72 frames via circle RANSAC;
+  motion4 (forward/back push-pull, ring often clipped/edge-on) resolves only
+  7/89. This is a LOWER bound: the runtime uses BOTH cameras plus stereo LED
+  triangulation (solveStereoHand -> solveGeometric), which resolves 238/534
+  motion4 frames (44%) per RealCaptureStereoTest, without needing a ring fit.
+- So the recognition problem is NOT "no optical fix exists at all": stereo
+  geometry carries depth on motion4. The fragility is in the monocular ring-fit
+  fallback used when stereo fails / camera1 has no view, and in left-right ring
+  ownership when only one ring is visible.
+- Consequence for the slow-translation symptom: optical fixes are bursty; when
+  a ring drops out the VIO must dead-reckon from IMU, which was the lag source
+  fixed by A/B/C in TrackingLatencySelfTest.

@@ -544,6 +544,46 @@ ControllerRecognition 21/21、Phone3DofBinding 16/16；True6DoF 14/20（既有 a
 `cv10.vio_fusion`。排障看 `CV10_HAND_POSE` 的 `source`：`+OPTICAL` = 真 6DoF 光学位姿；
 `+ARM` = 头锁/臂模型回退。
 
+### 3.16 手柄空间平移慢：VIO jump guard / 低增益 / ZUPT 三因修复（2026-12-09）
+
+真 6DoF 已修好后，实测"手柄跟随空间移动明显偏慢"。`TrackingLatencySelfTest` 用真实
+`Cv10KitVioFusion` 按运行节奏（光学 15fps/66ms、IMU 125Hz/8ms）、手 0.5 m/s 恒速移动，
+量化出三个叠加根因（发布位置相对真值的滞后）：
+
+| 根因 | 位置 | 机制 | 单独滞后 |
+| --- | --- | --- | --- |
+| **A** jump guard 硬拒绝 | `fuseHandOptical()` `jump<0.15 才 update` | 快速移动时 target 与当前位置差 >0.15 m 就整帧丢弃光学更新，VIO 位置停滞 | avg 0.318 m / max 0.843 m |
+| **B** 测量噪声过大 | `Cv10KitVioFusion.measNoiseBase=0.02` | 卡尔曼增益偏低，位置只被光学缓慢拉动 | 去掉 A 后仍 0.132 m |
+| **C** ZUPT 阻尼恒速手 | `predict()` `aScale<0.35 → 速度指数衰减` | 恒速手加速度≈0，被当作静止，速度每帧衰减，位置跟不上有光学间隔 | 叠加滞后主因 |
+
+**修复**：
+- **A**：jump guard 由"skip"改为"clamp 限幅吸收"——大跳变不丢弃，而是把 target 朝当前
+  位置限制到最多 `0.15 m` 再喂滤波器；错误跳变仍被限幅，真实快速手不再整帧停摆。
+- **B**：初始化时 `vio.setMeasurementNoise(0.006)`（原 0.02），光学拉力更强但不失控（低
+  quality 仍按 `R=r/q²` 放大）。
+- **C**：新增 `Cv10KitVioFusion.updateWithVelocity()`，用连续两光学 fix 的有限差分速度
+  （相机曝光时钟、限 3 m/s）校正速度状态；`predict()` 在光学速度新鲜（<150 ms）时跳过
+  ZUPT，过期后自动恢复抗漂移。reset 同时清除速度时间戳。
+
+**效果**（avg/max 滞后）：原始 0.318/0.843 m → 仅 A 0.132/0.186 → A+B 0.106/0.137 →
+**A+B+C ≈0.000/0.000 m**。反漂移/真 6DoF 回归未破：VioFusionSelfTest 25/25、
+CameraDriftEndToEnd 4/4、True6DoFSource 4/4、CameraAcquireDrift 4/4、KitAnalog 7/7。
+见 `tools/pnp-selftest/TrackingLatencySelfTest.java`。
+
+### 3.17 6DoF 圆环识别脆弱点分析（数据支撑，未改识别阈值）
+
+`RingRecognitionDiag` 在真机 LED 帧上驱动真实 `detectSpots→findEllipseRings/findSpotRings`：
+- **单目 ring fit 对手朝向极敏感**：face-on 的 motion3 圆 RANSAC 48/72 帧识别出环；
+  前后推拉、环常 edge-on 的 motion4 仅 7/89。样本帧 `cam_2116.y8` 的 8 个光斑全挤在
+  x=508..590（图像右侧），是被右边缘裁切的环。
+- **深度主力不是 ring fit**：`solveStereoHand()` 直接对整帧光斑跑双目 `solveGeometric`，
+  motion4 解出 238/534 帧（44%），不依赖单目 ring fit。
+- **结论**：圆环识别问题集中在"单目 fallback + 左右 ownership"——双目失效或 camera1 无
+  视图时，edge-on/裁切环的椭圆拟合易被拒。c0aa907 已放宽门限（b/a 0.3→0.10、弧 106→50°、
+  gap 150→230°、中心可在图外 32px）并无条件追加圆 RANSAC。fix 仍是突发式的，dropout 期间
+  靠 IMU 递推——这正是 §3.16 的 A/B/C 要解决的滞后窗口。详见
+  `tools/pnp-selftest/RingRecognitionDiag.result.txt`。
+
 ---
 
 ## 4. Native 驱动层（Monado C）

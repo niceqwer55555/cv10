@@ -173,7 +173,29 @@ java -cp /tmp/vio org.freedesktop.monado.openxr_runtime.VioFusionSelfTest
   split 分流。
 - `Cv10KitVioFusion`（6 状态 ESKF）：验证静止/移动光学位姿收敛、纯 IMU 航位推算
   （x=½at²、v=at）、低质量光学更新只轻推、NaN 输入拒绝且状态不被污染、跳钟忽略、reset。
-- **24/24 通过**，结果见下方与 full-stack 文档。
+- **25/25 通过**，结果见下方与 full-stack 文档。
+
+**TrackingLatencySelfTest**（诊断，不是回归测试）量化"手柄空间平移慢"的成因，并验证
+A/B/C 修复。用真实 `Cv10KitVioFusion`，按运行节奏驱动（光学 15fps/66ms、IMU 125Hz/8ms），
+手以 0.5 m/s 恒速移动，测发布位置相对真值的滞后：
+```bash
+SRC=src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime
+javac -d /tmp/vio "$SRC/Cv10KitHandClassifier.java" "$SRC/Cv10KitVioFusion.java" \
+  tools/pnp-selftest/TrackingLatencySelfTest.java
+java -cp /tmp/vio org.freedesktop.monado.openxr_runtime.TrackingLatencySelfTest
+```
+- A：jump guard 从 `jump<0.15 才 update` 改为 clamp 限幅吸收（不丢弃大跳变）；
+  B：`measNoiseBase` 0.02→0.006（更强光学拉力）；
+  C：连续光学 fix 的有限差分速度注入 VIO 速度状态，且在速度新鲜时跳过 ZUPT。
+- 结果（avg/max 滞后）：原始 0.318/0.843 m → 仅 A 0.132/0.186 → A+B 0.106/0.137 →
+  A+B+C ≈0.000/0.000 m；**6/6 根因断言通过**。VioFusionSelfTest 回归 25/25 不破。
+
+**RingRecognitionDiag**（诊断，需 Android stub + 真实 BlobDetector）在真机 motion3/motion4
+LED 帧上驱动真实 `detectSpots`→`findEllipseRings`/`findSpotRings`，统计圆环识别率。编译
+需排除 stub 版 BlobDetector、用真实版，并附 TFLite/AssetManager stub（详见 result 文件注释）。
+- 结论：单目 ring fit 对手朝向极敏感（face-on 的 motion3 圆 RANSAC 48/72 帧成；推拉的
+  motion4 仅 7/89），被图像边缘裁切/edge-on 是主因；双目 LED 视差几何 `solveGeometric`
+  才是 motion4 深度的主力（238/534 帧）。详见 `RingRecognitionDiag.result.txt`。
 
 **OpticalDriftSelfTest**（摄像头介入漂移修复，纯 JVM，无 Android 依赖）用物理仿真复现并
 验证修复：世界静止手柄 + 头偏航 + SLAM 位置漂移下，旧 `pnpToHmd`（当前姿态 + SLAM 位置）
@@ -304,7 +326,9 @@ java -cp /tmp/gyro org.freedesktop.monado.openxr_runtime.GyroDeadbandSelfTest
 - `Cv10KitVioFusion.java`（源码在 `src/.../openxr_runtime/`）— 轻量 VIO：IMU 世界系加速度预测 + 光学位姿按质量校正的 6 状态 ESKF
 - `Cv10KitPosePredictor.java`（源码在 `src/.../openxr_runtime/`）— 原厂 predictPose 抗漂移外推：0.004 rad 静止死区 + 角度封顶，防手柄静止朝向漂移
 - `Cv10KitOpticalAnchor.java`（源码在 `src/.../openxr_runtime/`）— 摄像头介入漂移修复：用曝光时刻头姿态旋相机系点、不加 SLAM 头位置，首帧锁 zero
-- `VioFusionSelfTest.java` — 视觉分类 + VIO 融合 JVM 自测（24 断言）
+- `VioFusionSelfTest.java` — 视觉分类 + VIO 融合 JVM 自测（25 断言）
+- `TrackingLatencySelfTest.java` — 平移慢诊断：A/B/C 修复前后滞后对比（6 断言）
+- `RingRecognitionDiag.java` — 真机 LED 帧圆环识别率诊断（反射驱动真实识别链）
 - `OpticalDriftSelfTest.java` — 摄像头介入漂移 JVM 自测（8 断言，物理仿真 71.7 cm→0）
 - `GyroDeadbandSelfTest.java` — 抗漂移外推 JVM 自测（18 断言，含 300 帧零漂移复现）
 - `PnpSelfTest.java` / `P3pSelfTest.java` / `HandImuSelfTest.java` — JVM 可运行自测

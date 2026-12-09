@@ -51,12 +51,20 @@ final class Cv10KitVioFusion {
     private double pNoiseAccel = 2.0;   // process noise density (m/s^2)^2
     private double measNoiseBase = 0.02;// base optical position variance (m^2) at quality=1
     private double minQuality = 0.05;
+    // Set by updateWithVelocity() from the finite difference of two consecutive optical fixes.
+    // While this is fresh, predict() keeps the (optically confirmed) velocity instead of ZUPT-
+    // damping it away — a constant-speed hand has ~0 IMU accel and would otherwise be mistaken
+    // for a stationary one, which is the main cause of slow spatial translation. Long.MIN_VALUE
+    // means "no optical velocity yet" so legacy callers keep the original ZUPT behaviour.
+    private long lastOpticalInjectNs = Long.MIN_VALUE;
+    private static final long OPTICAL_VEL_HOLD_NS = 150_000_000L;
 
     void reset() {
         java.util.Arrays.fill(x, 0);
         identity(P);
         initialized = false;
         lastPredictNs = 0;
+        lastOpticalInjectNs = Long.MIN_VALUE;
     }
 
     private static void identity(double[] m) {
@@ -119,7 +127,15 @@ final class Cv10KitVioFusion {
         // velocity magnitude: gating on vScale < 0.5 meant that once a drift had pushed the speed
         // past 0.5 m/s the ZUPT stopped applying and the controller drifted away for good. Real
         // motion (accel above threshold) is untouched because it keeps feeding the velocity.
-        if (aScale < 0.35) {
+        // EXCEPTION (slow-translation fix): a hand moving at constant speed has ~0 accel, so the
+        // unconditional ZUPT above killed its velocity every frame and the controller lagged the
+        // hand by hundreds of ms. When a fresh optical finite-difference velocity is available,
+        // trust it: skip the ZUPT decay so the injected velocity carries the position between
+        // optical frames. It expires after OPTICAL_VEL_HOLD_NS so a lost ring re-enables ZUPT.
+        boolean opticalVelocityFresh = lastOpticalInjectNs != Long.MIN_VALUE
+                && nowNs - lastOpticalInjectNs < OPTICAL_VEL_HOLD_NS
+                && nowNs >= lastOpticalInjectNs;
+        if (aScale < 0.35 && !opticalVelocityFresh) {
             axWorld = ayWorld = azWorld = 0;
             double damp = Math.exp(-dt / 0.10); // 100 ms velocity decay
             x[3] *= damp; x[4] *= damp; x[5] *= damp;
@@ -224,6 +240,34 @@ final class Cv10KitVioFusion {
         for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) IKH[i * N + j] = (i == j ? 1 : 0) - KH[i * N + j];
         multiply(IKH, P, tmpFP);
         System.arraycopy(tmpFP, 0, P, 0, N * N);
+        return true;
+    }
+
+    /**
+     * Optical correction that also re-seeds the velocity state from a finite difference of two
+     * consecutive optical fixes (the C part of the slow-translation fix).
+     *
+     * <p>The plain {@link #update} only corrects position; with a Kalman gain kept low for
+     * stability, a hand moving at constant speed drags the position along ~0.3 m behind. Here the
+     * measured velocity (vx,vy,vz, world frame, m/s) is blended into the velocity state after the
+     * position update, and its timestamp marks the velocity "fresh" so predict() skips ZUPT for
+     * the next optical interval. A blend (not a hard set) keeps a single noisy optical delta from
+     * yanking velocity; the value is clamped to MAX_SPEED.
+     *
+     * @return true if the underlying position update was applied
+     */
+    boolean updateWithVelocity(double zx, double zy, double zz, double quality,
+                               double vx, double vy, double vz, long nowNs) {
+        boolean applied = update(zx, zy, zz, quality);
+        if (!applied) return false;
+        if (Double.isFinite(vx) && Double.isFinite(vy) && Double.isFinite(vz)) {
+            final double blend = 0.55;
+            x[3] += blend * (vx - x[3]);
+            x[4] += blend * (vy - x[4]);
+            x[5] += blend * (vz - x[5]);
+            clampState();
+            lastOpticalInjectNs = nowNs;
+        }
         return true;
     }
 

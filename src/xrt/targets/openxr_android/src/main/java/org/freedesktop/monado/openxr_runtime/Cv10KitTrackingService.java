@@ -159,6 +159,13 @@ public final class Cv10KitTrackingService extends Service
     // Latest PnP quality per hand. Low-quality solves (often false blobs from screen
     // reflections) must not drag the wrist translation away from the last good fix.
     private static volatile float lastOpticalQualityLeft, lastOpticalQualityRight;
+    // Finite-difference velocity from successive optical fixes (slow-translation fix C). The
+    // Kalman position gain is deliberately low, so we also feed the measured hand velocity into
+    // the VIO velocity state; otherwise a constant-speed hand (~0 accel) reads as stationary and
+    // ZUPT damps its velocity, leaving the controller hundreds of ms behind. Stored in the SAME
+    // clock as fuseHandOptical's nowNs (camera exposure time) so dt is well defined.
+    private static volatile float[] lastOpticalTargetLeft, lastOpticalTargetRight;
+    private static long lastOpticalTargetNsLeft, lastOpticalTargetNsRight;
     private static long lastPosDiagNs;
     private static long lastDepthDiagNs;
     private static long lastArmBaseLogNs;
@@ -2997,10 +3004,52 @@ public final class Cv10KitTrackingService extends Service
                     grip[0], grip[1], grip[2], targetX, targetY, targetZ,
                     cur[0], cur[1], cur[2], jump, quality, jump < 0.15));
         }
+
+        // ---- Finite-difference optical velocity (slow-translation fix C) ----
+        // Two consecutive optical targets give a direct hand velocity in the same relative
+        // world frame (no SLAM drift). Feed it to the VIO velocity state so predict() keeps the
+        // hand moving between 15 fps optical frames instead of ZUPT-damping a ~0-accel hand to a
+        // stop. Guard the dt band: a ring that drops out and reappears yields a huge dt, whose
+        // velocity would be meaningless; cap speed at a physical hand ceiling.
+        double velX = Double.NaN, velY = Double.NaN, velZ = Double.NaN;
+        float[] prevTarget = right ? lastOpticalTargetRight : lastOpticalTargetLeft;
+        long prevNs = right ? lastOpticalTargetNsRight : lastOpticalTargetNsLeft;
+        if (prevTarget != null && prevNs > 0 && nowNs > prevNs) {
+            double dtOpt = (nowNs - prevNs) * 1e-9;
+            if (dtOpt >= 0.020 && dtOpt <= 0.250) {
+                double vx = (targetX - prevTarget[0]) / dtOpt;
+                double vy = (targetY - prevTarget[1]) / dtOpt;
+                double vz = (targetZ - prevTarget[2]) / dtOpt;
+                double speed = Math.sqrt(vx*vx + vy*vy + vz*vz);
+                if (speed <= 3.0) { velX = vx; velY = vy; velZ = vz; }
+            }
+        }
+        if (right) {
+            lastOpticalTargetRight = new float[] {(float) targetX, (float) targetY, (float) targetZ};
+            lastOpticalTargetNsRight = nowNs;
+        } else {
+            lastOpticalTargetLeft = new float[] {(float) targetX, (float) targetY, (float) targetZ};
+            lastOpticalTargetNsLeft = nowNs;
+        }
+
         if (!vio.isInitialized()) {
+            vio.setMeasurementNoise(0.006);   // fix B: stronger optical pull (was 0.02)
             vio.initialize(targetX, targetY, targetZ);
-        } else if (jump < 0.15) {
-            vio.update(targetX, targetY, targetZ, quality);
+        } else {
+            // Fix A: clamp instead of skip. A large optical jump (fast real hand motion, or a
+            // brief low-quality blob) used to be rejected outright, stalling the VIO position
+            // for that frame. Clamp the target to at most MAX_OPT_STEP from the current state so
+            // a real fast hand is absorbed over the next few frames while an erroneous yank is
+            // still bounded — no teleport, but no dead-stop either.
+            final double maxStep = 0.15;
+            double ux = targetX, uy = targetY, uz = targetZ;
+            if (jump > maxStep) {
+                double s = maxStep / jump;
+                ux = cur[0] + (targetX - cur[0]) * s;
+                uy = cur[1] + (targetY - cur[1]) * s;
+                uz = cur[2] + (targetZ - cur[2]) * s;
+            }
+            vio.updateWithVelocity(ux, uy, uz, quality, velX, velY, velZ, nowNs);
         }
         double[] fused = vio.position();
         // Rotation stays the hand's IMU orientation (set later in readHand); here we only carry
@@ -3797,6 +3846,8 @@ public final class Cv10KitTrackingService extends Service
                 ringOwnerNs = 0L;
                 lastHomeEaseNsLeft = lastHomeEaseNsRight = 0L;
                 lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
+                lastOpticalTargetLeft = lastOpticalTargetRight = null;
+                lastOpticalTargetNsLeft = lastOpticalTargetNsRight = 0L;
                 lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
                 lastHeadYaw = Float.NaN;
                 kitYawOffsetLeft = kitYawOffsetRight = 0f;
@@ -4661,6 +4712,8 @@ public final class Cv10KitTrackingService extends Service
         publishedPosLeft = publishedPosRight = null;
         publishedPosAtNsLeft = publishedPosAtNsRight = 0L;
         lastOpticalQualityLeft = lastOpticalQualityRight = 0f;
+        lastOpticalTargetLeft = lastOpticalTargetRight = null;
+        lastOpticalTargetNsLeft = lastOpticalTargetNsRight = 0L;
         lastHandSeenNsLeft = lastHandSeenNsRight = 0L;
         lastHeadYaw = Float.NaN;
         kitYawOffsetLeft = kitYawOffsetRight = 0f;
