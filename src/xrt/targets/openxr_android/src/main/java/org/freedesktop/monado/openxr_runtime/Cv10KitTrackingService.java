@@ -674,6 +674,8 @@ public final class Cv10KitTrackingService extends Service
         // Last fix whose depth came from the camera0/camera1 disparity.
         private long lastStereoNs;
         private long lastRelockNs;
+        // Throttles the "a fragment fix is bearing-only" note (2 s).
+        private long lastFragLogNs;
 
         /** A recent fix (not just the hold after the ring was lost). */
         boolean valid(long now) {
@@ -714,14 +716,14 @@ public final class Cv10KitTrackingService extends Service
 
         void measure(float x, float y, float z, long atNs, int cellCount, boolean stereoDepth,
                 float radiusPx) {
-            // A fit whose apparent radius is a handful of pixels is a fragment of the ring (two
-            // or three LEDs, or a reflection), not a ring. Measured on device: the shipped ring
-            // fits at 95 px, and the "re-acquire depth" events that teleported the controller
-            // came from fits at 15-28 px. Reject them before they can touch the locked depth.
-            // A STEREO fix does not derive its distance from that radius, and the right hand is
-            // usually an edge-on 5-7 LED arc that fits small, so it may pass at half the floor —
-            // the jump gate still rejects a fragment's centre.
-            float radiusFloor = stereoDepth ? MIN_RING_RADIUS_PX * 0.5f : MIN_RING_RADIUS_PX;
+            // A monocular fit whose apparent radius is a handful of pixels is a fragment, not a
+            // ring, and its radius-derived distance is worthless — drop it before it can touch
+            // the locked distance. A STEREO fix is different: its distance comes from the
+            // disparity, not from the radius, so the floor must not apply at all. 20 % of the
+            // device fixes carry r=0 (the ellipse fit failed, the disparity solve did not) and
+            // the previous halved floor of 20 px still threw them away, which froze the hand for
+            // as long as the radius kept failing.
+            float radiusFloor = stereoDepth ? 0f : MIN_RING_RADIUS_PX;
             if (!(radiusPx >= radiusFloor)) return;
             // Physical depth prior: the controller is held between ~10 cm and ~70 cm from the
             // head. Anything outside that is a mis-scaled solve (the monocular depth comes from
@@ -749,7 +751,16 @@ public final class Cv10KitTrackingService extends Service
             // adopted only when TWO consecutive fixes agree on it (6 cm), and even then the
             // lock moves at most DEPTH_RELOCK_STEP per fix so the pose glides instead of
             // teleporting.
+            // A ring fit is only allowed to define the DISTANCE when it is a real ring: 8+ of the
+            // 18 cells and a radius the ellipse fit can trust. Measured on device, 89 % of the
+            // camera0 fits are 5-7 cell fragments with radii from 19 to 95 px for a hand that did
+            // not move, and the depth derived from those radii is what has been dragging every
+            // published position around.
+            boolean wellFormed = cellCount >= 8 && radiusPx >= 60f;
             if (depthSamples == 0) {
+                // Seed from whatever the first validated fix says. A fragment seeds too: a wrong
+                // seed only puts the hand at the wrong distance along its own ray, and the
+                // alternative (no seed) left the hand stuck at the fixed grip anchor.
                 depthSmooth = z;
                 depthCand = 0f;
                 if (stereoDepth) lastStereoNs = atNs;
@@ -761,12 +772,13 @@ public final class Cv10KitTrackingService extends Service
                 float dtD = lastDepthNs > 0 && atNs > lastDepthNs
                         ? (atNs - lastDepthNs) * 1e-9f : 0.03f;
                 // 350 ms follows a deliberate push/pull (0.3-0.5 m/s) without letting one
-                // noisy pairing teleport the depth. The 8 cm per-fix cap keeps a wrong
-                // stereo solve from moving the locked distance faster than a real hand.
+                // noisy pairing teleport the depth. 3 cm per fix: the log shows a single wrong
+                // pairing reaching 0.43 m against a 0.19 m lock, and at 8 cm per fix that walked
+                // the published hand 25 cm in half a second.
                 float alphaD = 1f - (float) Math.exp(-dtD / 0.35f);
                 float step = alphaD * (z - depthSmooth);
-                if (step > 0.08f) step = 0.08f;
-                else if (step < -0.08f) step = -0.08f;
+                if (step > 0.03f) step = 0.03f;
+                else if (step < -0.03f) step = -0.03f;
                 depthSmooth += step;
                 lastStereoNs = atNs;
             } else if (lastStereoNs > 0 && atNs >= lastStereoNs
@@ -774,6 +786,24 @@ public final class Cv10KitTrackingService extends Service
                 // Monocular fix inside the stereo trust window: keep the measured distance,
                 // take only the ring centre's direction from this fix (see the scale below).
                 depthCand = 0f;
+            } else if (!wellFormed) {
+                // Fragment fit: 5-7 of the 18 cells. That is the worst case for a circle fit — a
+                // short arc collapses the fitted radius, so the SAME ring reads 26 px (0.44 m)
+                // on one frame and 69 px (0.17 m) on the next. Measured over 88 s on device the
+                // radius alternated between 19 and 95 px while the hand was barely moving, and
+                // because the published hand integrates position DELTAS, every one of those
+                // scale corrections was consumed as real travel: with the controller held still
+                // the left offset walked 0.26 m along world z in 6 s. 89 % of the camera0 fits
+                // are fragments, so this path is the common case, not the exception.
+                // A fragment therefore contributes its BEARING only.
+                depthCand = 0f;
+                if (atNs - lastFragLogNs > 2_000_000_000L) {
+                    lastFragLogNs = atNs;
+                    Log.i("CV10_DEPTH", "hold fragment cells=" + cellCount + " r="
+                            + String.format(java.util.Locale.ROOT, "%.0f", radiusPx) + "px z="
+                            + String.format(java.util.Locale.ROOT, "%.3f", z) + " d="
+                            + String.format(java.util.Locale.ROOT, "%.3f", depthSmooth));
+                }
             } else if (Math.abs(z - depthSmooth) > DEPTH_WILD_DEV) {
                 // The fix disagrees with the locked distance by a lot. The direction it carries
                 // may still be real travel (arm extended), but the radius-derived scale is not
@@ -808,6 +838,17 @@ public final class Cv10KitTrackingService extends Service
                 Log.i("CV10_DEPTH", "relock depth=" + String.format(java.util.Locale.ROOT,
                         "%.3f", depthSmooth) + " target=" + String.format(java.util.Locale.ROOT,
                         "%.3f", z));
+            } else {
+                // Well-formed ring (8+ cells, radius the fit can trust): follow it, but slowly.
+                // 900 ms rather than the stereo 350 ms because the radius still quantises at
+                // ~1 px = 1 cm, and 2 cm per fix stops a single bad frame from becoming travel.
+                float dtM = lastDepthNs > 0 && atNs > lastDepthNs
+                        ? (atNs - lastDepthNs) * 1e-9f : 0.03f;
+                float alphaM = 1f - (float) Math.exp(-dtM / 0.9f);
+                float stepM = alphaM * (z - depthSmooth);
+                if (stepM > 0.02f) stepM = 0.02f;
+                else if (stepM < -0.02f) stepM = -0.02f;
+                depthSmooth += stepM;
             }
             lastDepthNs = atNs;
             if (depthSamples < 1_000_000) depthSamples++;

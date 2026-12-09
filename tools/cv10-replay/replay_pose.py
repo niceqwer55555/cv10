@@ -79,7 +79,7 @@ class Track:
         self.cand_ns = 0
         self.last_stereo_ns = 0
         self.last_relock_ns = 0
-        self.rejected = {"radius": 0, "depth": 0, "wild": 0, "jump": 0, "dup": 0}
+        self.rejected = {"radius": 0, "depth": 0, "wild": 0, "fragment": 0, "jump": 0, "dup": 0}
         self.relocks = []
 
     def position(self, now):
@@ -96,13 +96,14 @@ class Track:
 
     def measure(self, x, y, z, at_ns, cells, stereo, radius):
         c = self.cfg
-        floor = c["min_radius"] * (0.5 if stereo else 1.0)
+        floor = 0.0 if stereo else c["min_radius"]
         if not c["accept_fragments"] and radius < floor:
             self.rejected["radius"] += 1
             return
         if not (c["min_depth"] <= abs(z) <= c["max_depth"]):
             self.rejected["depth"] += 1
             return
+        well_formed = cells >= 8 and radius >= 60.0
         # Order matters and mirrors Cv10KitTrackingService.OpticalTrack.measure(): a stereo
         # fix is authoritative, and a monocular fix may not move the lock while a stereo one
         # is recent — otherwise the two ping-pong 0.05 m per fix (relock storms at rest).
@@ -115,12 +116,16 @@ class Track:
             self.cand = 0.0
             dt = (at_ns - self.last_ns) * 1e-9 if self.last_ns else 0.03
             a = 1 - math.exp(-dt / 0.35)
-            step = max(-0.08, min(0.08, a * (z - self.depth)))
+            step = max(-0.03, min(0.03, a * (z - self.depth)))
             self.depth += step
             self.last_stereo_ns = at_ns
         elif self.last_stereo_ns and 0 <= at_ns - self.last_stereo_ns <= 3e9:
             self.cand = 0.0
             self.rejected["wild"] += 1
+        elif not well_formed:
+            # A 5-7 cell fragment's fitted radius collapses: bearing only, never the distance.
+            self.cand = 0.0
+            self.rejected["fragment"] += 1
         elif abs(z - self.depth) > c["depth_wild"]:
             ok = self.cand != 0.0 and abs(z - self.cand) < 0.06
             self.cand, self.cand_ns = z, at_ns
@@ -140,6 +145,10 @@ class Track:
                 self.cand = 0.0
                 self.last_relock_ns = at_ns
                 self.relocks.append((at_ns, self.depth, "corroborated"))
+        else:
+            dt = (at_ns - self.last_ns) * 1e-9 if self.last_ns else 0.03
+            a = 1 - math.exp(-dt / 0.9)
+            self.depth += max(-0.02, min(0.02, a * (z - self.depth)))
         if abs(z) > 1e-4:
             scale = self.depth / z
             x *= scale
