@@ -1265,8 +1265,18 @@ public final class Cv10KitTrackingService extends Service
                 // A wrong pairing can still triangulate to a plausible depth, so keep the
                 // disparity result within a wide band of the ring-size estimate. The band is
                 // deliberately loose: the monocular radius on a partial arc is only ~±50 %.
-                if (f.z > 1e-4f && (z < 0.5 * f.z || z > 1.8 * f.z)) continue;
-                fixes.set(i, f.withDepth((float) z));
+                if (f.z > 1e-4f && (z < 0.35 * f.z || z > 2.5 * f.z)) continue;
+                // A 5-6 cell arc fits a circle badly — its centre can land tens of centimetres
+                // off and the published hand then teleports sideways at a re-acquire. When the
+                // ring is a fragment and the disparity solve is strong, take its full 3D
+                // position instead of rescaling the fragment's centre; a well-formed ring keeps
+                // the centre (it is measured better than a partial-arc solve).
+                boolean fragment = f.cells < 8 || f.radiusPx < 40f;
+                if (fragment && led.usable(5, 0.04) && led.pairs >= 6) {
+                    fixes.set(i, f.withPosition(led.t[0], led.t[1], led.t[2], t.camRoll));
+                } else {
+                    fixes.set(i, f.withDepth((float) z));
+                }
                 ledStereoFixes++;
             }
             java.util.ArrayList<RingFix> fixes1 = spotFrame
@@ -1314,7 +1324,8 @@ public final class Cv10KitTrackingService extends Service
                 }
                 Log.i("CV10_STEREO", "blobs1=" + blobs1.size() + " rings0=" + fixes.size()
                         + " rings1=" + fixes1.size() + " led=" + ledStereoFixes
-                        + " center=" + centerStereo + " stereo=" + stereoFixes + text);
+                        + " center=" + centerStereo + " stereo=" + stereoFixes
+                        + " diag=" + Cv10KitStereoPnp.lastStereoDiag + text);
             }
         }
         int n = blobs.size();
