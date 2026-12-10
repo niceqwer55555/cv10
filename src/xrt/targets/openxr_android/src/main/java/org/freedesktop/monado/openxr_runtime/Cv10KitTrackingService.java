@@ -243,6 +243,11 @@ public final class Cv10KitTrackingService extends Service
     private static int ringOwner = -1;  // 0 = left, 1 = right, -1 = unassigned
     private static float ringOwnerU, ringOwnerV;
     private static long ringOwnerNs;
+    /** The glasses re-enumerate USB when the controllers power on/off; reopen instead of dying. */
+    private static final int USB_RETRY_MAX = 5;
+    private static final long USB_RETRY_DELAY_MS = 1200L;
+    private static volatile boolean trackingRetry;
+    private static volatile int usbRetryCount;
     // Last time the VIO base was eased back toward the grip anchor while the hand was at rest.
     private static long lastHomeEaseNsLeft, lastHomeEaseNsRight;
     // Latest PnP quality per hand. Low-quality solves (often false blobs from screen
@@ -466,6 +471,17 @@ public final class Cv10KitTrackingService extends Service
         // usual 2 s; unattended debugging sets 100-200 ms so drift_check.py has enough samples
         // to measure a resting controller without a human watching the lenses.
         int poseLogMs = 2000;
+        // Mahony accelerometer gain (1/s) for the tilt (pitch/roll) correction. The old code
+        // used 2*dt, i.e. 0.002 at 1 kHz — three orders of magnitude below the usual 0.5..2 —
+        // so pitch and roll were pure gyro integration. Measured at rest: 24 deg of roll and
+        // 6 deg of pitch in 45 s, monotonic. tune with debug.cv10.tilt_kp (0 disables).
+        float tiltKp = 1.2f;
+        // Weaker gain while the hand is moving: the accelerometer cannot separate gravity from
+        // the hand's own linear acceleration, and feeding that in tilts the attitude.
+        float tiltKpMoving = 0.30f;
+        // +1 applies the correction about (vEst x vMeas); -1 flips it. Kept adjustable because
+        // the sign depends on the quaternion multiplication order used below.
+        int tiltSign = 1;
         // Debug-only vertical sign check: negates the published hand Y. Used to determine
         // whether the arm-model/optical mix is inverted relative to the physical hand.
         boolean invertY = false;
@@ -516,6 +532,9 @@ public final class Cv10KitTrackingService extends Service
             t.camRoll = (int) property("debug.cv10.cam_roll", t.camRoll);
             t.minConf = property("debug.cv10.min_conf", t.minConf);
             t.ringRadius = property("debug.cv10.ring_radius", t.ringRadius);
+            t.tiltKp = property("debug.cv10.tilt_kp", t.tiltKp);
+            t.tiltKpMoving = property("debug.cv10.tilt_kp_moving", t.tiltKpMoving);
+            t.tiltSign = (int) property("debug.cv10.tilt_sign", t.tiltSign);
             t.holdMs = (int) property("debug.cv10.hold_ms", t.holdMs);
             t.depthScale = property("debug.cv10.depth_scale", t.depthScale);
             t.handYOffset = property("debug.cv10.hand_y_offset", t.handYOffset);
@@ -2553,10 +2572,25 @@ public final class Cv10KitTrackingService extends Service
                 // Body-frame direction of world +Y (the up axis of the published frame):
                 // R^T * (0,1,0) = (R01, R11, R21).
                 float vx = 2 * (x * y - w * z), vy = 1 - 2 * (x * x + z * z), vz = 2 * (y * z + w * x);
-                float k = 2f * dt;
-                wx += k * (uy * vz - uz * vy);
-                wy += k * (uz * vx - ux * vz);
-                wz += k * (ux * vy - uy * vx);
+                // Rotation that turns the ESTIMATED up onto the MEASURED one, as a body-frame
+                // axis-angle. The published quaternion is updated by right multiplication
+                // (q * exp(w*dt/2)), so w must be a body-frame rate and this is the axis to
+                // use. The previous version used measured x estimated, which is the same axis
+                // NEGATED: with a usable gain it would drive the tilt away from gravity
+                // instead of onto it, and with the 2*dt gain it did so slowly and silently.
+                float ex = vy * uz - vz * uy;
+                float ey = vz * ux - vx * uz;
+                float ez = vx * uy - vy * ux;
+                // Stiff only when the rig is genuinely still (near-1 g with a near-constant
+                // gyro): a waved hand reads several m/s^2 of its own acceleration, which the
+                // accelerometer cannot tell from gravity, and a fast wrist rotation makes the
+                // sample meaningless altogether.
+                float kp = biasStill ? tune.tiltKp : tune.tiltKpMoving;
+                if (gyroMag > 1.0f) kp = 0f;
+                kp *= tune.tiltSign;
+                wx += kp * ex;
+                wy += kp * ey;
+                wz += kp * ez;
             }
             // q <- q * exp(w dt / 2), first order is sufficient at 1 kHz.
             float hx = wx * dt * 0.5f, hy = wy * dt * 0.5f, hz = wz * dt * 0.5f;
@@ -4862,14 +4896,39 @@ public final class Cv10KitTrackingService extends Service
                 Log.i("CV10_6DOF_PROBE", "entering track loop: slam=" + (slam != null) + " hands=" + (hands != null));
                 main.post(() -> startCamera(job));
                 track(hid, slam, hands, blobDetector);
+                usbRetryCount = 0;
             }
         } catch (InterruptedException stopped) {
             job.interrupt();
         } catch (IOException | RuntimeException failure) {
             if (!job.isInterrupted()) {
                 String message = String.valueOf(failure.getMessage());
-                status = "OpenXR locator tracking failed: " + message;
-                Log.e("CV10_6DOF_PROBE", "tracking worker failed: " + message, failure);
+                // The glasses reset their USB link whenever the controllers are switched on/off:
+                // the kernel re-enumerates the device (a new /dev/bus/usb path), the old bulk
+                // endpoint stops answering and read() throws "HID input request failed". That used
+                // to kill the tracking worker for the rest of the session, so the hands fell back
+                // to the arm model and never recovered until the app was restarted. Retry a few
+                // times against the freshly enumerated device instead.
+                if (usbRetryCount < USB_RETRY_MAX && isUsbLinkFailure(message)) {
+                    usbRetryCount++;
+                    status = "Locator USB link dropped, reconnecting (" + usbRetryCount + "/" + USB_RETRY_MAX + ")…";
+                    Log.w("CV10_6DOF_PROBE", "tracking worker USB link lost: " + message + " -> reconnect "
+                            + usbRetryCount + "/" + USB_RETRY_MAX);
+                    UsbDevice fresh = findLocator(usb);
+                    if (fresh != null) {
+                        trackingRetry = true;
+                        main.postDelayed(() -> {
+                            if (worker != null) return;
+                            Thread again = new Thread(() -> runTracking(usb, fresh, useHands), "CV10 locator tracking");
+                            trackingWorker = again;
+                            worker = again;
+                            again.start();
+                        }, USB_RETRY_DELAY_MS);
+                    }
+                } else {
+                    status = "OpenXR locator tracking failed: " + message;
+                    Log.e("CV10_6DOF_PROBE", "tracking worker failed: " + message, failure);
+                }
             }
         } finally {
             latest = null;
@@ -4882,10 +4941,39 @@ public final class Cv10KitTrackingService extends Service
                 if (worker == job) {
                     worker = null;
                     closeCamera();
-                    stopSelf();
+                    // A scheduled reconnect keeps the service (and its camera) alive; stopping it
+                    // here would also cancel the pending retry on some ROMs.
+                    if (trackingRetry) {
+                        trackingRetry = false;
+                    } else {
+                        usbRetryCount = 0;
+                        stopSelf();
+                    }
                 }
             });
         }
+    }
+
+    /** Failure text that means the USB link vanished rather than a protocol/parse error. */
+    private static boolean isUsbLinkFailure(String message) {
+        if (message == null) return false;
+        String m = message.toLowerCase(java.util.Locale.ROOT);
+        return m.contains("hid input request failed") || m.contains("could not open the locator")
+                || m.contains("could not claim") || m.contains("no hid interrupt in endpoint")
+                || m.contains("device not found") || m.contains("no such device");
+    }
+
+    /** The locator after a re-enumeration: match by VID/PID, the UsbDevice instance is stale. */
+    private static UsbDevice findLocator(UsbManager usb) {
+        if (usb == null) return null;
+        for (UsbDevice candidate : usb.getDeviceList().values()) {
+            if (candidate.getVendorId() == Cv10KitReport.VENDOR_ID
+                    && candidate.getProductId() == Cv10KitReport.PRODUCT_ID
+                    && usb.hasPermission(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /** True when a calibrated LED rig has a non-degenerate 3D extent. */
