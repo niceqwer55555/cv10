@@ -176,6 +176,17 @@ def cv10LauncherPreview = project.findProperty('cv10LauncherPreview') == 'true'
 def cv10PocketXrLegacyPreview = project.findProperty('cv10PocketXrLegacyPreview') == 'true'
 def cv10KitSdkAssets = project.findProperty('cv10KitSdkAssets')
 def bundledKitAssets = layout.buildDirectory.dir('generated/cv10-kit-sdk-assets')
+// Bundle the OEM hand tracker by default. It is optional on hosts without an NPU, but leaving
+// it out has a side effect that reads as a bug: Cv10KitHands.configured() then returns false,
+// the hands worker is never created, and every reinstall needs a manual "import SDK" pass
+// through the home screen before the controllers come back with gesture support. The bytes in
+// vendor/cv10-kit-sdk are exactly the ones Cv10KitHands verifies at import time, and
+// Cv10KitAssets falls back to the APK copy, so shipping them removes that step entirely.
+// -PnoCv10KitSdkAssets=true builds the slim APK again (blob detector only).
+if (cv10KitSdkAssets == null && project.findProperty('noCv10KitSdkAssets') != 'true') {
+    def vendorKitSdk = rootProject.file('vendor/cv10-kit-sdk')
+    if (new File(vendorKitSdk, 'hand-config.bin').isFile()) cv10KitSdkAssets = 'vendor'
+}
 if (cv10KitSdkAssets) {
     def sdkAssets = rootProject.file(cv10KitSdkAssets)
     def requiredAssets = ['libarvr_slam.so', 'hand-config.bin', 'SDmmm1_fp16_480_640.om', 'libc++_shared.so',
