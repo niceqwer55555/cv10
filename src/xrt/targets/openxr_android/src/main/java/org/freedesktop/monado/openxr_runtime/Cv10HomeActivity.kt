@@ -40,6 +40,16 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private val directLaunch = Cv10DirectLaunch(this)
     private val brightnessUsb = Cv10UsbLaunch(this) { message(getString(S.cv10_brightness_usb)) }
     private var appsGeneration = 0
+    // Android clears runtime permissions on every reinstall, and this runtime is reinstalled on
+    // every build. sixDofCapable() needs CAMERA (the locator frames come from the kit's UVC
+    // camera through Camera2, or the V4L2 node if the HAL hides it) and returns false without
+    // it, so the whole session silently falls back to 3DoF and the controllers never appear.
+    // Ask here, on the one screen the user is guaranteed to pass through after installing.
+    private var cameraAsked = false
+    private val cameraPermission = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) message("6DoF 定位需要相机权限：设置 → 应用 → Monado CV10 → 权限 → 相机")
+    }
     private val appWorker = Executors.newSingleThreadExecutor()
     private val modelPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
@@ -155,6 +165,19 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         Cv10AudioRouting.get(this).recoverAfterExit()
         refreshUi.resume()
         queryBroker(); render()
+        askCameraPermission()
+    }
+    /**
+     * One prompt per process, and only while the user is looking at the app: a background
+     * request would be dropped silently on Android 11+ and burn one of the two "deny" slots.
+     */
+    private fun askCameraPermission() {
+        if (cameraAsked) return
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this,
+                        android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        cameraAsked = true
+        runCatching { cameraPermission.launch(android.Manifest.permission.CAMERA) }
+            .onFailure { message("6DoF 定位需要相机权限：设置 → 应用 → Monado CV10 → 权限 → 相机") }
     }
     override fun onPause() {
         directLaunch.onPause(); isResumed = false; unregisterReceiver(changes); dm.unregisterDisplayListener(this)

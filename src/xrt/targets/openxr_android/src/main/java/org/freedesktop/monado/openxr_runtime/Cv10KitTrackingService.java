@@ -2751,7 +2751,17 @@ public final class Cv10KitTrackingService extends Service
         if (!headSlam && !hands) return false;
         boolean cam = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
         Log.i("CV10_6DOF_PROBE", "camera=" + cam);
-        if (!cam) return false;
+        if (!cam) {
+            // The single most common "6DoF stopped working" after a build: `adb install -r`
+            // clears runtime permissions, sixDofCapable() then returns false before it ever
+            // looks at the USB device, the native side gets use_kit=0 and the session runs
+            // 3DoF with no controllers at all. Nothing else in the log says so, which is why
+            // it reads as "the kit is not recognised". Install with `adb install -r -g` or open
+            // the app once (Cv10HomeActivity asks) to restore it.
+            Log.i("CV10_6DOF_PROBE", "camera=false: CAMERA permission not granted — 6DoF is "
+                    + "disabled for this session; grant it and restart the session");
+            return false;
+        }
         UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
         if (usb == null) return false;
         for (UsbDevice device : usb.getDeviceList().values()) {

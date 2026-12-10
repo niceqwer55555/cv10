@@ -46,7 +46,7 @@ Fold7 使用原版 Hello XR 做同动对照时，诊断构建的运动中重复�
 
 当前源码统一显示为 **Monado CV10**。从源码默认构建使用 `org.cv10.monado.out_of_process`，指定 `-Pcv10LauncherPreview=true` 可继续覆盖同签名的旁路预览包。当前源码包含华为原厂投影与 RGB 畸变、Pocket XR 光学视场、CF20 交互和可选超分辨率。下载链接所指的 v0.1.4-rc.1 保留其发布时的 Preview 名称和功能。[原厂光学与 Fold7 验证](history/fold7-oem-optics.md)
 
-从 [Releases](https://github.com/RayforLoy/Monado_CV10/releases) 下载与系统 ABI 匹配的 APK。用 `adb shell getprop ro.product.cpu.abilist` 查看支持的 ABI，用 `adb install -r <APK>` 安装。Android 11 为 API 30，项目最低为 API 26。覆盖更新需要相同签名。实际 VR 功能还取决于 USB 主机、外接显示器、Broker 和 Vulkan 驱动。历史 Fold7 镜片、3DoF 和刷新率复测见 [验收记录](history/README.md)。
+从 [Releases](https://github.com/RayforLoy/Monado_CV10/releases) 下载与系统 ABI 匹配的 APK。用 `adb shell getprop ro.product.cpu.abilist` 查看支持的 ABI，用 `adb install -r -g <APK>` 安装（`-g` 会一并授予相机等运行时权限；Android 在每次覆盖安装时清空运行时权限，缺相机权限时 6DoF 探针直接返回 false，会话静默退回 3DoF，日志表现为 `CV10_6DOF_PROBE camera=false`）。从文件管理器手动安装时，首次打开应用会弹出相机权限请求。Android 11 为 API 30，项目最低为 API 26。覆盖更新需要相同签名。实际 VR 功能还取决于 USB 主机、外接显示器、Broker 和 Vulkan 驱动。历史 Fold7 镜片、3DoF 和刷新率复测见 [验收记录](history/README.md)。
 
 当前源码可根据 CV10 外屏的实际刷新率设定初始帧周期。Android 12 及以上可用系统报告的产品名识别外屏，其他设备也可按显示名或唯一的 3200×1600 候选识别。Android 10/11 的运行时服务可在授予「显示在其他应用上层」后使用外显窗口，这条路径仍待实机验证。[通用 Android 外显 PR](https://github.com/RayforLoy/Monado_CV10/pull/1)
 
