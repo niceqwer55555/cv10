@@ -107,6 +107,15 @@ public final class Cv10KitTrackingService extends Service
     // the error, capped per fix, so a bad solve can never teleport the hand.
     private static final float ANCHOR_FIX_GAIN = 0.5f;
     private static final float ANCHOR_FIX_MAX_STEP = 0.25f;
+    // The controller used to be completely unbounded relative to the head: a wrong stereo
+    // depth or a run of PnP fixes with a bad scale walked the grip anchor metres away, and the
+    // controller ended up outside any physically reachable envelope. Keep it inside a sphere
+    // around the head, measured in the grip-relative frame (head travel only), so walking
+    // around still works. A resting hand already sits ~0.54 m from the eyes and a fully
+    // extended arm reaches ~0.7 m, so 0.60 soft / 0.75 hard leaves normal motion untouched.
+    private static final float ARM_REACH_SOFT = 0.60f;
+    private static final float ARM_REACH_HARD = 0.75f;
+    private static final float ARM_REACH_PULL = 0.25f;
 
     private static volatile Thread trackingWorker;
     // Set when the stock optical hand tracker itself cannot start on this device. sixDofCapable()
@@ -3665,6 +3674,33 @@ public final class Cv10KitTrackingService extends Service
      * other whenever the two hands used different position sources. The delta keeps the
      * follow-the-headset behaviour the user asked for and drops the constant eye height.
      */
+    /**
+     * Keep a published hand position inside the physically reachable sphere around the head.
+     * The hand frame is grip-relative (head travel only), so the head sits at headDeltaFrom()
+     * in it — NOT at the world origin. Positions outside the hard radius are clamped; between
+     * soft and hard radius the excess is only partially pulled back so an honest fast reach
+     * still moves freely. Also returns whether a clamp actually happened, for diagnostics.
+     */
+    private static boolean clampArmReach(float[] p, long now) {
+        float[] hd = headPoseAt(now, now);
+        float[] d = headDeltaFrom(hd[0], hd[1], hd[2]);
+        float rx = p[0] - d[0], ry = p[1] - d[1], rz = p[2] - d[2];
+        float r = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+        if (r <= ARM_REACH_SOFT || r < 1e-5f) return false;
+        float targetR = r;
+        if (r > ARM_REACH_HARD) {
+            targetR = ARM_REACH_HARD;
+        } else {
+            // Soft band: remove only a fraction of the excess beyond the soft radius.
+            targetR = ARM_REACH_SOFT + (r - ARM_REACH_SOFT) * (1f - ARM_REACH_PULL);
+        }
+        float s = targetR / r;
+        p[0] = d[0] + rx * s;
+        p[1] = d[1] + ry * s;
+        p[2] = d[2] + rz * s;
+        return true;
+    }
+
     private static float[] headDeltaFrom(float hx, float hy, float hz) {
         // A missing head pose arrives as the all-zero fallback. Do NOT latch that as the
         // reference: the first real pose carries a ~1.08 m eye height and the whole hand frame
@@ -4499,6 +4535,11 @@ public final class Cv10KitTrackingService extends Service
         //     keeps its full responsiveness.
         if (tracked) {
             float[] target = new float[] {sample.pose.x, sample.pose.y, sample.pose.z};
+            // The position pipeline integrates ring travel onto an anchor that PnP re-centres;
+            // a run of bad-depth fixes could walk it far outside arm's reach. Clamp to the
+            // reachable sphere around the head BEFORE smoothing so the glide cannot drag a
+            // multi-metre target back through the view.
+            clampArmReach(target, now);
             float[] smooth = right ? publishedPosRight : publishedPosLeft;
             long smoothAt = right ? publishedPosAtNsRight : publishedPosAtNsLeft;
             if (smooth == null) {
