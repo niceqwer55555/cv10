@@ -2,7 +2,7 @@ name: Build Monado CV10
 
 on:
   push:
-    branches: [main]
+    branches: [main, 6dof]
   workflow_dispatch:
 
 permissions:
@@ -53,9 +53,15 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Tag format: <branch>-<UTC timestamp>, e.g. 6dof-20261211-132000.
+      # Slashes and other characters git rejects in refs are replaced by '-'.
       - name: Generate timestamp tag
         id: tag
-        run: echo "tag=cv10-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
+        run: |
+          branch="${GITHUB_REF_NAME}"
+          safe="$(printf '%s' "$branch" | sed 's/[^A-Za-z0-9._-]/-/g')"
+          echo "tag=${safe}-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
 
       - name: Verify vendored assets
         run: (cd vendor && sha256sum -c SHA256SUMS.vendor)
@@ -94,9 +100,37 @@ jobs:
           path: build/dist/Monado-CV10-Gamepad-Windows-x64.zip
           if-no-files-found: error
 
-  # ---------- Release: merge all artifacts and publish with a timestamped tag ----------
+  # ---------- Windows host for the wireless 6DoF offload (tools/cv10-offload-host) ----------
+  build-host:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64
+
+      - name: Check bundled OEM DLLs
+        run: python3 tools/cv10-offload-host/tools/check_vendor.py tools/cv10-offload-host/vendor/win64
+
+      - name: Run host tests
+        run: make -C tools/cv10-offload-host test
+
+      - name: Build host exe
+        run: make -C tools/cv10-offload-host windows
+
+      - name: Upload host exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-artifact
+          path: tools/cv10-offload-host/build/cv10-offload-host.exe
+          if-no-files-found: error
+
+  # ---------- Release: annotate a timestamped tag with the branch, attach all builds ----------
   release:
-    needs: [build-android, build-gamepad]
+    needs: [build-android, build-gamepad, build-host]
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -114,8 +148,31 @@ jobs:
           name: gamepad-artifact
           path: dist
 
+      - name: Download host exe
+        uses: actions/download-artifact@v4
+        with:
+          name: host-artifact
+          path: dist
+
       - name: Generate final SHA256SUMS
-        run: (cd dist && sha256sum *.apk *.zip *.tar.gz > SHA256SUMS)
+        run: (cd dist && sha256sum *.apk *.zip *.tar.gz *.exe > SHA256SUMS)
+
+      # Annotated tag, so `git show <tag>` records the source branch and commit.
+      - name: Create annotated tag
+        env:
+          TAG: ${{ needs.build-android.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG already exists"
+          else
+            git tag -a "$TAG" \
+              -m "branch: ${GITHUB_REF_NAME}" \
+              -m "commit: ${GITHUB_SHA}" \
+              -m "run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            git push origin "$TAG"
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -124,9 +181,9 @@ jobs:
           name: Monado CV10 ${{ needs.build-android.outputs.tag }}
           generate_release_notes: true
           body: |
-            从源码离线构建的 Monado CV10 产物，时间戳 tag `${{ needs.build-android.outputs.tag }}`。
+            分支 `${{ github.ref_name }}` 的源码构建，时间戳 tag `${{ needs.build-android.outputs.tag }}`（提交 `${{ github.sha }}`）。
 
-            全部附件均由本仓库源码编译：普通版双 ABI、full 版（内置 `vendor/cv10-kit-sdk` 定位资产与控制器模型）、Khronos Broker 1.0.0、Windows Gamepad 接收端。详见 [BUILD.md](BUILD.md)。
+            全部附件均由本仓库源码编译：普通版双 ABI、full 版（内置 `vendor/cv10-kit-sdk` 定位资产与控制器模型）、Khronos Broker 1.0.0、Windows Gamepad 接收端，以及无线 6DoF 卸载所需的 `cv10-offload-host.exe`。详见 [BUILD.md](BUILD.md)。
 
             `Monado-CV10-<tag>-source.tar.gz` 为对应的完整源码快照（含 `vendor/` 离线资产与模型，附 `BUILD_INFO.txt` 标注 commit），解压后用 `scripts/build-all.sh` 可离线重建全部 Android 产物。
 
@@ -137,6 +194,7 @@ jobs:
             dist/*.apk
             dist/*.zip
             dist/*.tar.gz
+            dist/*.exe
             dist/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

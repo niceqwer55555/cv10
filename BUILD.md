@@ -60,11 +60,12 @@ GAMEPAD_ZIP=/path/to/Monado-CV10-Gamepad-Windows-x64.zip ./scripts/build-all.sh 
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` 在每次 push 到 main 时：
+`.github/workflows/build.yml` 在每次 push 到 `main` 或 `6dof` 时：
 
 1. **build-android**（ubuntu）：调用 `scripts/build-all.sh` 构建 3 个 APK + Broker；
 2. **build-gamepad**（windows）：调用 `scripts/build-gamepad.ps1` 构建接收端 zip；
-3. **release**（ubuntu）：合并所有产物，生成统一 `SHA256SUMS`，用时间戳 tag 创建 Release 上传。
+3. **build-host**（ubuntu）：检查 `tools/cv10-offload-host/vendor/win64` 的 DLL 完整性、跑主机测试并用 MinGW 交叉编译 `cv10-offload-host.exe`；
+4. **release**（ubuntu）：合并所有产物，生成统一 `SHA256SUMS`，创建带注释的时间戳 tag（`<分支名>-<UTC 时间戳>`，注释内含分支、提交与运行链接）并发布 Release 上传全部附件。
 
 手动触发：Actions 页面 → "Build Monado CV10" → Run workflow。
 
