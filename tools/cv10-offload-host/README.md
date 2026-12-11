@@ -17,6 +17,10 @@ Head tracking stays on the phone (its SLAM is already fast); only the controller
 offloaded. The phone keeps sending its own controller poses and they are used as a fallback
 whenever the PC is not publishing.
 
+Mode behaviour: the stream only starts in a **6DoF session** (head SLAM established) and when
+`debug.cv10.offload.host` points at a PC. A **3DoF session keeps the original phone pipeline**
+and never opens the sockets, so nothing changes for 3DoF users.
+
 ## Status
 
 | Part | State |

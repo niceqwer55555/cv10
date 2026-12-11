@@ -25,7 +25,8 @@ ALVR 的手柄位姿保留为 fallback，PC 掉线时自动退回。
 
 - 手机端：新增 `Cv10KitRawStreamer`，并在 `Cv10KitTrackingService` 的 worker 里挂四个点：
   1. 需要时也生成 `handsParameters`（`no_stock_sdk=1` 的机器同样适用）；
-  2. worker 启动时创建串流（`debug.cv10.offload.host` 非空才启用）；
+  2. worker 启动时创建串流：`debug.cv10.offload.host` 非空**且本次为 6DoF 会话**
+     （head SLAM 已建立）才启用；3DoF 会话保持手机原有流水线，不打开任何 socket；
   3. 每个手柄 HID 样本调用 `offerImu`；
   4. 每一帧双目调用 `offerFrame`，头部 pose 原样转发。
 - PC 端：`cv10-offload-host` 接收并驱动原厂 x64 模块，输出已含 grip 偏移的位姿。

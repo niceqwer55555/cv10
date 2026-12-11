@@ -279,9 +279,9 @@ jobs:
           mkdir -p bundle/source/alvr-hw
           tar -xzf raw/alvr-hw-source.tar.gz -C bundle/source/alvr-hw
           for t in raw/Monado-*.tar.gz; do tar -xzf "$t" -C bundle/source/; done
-          (cd bundle/client && zip -q -r "../../dist/Monado-CV10-${TAG}-client.zip" .)
-          (cd bundle/server && zip -q -r "../../dist/Monado-CV10-${TAG}-server.zip" .)
-          tar -czf "dist/Monado-CV10-${TAG}-source.tar.gz" -C bundle/source .
+          (cd bundle/client && zip -q -r "../../dist/alvr-client-${TAG}.zip" .)
+          (cd bundle/server && zip -q -r "../../dist/alvr-server-${TAG}.zip" .)
+          tar -czf "dist/alvr-cv10-${TAG}-source.tar.gz" -C bundle/source .
           rm -rf raw bundle
           (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS)
           ls -lh dist
@@ -312,21 +312,23 @@ jobs:
           body: |
             分支 `${{ github.ref_name }}` 的源码构建，时间戳 tag `${{ needs.build-android.outputs.tag }}`（提交 `${{ github.sha }}`）。
 
-            发布只有三个包：
+            发布只有三个包：ALVR 客户端、ALVR 服务端、源代码。
 
-            **客户端 `Monado-CV10-<tag>-client.zip`**
-            - `Monado-CV10-<tag>-arm64-v8a.apk`、`-armeabi-v7a.apk`、`-full-arm64-v8a.apk`
-            - `alvr_client_android.apk`
+            **ALVR 客户端 `alvr-client-<tag>.zip`**
+            - `alvr_client_android.apk`：ALVR 客户端
+            - `Monado-CV10-<tag>-arm64-v8a.apk`、`-armeabi-v7a.apk`、`-full-arm64-v8a.apk`：手机 OpenXR 运行时（已集成 6DoF 原始数据串流）
             - `Khronos-OpenXR-Runtime-Broker-1.0.0.apk`
 
-            **服务端 `Monado-CV10-<tag>-server.zip`**
-            - `alvr_streamer_windows/`、`alvr_launcher_windows/`（含 CV10 无线 6DoF 覆盖）
-            - `cv10-offload-host.exe` + `vendor/win64/`（完整原厂 DLL 与 VC++ 运行库）
+            **ALVR 服务端 `alvr-server-<tag>.zip`**
+            - `alvr_streamer_windows/`、`alvr_launcher_windows/`：ALVR 服务端与启动器（含 CV10 无线 6DoF 覆盖）
+            - `cv10-offload-host.exe` + `vendor/win64/`：调用原厂 `HandlerDLL.dll` 计算双手 6DoF
             - `Monado-CV10-Gamepad-Windows-x64/`
 
-            **源代码 `Monado-CV10-<tag>-source.tar.gz`**
-            - `Monado-CV10-<tag>-source/`：本仓库完整快照（含 `vendor/` 离线资产与模型）
-            - `alvr-hw/`：ALVR 服务端源码快照（`6dof` 分支，含 `cv10_offload.rs`）
+            **源代码 `alvr-cv10-<tag>-source.tar.gz`**
+            - `Monado-CV10-<tag>-source/`：本仓库完整快照（含 `vendor/` 资产与模型）
+            - `alvr-hw/`：ALVR 源码快照（`6dof` 分支，含 `cv10_offload.rs`）
+
+            **模式行为**：6DoF 会话（head SLAM 已建立）且配置了 `debug.cv10.offload.host` 时，双手位姿由 PC 的原厂算法计算；3DoF 会话完全沿用手机原有流水线，不建立串流。
 
             签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。用 `SHA256SUMS` 核对三个包。
           files: |

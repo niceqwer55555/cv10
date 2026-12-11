@@ -4986,7 +4986,7 @@ public final class Cv10KitTrackingService extends Service
             }
             // Optional diagnostic blob detector. Purely best-effort: it never feeds pose, and if
             // TFLite or the model asset is missing it quietly becomes a no-op.
-            Cv10KitRawStreamer streamer = Cv10KitRawStreamer.create(handsParameters);
+            Cv10KitRawStreamer streamer = Cv10KitRawStreamer.create(handsParameters, slam != null);
             rawStreamer = streamer;
             try (Cv10KitSlam openSlam = slam; Cv10KitHands openHands = hands;
                  Cv10KitBlobDetector blobDetector = Cv10KitBlobDetector.create(this);
