@@ -129,3 +129,7 @@ result/
 # Real-device capture sessions (Y8 frames + logcat) written by
 # tools/cv10-capture/capture.ps1. Keep them local/CI artifacts, not source.
 /captures/
+
+# The root "*Makefile" rule would hide the portable offload-host test rules the
+# 6dof workflow invokes; keep this one tracked.
+!tools/cv10-offload-host/Makefile
