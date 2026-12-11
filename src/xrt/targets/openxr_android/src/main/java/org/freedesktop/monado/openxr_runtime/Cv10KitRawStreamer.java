@@ -300,6 +300,7 @@ final class Cv10KitRawStreamer implements AutoCloseable {
                 socket.connect(new InetSocketAddress(address, tcpPort), 2000);
                 DataOutputStream output = new DataOutputStream(
                         new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
+                byte[] frameHeader = tcpHeader(TCP_FRAME, FRAME_PAYLOAD);
                 output.write(configMessage);
                 output.flush();
                 Log.i(TAG, "frame channel connected");
@@ -312,6 +313,7 @@ final class Cv10KitRawStreamer implements AutoCloseable {
                             continue;
                         }
                     }
+                    output.write(frameHeader);
                     output.write(frame);
                     output.flush();
                     recycle(frame);
@@ -334,10 +336,16 @@ final class Cv10KitRawStreamer implements AutoCloseable {
         tcpSocket = null;
     }
 
+    private static byte[] tcpHeader(int type, int payloadLength) {
+        ByteBuffer header = ByteBuffer.allocate(TCP_HEADER).order(ByteOrder.LITTLE_ENDIAN);
+        header.putInt(MAGIC).put((byte) VERSION).put((byte) type).putShort((short) 0);
+        header.putInt(payloadLength);
+        return header.array();
+    }
+
     private static byte[] tcpMessage(int type, byte[] payload) {
         ByteBuffer message = ByteBuffer.allocate(TCP_HEADER + payload.length).order(ByteOrder.LITTLE_ENDIAN);
-        message.putInt(MAGIC).put((byte) VERSION).put((byte) type).putShort((short) 0);
-        message.putInt(payload.length).put(payload);
+        message.put(tcpHeader(type, payload.length)).put(payload);
         return message.array();
     }
 
