@@ -48,6 +48,7 @@ final class Cv10KitRawStreamer implements AutoCloseable {
     private static final int UDP_HELLO_ACK = 2;
     private static final int UDP_HAND_IMU = 3;
     private static final int UDP_BYE = 4;
+    private static final int UDP_CLOCK = 5;
 
     private static final int TCP_CONFIG = 1;
     private static final int TCP_FRAME = 2;
@@ -62,6 +63,9 @@ final class Cv10KitRawStreamer implements AutoCloseable {
 
     private static final int IMU_QUEUE = 2048;
     private static final int FRAME_QUEUE = 2;
+    // Device timestamps (kit HID/camera clock) and ALVR's XrTime are different clocks. Send the
+    // measured offset often enough for the server to align hand poses without visible drift.
+    private static final long CLOCK_INTERVAL_NS = 500_000_000L;
 
     private static volatile Cv10KitRawStreamer active;
 
@@ -91,6 +95,7 @@ final class Cv10KitRawStreamer implements AutoCloseable {
     private long framesQueued;
     private long framesDropped;
     private long lastLogNs;
+    private long lastClockSentNs;
 
     static boolean enabled() {
         return !Cv10KitTrackingService.systemProperty("debug.cv10.offload.host").trim().isEmpty()
@@ -149,6 +154,20 @@ final class Cv10KitRawStreamer implements AutoCloseable {
         payload.putInt(0);
         enqueueImu(buildUdp(UDP_HAND_IMU, payload.array()));
         imuQueued++;
+    }
+
+    /**
+     * Reports the measured offset from the kit device clock to {@link System#nanoTime()}, at most
+     * twice per second. The server needs it to extrapolate hand poses onto ALVR's tracking time.
+     */
+    void offerClockOffset(long offsetNs) {
+        if (!running || offsetNs == 0) return;
+        long now = System.nanoTime();
+        if (lastClockSentNs != 0 && now - lastClockSentNs < CLOCK_INTERVAL_NS) return;
+        lastClockSentNs = now;
+        ByteBuffer payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        payload.putLong(offsetNs);
+        enqueueImu(buildUdp(UDP_CLOCK, payload.array()));
     }
 
     /** Queues one stereo frame plus the 0x38-byte head pose record fed to the hand module. */
