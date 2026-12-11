@@ -492,9 +492,10 @@ public final class Cv10KitTrackingService extends Service
         // the sign depends on the quaternion multiplication order used below.
         int tiltSign = 1;
         // Self-calibrating geomagnetic yaw fusion (OEM ComplementaryFilter::GpeAhrs equivalent).
-        // OFF by default: it must be validated on device, where the yaw sign convention and the
-        // local magnetic field are known. Set debug.cv10.mag_yaw=1 to enable once confirmed.
-        boolean magYawFusion = false;
+        // ON by default: the OEM PC stack always fuses the compass to kill the ~18 deg/min
+        // gyro-only yaw drift, so the handheld runtime does the same. Set debug.cv10.mag_yaw=0
+        // to disable; flip debug.cv10.mag_yaw_sign if the device convention is reversed.
+        boolean magYawFusion = true;
         // Yaw correction sign (+1/-1) and gains, tunable on device without a rebuild — the yaw
         // sign depends on the quaternion convention just like tiltSign.
         float magYawSign = -1f;
@@ -554,7 +555,7 @@ public final class Cv10KitTrackingService extends Service
             t.tiltKp = property("debug.cv10.tilt_kp", t.tiltKp);
             t.tiltKpMoving = property("debug.cv10.tilt_kp_moving", t.tiltKpMoving);
             t.tiltSign = (int) property("debug.cv10.tilt_sign", t.tiltSign);
-            t.magYawFusion = "1".equals(systemProperty("debug.cv10.mag_yaw").trim());
+            t.magYawFusion = !"0".equals(systemProperty("debug.cv10.mag_yaw").trim());
             t.magYawSign = property("debug.cv10.mag_yaw_sign", t.magYawSign);
             t.magYawStillRad = property("debug.cv10.mag_yaw_still", t.magYawStillRad);
             t.magYawMaxRate = property("debug.cv10.mag_yaw_rate", t.magYawMaxRate);
@@ -2507,7 +2508,7 @@ public final class Cv10KitTrackingService extends Service
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
 
             // Optional self-calibrating geomagnetic yaw fusion (OEM ComplementaryFilter::GpeAhrs).
-            // OFF by default; enable with debug.cv10.mag_yaw=1 after on-device sign validation.
+            // ON by default (OEM PC fuses the compass too); set debug.cv10.mag_yaw=0 to disable.
             // It removes the residual ~18 deg/min yaw drift that gyro-only integration leaves,
             // by observing the raw compass words (hard/soft-iron self-calibrated online — no
             // fixed scale needed) and applying a small, gated correction ONLY while the hand is
