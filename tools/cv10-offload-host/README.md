@@ -3,19 +3,23 @@
 Wireless 6DoF offload for the CV10 kit: the phone captures the raw controller IMU + stereo
 frames and the PC runs the OEM hand algorithm, so the phone only has to decode ALVR video.
 
+The algorithm now runs **inside** `alvr_server_core` (`alvr/server_core/cv10_host/`, compiled
+on Windows by `build.rs`); `cv10-offload-host.exe` is only a standalone diagnostic tool and is
+not needed for normal play.
+
 ```
    CV10 glasses ──USB──> phone (Monado CV10 + ALVR client)
                               │  raw IMU (UDP) + stereo + head pose (TCP, Wi-Fi)
                               ▼
-                      cv10-offload-host.exe (Windows x64)
-                              │  HandlerDLL.dll  → grip poses (loopback UDP)
+                      alvr_server_core (vrserver.exe, in-process)
+                              │  HandlerDLL.dll  → grip poses (no loopback hop)
                               ▼
-                      alvr_server_core (alvr-hw, with override) ──> SteamVR
+                      SteamVR
 ```
 
 Head tracking stays on the phone (its SLAM is already fast); only the controller pipeline is
 offloaded. The phone keeps sending its own controller poses and they are used as a fallback
-whenever the PC is not publishing.
+whenever the PC is not producing poses.
 
 Mode behaviour: as soon as `debug.cv10.offload.host` points at a PC, the ALVR controller poses
 come from the PC algorithm in both 6DoF and 3DoF sessions; the phone's own hand algorithm is no
@@ -27,8 +31,9 @@ longer used for ALVR. Head tracking is untouched.
 |---|---|
 | Wire protocol + grip math | 16 assertions (`make test`) |
 | UDP/TCP transport (HELLO, IMU, 614476-byte frame) | real-socket loopback test (`make test`) |
-| Windows host (winsock, frames, DLL ABI, publishing) | compiles with MinGW and MSVC |
-| ALVR `server_core` override | `cargo check` + 3 parser unit tests pass |
+| ALVR `server_core` in-process host (`cv10_host/` + `build.rs`) | MinGW compile + `cargo check` |
+| ALVR pose override (`cv10_offload.rs`) | `cargo check` + 3 parser unit tests pass |
+| Standalone `cv10-offload-host.exe` | optional diagnostic tool, still supported |
 | Android capture + hooks | `javac` type-checks against the real report parser |
 | On-device end-to-end | not run here (needs the glasses and a Windows PC) |
 
@@ -93,41 +98,40 @@ make windows        # produces build/cv10-offload-host.exe
 
 Copy `cv10-offload-host.exe` into the folder from step 1.
 
-## 3. Build ALVR with the override
+## 3. Build ALVR with the embedded algorithm
 
-The source package already contains the override (`alvr/server_core/src/cv10_offload.rs` plus
-one call in `tracking_loop`), so no patch is applied:
+The source package already contains the integration: the C++ bridge in
+`alvr/server_core/cv10_host/`, `alvr/server_core/build.rs` and the pose override in
+`alvr/server_core/src/cv10_offload.rs` (plus one call in `tracking_loop`), so no patch is
+applied:
 
 ```bash
 cd alvr-hw
 cargo build --release --offline
 ```
 
-It does nothing unless `ALVR_CV10_OFFLOAD=1` is set.
+On Windows the build compiles `HandlerDLL` wrapper into `alvr_server_core`; on other platforms
+the override compiles to a no-op. Nothing runs unless `ALVR_CV10_OFFLOAD=1` is set.
 
 ## 4. Run
 
 1. Start the ALVR dashboard with the offload receiver enabled (the dashboard and its SteamVR
-   server inherit the environment variable):
+   server inherit the environment variable). `HandlerDLL.dll` is looked up next to the driver
+   (`<driver>/vendor/win64`), then next to the streamer folder, so the bundled layout works
+   without extra configuration:
 
    ```bat
    set ALVR_CV10_OFFLOAD=1
-   set ALVR_CV10_OFFLOAD_PORT=41942
+   rem optional overrides:
+   rem set ALVR_CV10_OFFLOAD_PORT=41940
+   rem set ALVR_CV10_OFFLOAD_DIR=C:\path\to\vendor\win64
    alvr_dashboard.exe
    ```
 
-2. Start the host (it prints when the phone connects and when the hand module is ready).
-   With the bundled layout, `--dir` can be omitted: the host looks for
-   `vendor\win64\HandlerDLL.dll` next to the exe first.
+   The first connection receives the 7224-byte per-device hand configuration from the phone
+   and caches it as `vendor\win64\hand-config.bin`; later sessions start immediately.
 
-   ```bat
-   cv10-offload-host.exe --save-config
-   ```
-
-   Wait for `hand module ready`. The first run gets the 7224-byte per-device hand
-   configuration from the phone and caches `hand-config.bin`; later runs start immediately.
-
-3. On the phone, point the streamer at the PC and restart the CV10 tracking service
+2. On the phone, point the streamer at the PC and restart the CV10 tracking service
    (the properties are read when the worker starts):
 
    ```bash
@@ -137,8 +141,19 @@ It does nothing unless `ALVR_CV10_OFFLOAD=1` is set.
    adb shell am force-stop org.freedesktop.monado.openxr_runtime
    ```
 
-4. Connect the ALVR client on the phone as usual. Controller poses in SteamVR now come from
-   the PC; `adb logcat -s CV10_OFFLOAD` shows the upload counters.
+3. Connect the ALVR client on the phone as usual. Controller poses in SteamVR now come from
+   the PC; the server log shows `CV10 offload: OEM hand module loaded`, `phone connected` and
+   `frame channel connected`. `adb logcat -s CV10_OFFLOAD` shows the upload counters.
+
+### Optional: run the standalone host
+
+`cv10-offload-host.exe` still exists for bring-up without ALVR (it publishes on loopback UDP
+41942). Do **not** run it at the same time as the in-process receiver: both would bind 41940.
+
+```bat
+set ALVR_CV10_OFFLOAD_PORT=41942
+cv10-offload-host.exe --save-config
+```
 
 ## Validate the OEM module alone
 
@@ -156,12 +171,13 @@ one saved from the phone, or export one with
 
 | Symptom | Check |
 |---|---|
-| `LoadLibrary(HandlerDLL.dll) failed` | `--dir` must point at the folder containing HandlerDLL.dll and its DLL dependencies |
-| `waiting for hand config from the phone...` | phone property host is wrong, TCP 41941 blocked, or the CV10 service was not restarted |
-| `hand module: ... (status N)` | the hand config did not come from the same SDK version; re-save it from the phone |
-| Host shows `imu/s` but `poses 0/s` | head-pose blob or frame timestamps are inconsistent; check `CV10_OFFLOAD` logcat for dropped frames |
+| server log: `cannot load HandlerDLL.dll from any of ...` | `ALVR_CV10_OFFLOAD_DIR` must point at the folder containing HandlerDLL.dll and its DLL dependencies |
+| server log only shows `phone connected`, no `OEM hand module ready` | phone property host is wrong, TCP 41941 blocked, or the CV10 service was not restarted |
+| `hand module: ... (status N)` | the hand config did not come from the same SDK version; delete `hand-config.bin` and reconnect |
+| Android logs show `imu/s` but poses stay grey | head-pose blob or frame timestamps are inconsistent; check `CV10_OFFLOAD` logcat for dropped frames |
 | Controllers jitter or lag | keep the phone on 5 GHz, check `drop` counters; stereo is ~9.2 MB/s |
-| Controllers stay grey | make sure `ALVR_CV10_OFFLOAD` was set in the environment that launched the dashboard, and that the host prints poses |
+| Controllers stay grey | make sure `ALVR_CV10_OFFLOAD` was set in the environment that launched the dashboard |
+| Port already in use | stop `cv10-offload-host.exe`; only one receiver may bind 41940/41941 |
 
 ## Known limitations
 
