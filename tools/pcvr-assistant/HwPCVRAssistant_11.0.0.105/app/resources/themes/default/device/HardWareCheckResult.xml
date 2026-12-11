@@ -1,0 +1,142 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox name="VBox1">
+		<VBox name="title" height="32">
+			<HBox width="stretch" height="32">
+				<HBox />
+				<Button name="min_btn" normalimage="ic_min_normal.png" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="close_btn" normalimage="ic_close_normal.png" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<HBox height="auto">
+					<VBox height="auto" margin="0,38,0,0" width="stretch">
+						<Label textid="STRID_HARDWARE_TITLE" font="system_bold_32" normaltextcolor="trans_eightysix_white"/>
+						<VBox height="6"/>
+						<Label name="check_is" textid="STRID_HARDWARE_TIP" font="system_16" normaltextcolor="trans_fourty_white"/>
+					</VBox>
+					<HBox width="16"/>
+					<Button name="btn_retest_check" width="200" height="40" textpadding="16,0,16,0" borderround="20,20" normalimage="btn_installer_azure_normal.png" hotimage="btn_installer_azure_pressed.png" pushedimage="btn_installer_azure_pressed.png" font="system_16" textid="STRID_HARDWARE_RECHECK" normaltextcolor="white" pushedtextcolor="color_palette10" margin="0,54,0,0"/>
+				</HBox>
+				<VBox height="70"/>
+				<HBox height="auto">
+					<Label textid="STRID_HARDWARE_REQUIRMENT" font="system_bold_18" width="stretch" normaltextcolor="trans_eightysix_white"/>
+					<HBox width="16"/>
+					<Button name="btn_detail" textid="STRID_HARDWARE_DETAIL" width="200" font="system_18" normaltextcolor="check_detail" align="right"/>
+				</HBox>
+				<VBox height="32"/>
+				<LabelBox height="auto">
+					<HBox height="auto">
+						<Label bkimage="ic_divers_graphic.png" width="24" height="24" margin="0,10,0,0"/>
+						<HBox width="16"/>
+						<VBox height="auto">
+							<HBox height="auto">
+								<VBox height="auto">
+									<Label name="dispalycard" textid="STRID_HARDWARE_GPU" font="system_bold_16" normaltextcolor="trans_eightysix_white" height="auto" margin="0,10,0,0"/>
+									<Label name="dispalycard_value" text="NVIDIA®GeForce®GTX1060同等或更高配置" font="system_16" normaltextcolor="trans_sixty_white" height="auto" margin="0,4,0,8"/>
+								</VBox>
+								<HBox />
+								<Label name="dispalycard_flag" bkimage="ic_public_ok_filled.png" width="24" height="24" valign="center"/>
+							</HBox>
+							<Control class="splitline_hor_leve13" width="stretch" margin="0,0,0,0"/>
+						</VBox>
+					</HBox>
+				</LabelBox>
+				
+				<VBox height="32">
+					<Label name="dispalycard_tip" textid="STRID_HARDWARE_GPU_NOTMATCH" font="system_12" normaltextcolor="check_tip" height="auto" margin="40,4,0,0"/>
+				</VBox>
+				<LabelBox height="auto">
+					<HBox height="auto">
+						<Label bkimage="ic_cpu.png" width="24" height="24" margin="0,10,0,0"/>
+						<HBox width="16"/>
+						<VBox height="auto">
+							<HBox height="auto">
+								<VBox height="auto">
+									<Label name="processor" textid="STRID_HARDWARE_CPU" font="system_bold_16" normaltextcolor="trans_eightysix_white" height="auto" width="stretch" margin="0,10,0,0"/>
+									<Label name="processor_value" text="Intel Core i7-8700同等或更高配置" font="system_16" normaltextcolor="trans_sixty_white" height="auto" width="stretch" margin="0,4,0,8"/>
+								</VBox>
+								<HBox />
+								<Label name="processor_flag" bkimage="ic_public_ok_filled.png" width="24" height="24" valign="center"/>
+							</HBox>
+							<Control class="splitline_hor_leve13" width="stretch" margin="0,0,0,0"/>
+						</VBox>
+					</HBox>
+				</LabelBox>
+				
+				<VBox height="32">
+					<Label name="processor_tip" textid="STRID_HARDWARE_CPU_NOTMATCH" font="system_12" normaltextcolor="check_tip" height="auto" margin="40,4,0,0"/>
+				</VBox>
+				<LabelBox height="auto">
+					<HBox height="auto">
+						<Label bkimage="ic_ram.png" width="24" height="24" margin="0,10,0,0"/>
+						<HBox width="16"/>
+						<VBox height="auto">
+							<HBox height="auto">
+								<VBox height="auto">
+									<Label name="memory" textid="STRID_HARDWARE_RAM" font="system_bold_16" normaltextcolor="trans_eightysix_white" height="auto" margin="0,10,0,0"/>
+									<Label name="memory_value" text="8GB RAM或以上" font="system_16" normaltextcolor="trans_sixty_white" height="auto" margin="0,4,0,8"/>
+								</VBox>
+								<HBox />
+								<Label name="memory_flag" bkimage="ic_public_ok_filled.png" width="24" height="24" valign="center"/>
+							</HBox>
+							<Control class="splitline_hor_leve13" width="stretch" margin="0,0,0,0"/>
+						</VBox>
+					</HBox>
+				</LabelBox>
+				
+				<VBox height="32">
+					<Label name="memory_tip" textid="STRID_HARDWARE_RAM_NOTMATCH" font="system_12" normaltextcolor="check_tip" height="auto" margin="40,4,0,0"/>
+				</VBox>
+				
+				<LabelBox height="auto">
+					<HBox height="auto">
+						<Label bkimage="ic_divers_graphic.png" width="24" height="24" margin="0,10,0,0"/>
+						<HBox width="16"/>
+						<VBox height="auto">
+							<HBox height="auto">
+								<VBox height="auto">
+									<Label name="ScreenDiscard" textid="STRID_HARDWARE_SHOWGPU" font="system_bold_16" normaltextcolor="trans_eightysix_white" height="auto" margin="0,10,0,0"/>
+									<Label name="ScreenDiscard_value" text="NVIDIA®GeForce®GTX1060同等或更高配置" font="system_16" normaltextcolor="trans_sixty_white" height="auto" margin="0,4,0,8"/>
+								</VBox>
+								<HBox />
+								<Label name="ScreenDiscard_flag" bkimage="ic_public_ok_filled.png" width="24" height="24" valign="center"/>
+							</HBox>
+							<Control class="splitline_hor_leve13" width="stretch" margin="0,0,0,0"/>
+						</VBox>
+					</HBox>
+				</LabelBox>
+				
+				<VBox height="32">
+					<Label name="ScreenDiscard_tip" textid="STRID_HARDWARE_SHOWGPU_NOTMATCH" font="system_12" normaltextcolor="check_tip" height="auto" margin="40,4,0,0"/>
+				</VBox>
+				
+				<LabelBox height="auto">
+					<HBox height="auto">
+						<Label bkimage="ic_system.png" width="24" height="24" margin="0,10,0,0"/>
+						<HBox width="16"/>
+						<VBox height="auto">
+							<HBox height="auto">
+								<VBox height="auto">
+									<Label name="operating_system" textid="STRID_HARDWARE_SYSTERM" font="system_bold_16" normaltextcolor="trans_eightysix_white" height="auto" margin="0,10,0,0"/>
+									<Label name="operating_system_value" text="Windows 10的64位版本" font="system_16" normaltextcolor="trans_sixty_white" height="auto" margin="0,4,0,8"/>
+								</VBox>
+								<HBox />
+								<Label name="operating_system_flag" bkimage="ic_public_ok_filled.png" width="24" height="24" valign="center"/>
+							</HBox>
+							<Control class="splitline_hor_leve13" width="stretch" margin="0,0,0,0"/>
+						</VBox>
+					</HBox>
+				</LabelBox>
+				<VBox height="32">
+					<Label name="operating_system_tip" textid="STRID_HARDWARE_SYSTERM_NOTMATCH" font="system_12" normaltextcolor="check_tip" height="auto" margin="40,4,0,0"/>
+				</VBox>
+
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+	</VBox>
+</Window>

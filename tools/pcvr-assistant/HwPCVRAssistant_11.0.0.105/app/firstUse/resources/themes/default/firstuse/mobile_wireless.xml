@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window >
+	<VBox name="VBox1">
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<Label class="font40B_86white" textid="STRID_CONNECT_WLAN" height="auto" halign="center" margin="0,40,0,0"/>
+				<Label class="font18R_60white" textid="STRID_CONNECT_WLAN_TIP" height="auto" halign="center" margin="0,24,0,0"/>
+				<Box height="464" width="900" margin="142,12,142,0">
+					<Control bkimage="file='img_connect_wireless02.png' dest='0,0,900,464' source='0,0,900,464'" width="900"/>
+					<HBox height="auto" width="804" margin="48,358,48,88">
+						<HBox width="348">
+							<HBox />
+							<Button class="font18R_317AF7" name="mobile_type" width="auto" textid="STRID_CONNECT_WLAN_MOBILE_TYPE"/>
+							<Button name="mobile_type_Img" bkimage="ic_connect_next.png" width="6" margin="6,0,0,0" valign="center"/>
+							<HBox />
+						</HBox>
+						<Label class="font18R_86white" name="wifi_name" text="UX Studio" width="348" margin="108,0,0,0" align="center"/>
+					</HBox>	
+				</Box>
+				<HBox height="32">
+					<HBox />
+					<Control class="connect_hot" valign="center"/>
+					<Control class="connect_select" margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<HBox />
+				</HBox>
+				<HBox height="40" margin="0,24,0,56">
+					<HBox />
+					<Button class="btn_gray" name="btnskip_mobile_wireless" textid="STRID_HEAD_SKIP"/>
+					<Button class="btn_azure" name="btnnext_mobile_wireless" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+	</VBox>
+</Window>

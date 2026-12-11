@@ -1,0 +1,87 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox>
+		<VBox height="30"/>
+		<Label bkimage="VR_logo.ico" width="120" height="120" halign="center"/>
+		<VBox height="10"/>
+		<Label text="华为PC VR助手" font="system_bold_18" height="auto" halign="center" normaltextcolor="trans_eightysix_white"/>
+		<VBox height="10"/>
+		<HBox height="auto">
+			<HBox />
+			<Label name="Version" text="版本：" font="system_12" width="auto" normaltextcolor="trans_eightysix_white"/>
+			<Label name="versionNum" text="11.0.0.9" font="system_12" width="auto" normaltextcolor="trans_eightysix_white"/>
+			<HBox />
+		</HBox>
+		<VBox height="100"/>
+		<ButtonBox name="checkupdate" height="auto">
+			<HBox height="auto" mouse="false">
+				<HBox width="200" mouse="false"/>
+				<Label name="lb_check" text="检查更新" font="system_18" height="auto" width="auto" normaltextcolor="trans_eightysix_white" mouse="false"/>
+				<HBox width="10" mouse="false"/>
+				<Control name="tip" bkcolor="red" borderround="5,5" width="5" height="5" valign="center" mouse="false"/>
+				<HBox mouse="false"/>
+				<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false" mouse="false"/>
+				<HBox width="200" mouse="false"/>
+			</HBox>
+		</ButtonBox>
+		<VBox height="10"/>
+		<HBox height="1">
+			<HBox width="200"/>
+			<Control class="splitline_hor_leve13" width="stretch"/>
+			<HBox width="200"/>
+		</HBox>
+		
+		<VBox height="10"/>
+		<ButtonBox name="forum" height="auto">
+			<HBox height="auto" mouse="false">
+				<HBox width="200" mouse="false"/>
+				<Label text="官方论坛" font="system_18" height="auto"width="auto" normaltextcolor="trans_eightysix_white" mouse="false"/>
+				<HBox mouse="false"/>
+				<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+				<HBox width="200" mouse="false"/>
+			</HBox>
+		</ButtonBox>
+		<VBox height="10"/>
+		<HBox height="1">
+			<HBox width="200"/>
+			<Control class="splitline_hor_leve13" width="stretch"/>
+			<HBox width="200"/>
+		</HBox>
+		
+		<VBox height="10"/>
+		<ButtonBox name="frequent" height="auto">
+			<HBox height="auto">
+				<HBox width="200"/>
+				<Label text="常见问题" font="system_18" height="auto" width="auto" normaltextcolor="trans_eightysix_white" mouse="false"/>
+				<HBox />
+				<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+				<HBox width="200"/>
+			</HBox>
+		</ButtonBox>
+		<VBox height="10"/>
+		<HBox height="1">
+			<HBox width="200"/>
+			<Control class="splitline_hor_leve13" width="stretch"/>
+			<HBox width="200"/>
+		</HBox>
+		
+		<VBox height="100"/>
+		<HBox height="auto">
+			<HBox />
+			<Button name="opensource" text="开源软件声明" font="system_12" width="auto" normaltextcolor="lb_disk_tip"/>
+			<!--
+			<Label name="and" text="和" font="system_12" width="auto" normaltextcolor="trans_eightysix_white"/>
+			<Button name="privacy" text="隐私声明" font="system_12" width="auto" normaltextcolor="lb_disk_tip"/>
+			-->
+			<HBox />
+		</HBox>
+		
+		<VBox height="10"/>
+		<HBox height="auto">
+			<HBox />
+			<Label text="版权所有2016-2020 华为技术有限公司保留一切权利" font="system_12" normaltextcolor="trans_eightysix_white"/>
+			<HBox />
+		</HBox>
+		<VBox height="30"/>
+	</VBox>
+</Window>

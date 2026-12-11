@@ -1,0 +1,32 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox name="VBox1">
+		<VBox name="title" height="32">
+			<HBox width="stretch" height="32">
+				<HBox />
+				<Button name="min_btn" normalimage="ic_min_normal.png" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="close_btn" normalimage="ic_close_normal.png" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<VBox height="159" />
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<Label textid="STRID_HOME_PAGE_PCVR_ASSISTANT" font="system_18" height="auto" normaltextcolor="trans_eightysix_white"/>
+				<VBox height="10"/>
+				<Label textid="STRID_HOME_PAGE_TIP" font="system_bold_40" height="auto" maxwidth="510" singleline="false" normaltextcolor="trans_eightysix_white"/>
+				<VBox height="26"/>
+				<HBox height="auto" maxwidth="400">
+					<Button name="btn_steam" width="auto" textid="STRID_HOME_PAGE_STEAM" normaltextcolor="click" hottextcolor="hover" pushedtextcolor="push" height="auto" font="system_16"/>
+					<Button bkimage="ic_main_next.png" width="12" height="12" valign="center" margin="4,0,0,0"/>
+				</HBox>
+				<VBox height="8"/>
+				<HBox height="auto" maxwidth="400">
+					<Button name="btn_pcscreen" width="auto" textid="STRID_HOME_PAGE_PCCAST" normaltextcolor="click" hottextcolor="hover" pushedtextcolor="push" height="auto" font="system_16"/>
+					<Button bkimage="ic_main_next.png" width="12" height="12" valign="center" margin="4,0,0,0"/>
+				</HBox>
+				<VBox />
+			</VBox>
+		</HBox>
+	</VBox>
+</Window>

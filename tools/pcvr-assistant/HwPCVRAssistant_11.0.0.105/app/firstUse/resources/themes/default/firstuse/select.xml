@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window >
+	<VBox name="VBox1">
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<Label class="font40B_86white" textid="STRID_CONNECT_MODE" height="auto" halign="center" margin="0,40,0,0"/>
+				<HBox height="469" margin="0,56,0,0">
+					<HBox />
+					<ButtonBox name="connectWire" width="500" bkimage="file='bg_connect_select.png'">
+						<VBox margin="48,56,48,40" mouse="false">
+							<Label class="font24B_86white" textid="STRID_CONNECT_MODE_WIRE_INFO" height="auto" mouse="false"/>
+							<HBox height="32" margin="0,20,0,0">
+								<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRE_INFO_1" singleline="false" linelimit="false" mouse="false"/>
+								<Label class="font16R_60white" textid="STRID_CONNECT_MODE_WIRE_INFO_1_1" singleline="false" linelimit="false" mouse="false"/>
+							</HBox>
+							<HBox height="32">
+								<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRE_INFO_2" singleline="false" linelimit="false" mouse="false"/>
+								<Label class="font16R_60white" textid="STRID_CONNECT_MODE_WIRE_INFO_2_2" singleline="false" linelimit="false" mouse="false"/>
+							</HBox>
+							<HBox height="32">
+								<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRE_INFO_3" singleline="false" linelimit="false" mouse="false"/>
+								<Label class="font16R_60white" textid="STRID_CONNECT_MODE_WIRE_INFO_3_3" singleline="false" linelimit="false" mouse="false"/>
+							</HBox>
+							<HBox height="32">
+								<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRE_INFO_4" singleline="false" linelimit="false" mouse="false"/>
+								<Label class="font16R_60white" textid="STRID_CONNECT_MODE_WIRE_INFO_4_4" singleline="false" linelimit="false" mouse="false"/>
+							</HBox>
+							<VBox mouse="false"/>
+							<Control bkimage="img_connect_wire.png" height="126" width="350" mouse="false"/>
+						</VBox>
+					</ButtonBox>
+					<!--
+					<HBox width="56"/>
+					<ButtonBox name="connectWireless" width="516" bkimage="file='bg_connect_select.png' dest='8,8,508,477' source='0,0,500,469'">
+						<VBox mouse="false">
+							<Label class="font24B_86white" textid="STRID_CONNECT_MODE_WIRELESS_INFO" height="auto" margin="48,56,48,0" mouse="false"/>
+							<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRELESS_INFO_1" height="auto" singleline="false" linelimit="false" margin="48,0,48,0" mouse="false"/>
+							<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRELESS_INFO_2" height="auto" singleline="false" linelimit="false" margin="48,0,48,0" mouse="false"/>
+							<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRELESS_INFO_3" height="auto" width="404" margin="48,0,48,0" mouse="false" singleline="false"/>
+							<Label class="font16R_86white" textid="STRID_CONNECT_MODE_WIRELESS_INFO_4" height="auto" singleline="false" linelimit="false" margin="48,0,48,0" mouse="false"/>
+							<VBox mouse="false"/>
+							<Control bkimage="img_connect_wireless.png" height="126" width="350" margin="48,0,0,48" mouse="false"/>
+						</VBox>
+					</ButtonBox>
+					-->
+					<HBox />
+				</HBox>
+				<VBox />
+				<HBox height="40" margin="0,0,0,56">
+					<HBox />
+					<Button class="btn_gray" name="btnskip_select" textid="STRID_STEAMOFF_SKIP"/>
+					<Button class="btn_azure" name="btnnext_select" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+	</VBox>
+</Window>

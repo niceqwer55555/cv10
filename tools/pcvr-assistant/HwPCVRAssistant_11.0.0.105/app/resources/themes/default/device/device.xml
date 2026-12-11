@@ -1,0 +1,83 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window size="1280,800" caption="0,0,0,35">
+	<HBox bkimage="bg_left.png">	
+		<HBox width="200">
+			<VBox>
+				<VBox height="48"/>
+				<HBox height="24">
+					<HBox width="24"/>
+					<Label name="bk_image" bkimage="ic_app_icon.png" width="24" height="24"/>
+					<HBox width="8"/>
+					<Label class="font12R_86white" name="tip" textid="STRID_TIP" valign="center"/>
+					<HBox width="24"/>
+				</HBox>
+				<VBox height="36"/>
+				<HBox height="192">
+					<HBox width="12"/>
+					<VListBox name="tree" height="192" childmargin="12">
+						<!--
+						<ListContainerElement name="op_recommend" height="36">	
+							<HBox>
+								<Control name="image_home" width="24" height="24" margin="20,6,0,6" normalimage="ic_home.png"/>
+								<Label name="label_home" text="首页" margin="8,0,0,0" normaltextcolor="trans_eightysix_white" font="system_14" valign="center" align="left"/>
+							</HBox>
+						</ListContainerElement>
+						<VBox height="12"/>
+						<ListContainerElement name="op_manage" height="36">	
+							<HBox>
+								<Control name="image_manage" width="24" height="24" margin="20,6,0,6" normalimage="ic_devices.png"/>
+								<Label name="label_manage" text="设备管理及连接" margin="8,0,0,0" normaltextcolor="trans_eightysix_white" font="system_14" valign="center" align="left"/>
+							</HBox>
+						</ListContainerElement>
+						<VBox height="12"/>
+						<ListContainerElement name="op_check" height="36">	
+							<HBox>
+								<Control name="image_check" width="24" height="24" margin="20,6,0,6" normalimage="ic_test.png"/>
+								<Label name="label_check" text="电脑检测" margin="8,0,0,0" normaltextcolor="trans_eightysix_white" font="system_14" valign="center" align="left"/>
+							</HBox>
+						</ListContainerElement>
+						<VBox height="12"/>
+						<ListContainerElement name="op_set" height="36">	
+							<HBox>
+								<Control name="image_set" width="24" height="24" margin="20,6,0,6" normalimage="ic_set.png"/>
+								<Label name="label_set" text="设置" margin="8,0,0,0" normaltextcolor="trans_eightysix_white" font="system_14" valign="center" align="left"/>
+							</HBox>
+						</ListContainerElement>
+						-->
+					</VListBox>
+					<HBox width="12"/>
+				</HBox>
+			</VBox>
+		</HBox>
+		<HBox width="1080" bkcolor="black">
+			<VBox height="800">
+				    <TabBox name="page_tab" selectedid="0">
+						<!--应用推荐主页-->	
+						<VBox name="recommend" bkimage="bg_right.png">
+						</VBox>
+						<!--设备管理页-->	
+						<VBox name="device_manage">
+						</VBox>
+						<!--硬件检测主页-->
+						<VBox name="check_main">
+						</VBox>
+						<!--设置页-->
+						<HBox name="setting">
+						</HBox>
+						<!--硬件检测结果页-->
+						<VBox name="check_result">
+						</VBox>
+						<!--无线串流页-->	
+						<VBox name="wireless_streaming">
+						</VBox>
+						<!--查看log页-->
+						<VBox name="view_log">
+						</VBox>
+						
+					</TabBox>
+			</VBox>
+		</HBox>
+		
+		<Control float="true" name="cover" bkcolor="bk_cover" visible="false"/>
+	</HBox>
+</Window>

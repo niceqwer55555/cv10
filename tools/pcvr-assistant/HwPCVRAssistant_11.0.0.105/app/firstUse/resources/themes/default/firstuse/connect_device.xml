@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window >
+	<VBox name="VBox1">
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<Label class="font40B_86white" textid="STRID_CONNECT_DEVICE" height="auto" halign="center" margin="0,40,0,0"/>
+				<Label class="font18R_60white" textid="STRID_CONNECT_DEVICE_TIP" height="auto" halign="center" margin="0,24,0,0" singleline="false" linelimit="false"/>
+				<VBox height="stretch">
+					<VBox />
+					<Label bkimage="img_connect.png" halign="center" height="480"/>
+					<VBox />
+				</VBox>
+				<HBox height="40" margin="0,0,0,56">
+					<HBox />
+					<Button class="btn_gray" name="btnskip_connect" textid="STRID_STEAMOFF_SKIP"/>
+					<Button class="btn_azure" name="btnnext_connect" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+	</VBox>
+</Window>

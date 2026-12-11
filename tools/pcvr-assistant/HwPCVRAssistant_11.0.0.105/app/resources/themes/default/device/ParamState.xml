@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+	<Param>
+		<AutoStart>true</AutoStart>
+		<AutoDownLoad>true</AutoDownLoad>
+		<CloseMain>quit</CloseMain>
+		<Encoding>H264</Encoding>
+		<Quality>HD</Quality>
+	</Param>
+</root>

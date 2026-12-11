@@ -1,0 +1,29 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox name="VBox1">
+		<VBox height="70" />
+		<VBox height="50">
+			<HBox height="50">
+				<HBox width="50" />
+				<Label name="lb_con_PC_VR_Assistant" text="PC VR助手" font="system_18"/>
+			</HBox>			
+		</VBox>
+		<VBox height="50">
+			<HBox height="50">
+				<HBox width="50" />
+				<Label name="lb_con_vr_world" text="连接虚拟新世界，沉浸体验" font="system_30" />
+			</HBox>			
+		</VBox>
+		<VBox height="370">
+			<VBox height="50" />
+			<HBox height="320">
+				<HBox width="50" />
+				<Label name="lb_con_PC_VR_screen" text="PC VR投屏>" font="system_16" normaltextcolor="blue"/>
+				<HBox width="20" />
+				<Label name="lb_con_recommend" text="应用推荐>" font="system_16" normaltextcolor="blue"/>
+				<HBox width="150" />
+				<Label name="connect" bkimage="ic_vr_pic04.png"/>
+			</HBox>
+		</VBox>
+	</VBox>
+</Window>

@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window size="800,480" caption="0,0,0,35" roundcorner="16,16" shadowattached="false">
+	<VBox bkcolor="gray"> 
+		<VBox height="32">
+			<HBox name="cast_title" height="32" bkcolor="gray">
+				<HBox width="16"/>
+				<Label text="电脑投屏设置" font="system_12" width="auto" normaltextcolor="trans_sixty_white" valign="center"/>
+				<HBox />
+				<Button name="minbtn" normalimage="ic_min_normal.png" width="48" height="32" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="closebtn" normalimage="ic_close_normal.png" width="48" height="32" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<VBox>
+			<VBox />
+			<Label bkimage="ic_detect_fail.png" height="56" width="56" halign="center"/>
+			<VBox height="16"/>
+			<Label text="未检测到VR设备" font="system_bold_24" height="auto" normaltextcolor="trans_eightysix_white" halign="center"/>
+			<HBox height="auto">
+				<HBox />
+				<Label text="请尝试重新连接华为 VR 眼镜或点击查询" font="system_14" height="auto" normaltextcolor="lb_disk_tip"/>
+				<Label text="常见问题" font="system_14" height="auto" normaltextcolor="trans_sixty_white"/>
+				<HBox />
+			</HBox>
+			<VBox />
+		</VBox>
+	</VBox>
+</Window>

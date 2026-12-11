@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window >
+	<VBox name="VBox1">
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<Label class="font40B_86white" textid="STRID_LUANCHER_WIRED" height="auto" halign="center" margin="0,40,0,0"/>
+				<HBox height="auto" margin="0,24,0,12">
+					<HBox />
+					<Label class="font18R_60white" textid="STRID_LUANCHER_WIRED_TIP_1"/>
+					<Button class="font18R_317AF7" textid="STRID_LUANCHER_WIRED_TIP_2" name="VR_data_line" margin="4,0,0,0"/>
+					<Label class="font18R_60white" textid="STRID_LUANCHER_WIRED_TIP_3" margin="4,0,0,0"/>
+					<HBox />
+				</HBox>
+				
+				<Control bkimage="file='img_connect_wire01.png' dest='0,0,900,464' source='0,0,900,464'" width="900" height="464" halign="center"/>
+				
+				<HBox height="32">
+					<HBox />
+					<Control class="connect_select" valign="center"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<Control class="connect_hot"  margin="8,0,0,0"/>
+					<HBox />
+				</HBox>
+				<HBox height="40" margin="0,24,0,56">
+					<HBox />
+					<Button class="btn_gray" name="btnskip_wire" textid="STRID_STEAMOFF_SKIP"/>
+					<Button class="btn_azure" name="btnnext_wire" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+		
+	</VBox>
+</Window>

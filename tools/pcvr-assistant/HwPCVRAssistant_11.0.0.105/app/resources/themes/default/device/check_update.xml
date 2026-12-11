@@ -1,0 +1,164 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window size="800,480" caption="0,0,0,35" roundcorner="16,16" shadowattached="false">
+	<VBox bkcolor="listbox">
+		<VBox height="32">
+			<HBox name="check_title" height="32" >
+				<HBox width="16"/>
+				<Label textid="STRID_SETTING_CHECKUPDATE" font="system_12" width="auto" normaltextcolor="trans_eightysix_white" valign="center"/>
+				<HBox />
+				<Button name="closebtn" normalimage="ic_close_normal.png" width="48" height="32" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<TabBox name="Page" selectedid="0">
+			<!--正在检查版本页-->
+				<VBox name="checking_version">
+					<VBox height="60"/>
+					<Label bkimage="ic_vr_logo.png" width="64" height="64" halign="center"/>
+					<VBox height="16"/>
+					<Label class="font16R_86white" textid="STRID_CHECKUPDATE_CHECKING" width="auto" halign="center"/>
+					<VBox width="608" height="72" bkcolor="versionbkcolor" borderround="32,32" margin="96,16,96,0">
+						<VBox />
+						<Label class="font12R_60white" textid="STRID_CHECKUPDATE_CURRENTVERSION" margin="16,0,0,0" height="auto"/>
+						<Label class="font12R_60white" name="CheckingCurrentVersion" text="1.0.0.0" margin="16,4,0,0" height="auto"/>
+						<VBox />
+					</VBox>
+					
+					<VBox />
+					<Button class="btn_azure" name="btn_checking_update" textid="STRID_SETTING_CHECKUPDATE" halign="center" margin="0,0,0,56" enabled="false"/>
+				</VBox>
+				
+			<!--检查版本失败页-->	
+				<VBox name="check_fail">
+					<VBox height="60"/>
+					<Label bkimage="ic_vr_logo.png" width="64" height="64" halign="center"/>
+					<VBox height="12"/>
+					<HBox height="auto">
+						<HBox />
+						<Label bkimage="ic_check_fail.png" name="fail_picture" width="auto"/>
+						<Label class="font16R_86white" textid="STRID_CHECKUPDATE_FAIL" width="auto" margin="8,0,0,0"/>
+						<HBox />
+					</HBox >
+					<Label class="font16R_86white" textid="STRID_CHECKUPDATE_WLAN_UNNORMAL" name="wlan_unnormal" width="auto" halign="center" margin="0,6,0,0"/>
+					<VBox width="608" height="72" bkcolor="versionbkcolor" borderround="32,32" margin="96,16,96,0">
+						<VBox />
+						<Label class="font14R_60white" textid="STRID_CHECKUPDATE_CURRENTVERSION" margin="16,0,0,0" height="auto"/>
+						<Label class="font12R_60white" name="CheckFailCurrentVersion" text="1.0.0.0" margin="16,4,0,0" height="auto"/>
+						<VBox />
+					</VBox>
+					
+					<Button class="btn_azure" name="btn_checkfail_update" textid="STRID_SETTING_CHECKUPDATE" margin="0,109,0,56" halign="center"/>
+				</VBox>
+			<!--发现新版本页-->
+				<VBox name="find_new_version">
+					<VBox height="60"/>
+					<Label bkimage="ic_vr_logo.png" width="64" height="64" halign="center"/>
+					<VBox height="16"/>
+					<Label class="font16R_86white" textid="STRID_CHECKUPDATE_FIND_NEW" width="auto" height="auto" halign="center"/>
+					
+					<VBox width="608" height="72" borderround="32,32" bkcolor="versionbkcolor" margin="96,16,96,0">
+						<VBox />
+						<HBox height="auto" mouse="false">
+							<Label class="font14R_60white" textid="STRID_CHECKUPDATE_NEW" margin="16,0,0,0" height="auto" mouse="false"/>
+							<Label bkimage="ic_update_dot.png" margin="8,0,0,0" valign="center" mouse="false"/>
+						</HBox>
+						<Label class="font12R_60white" name="NewVersion" text="1.0.0.0" margin="16,4,0,0" height="auto" mouse="false"/>
+						<VBox />
+					</VBox>
+					<VBox width="608" height="72" bkcolor="versionbkcolor" borderround="32,32" margin="96,16,96,0">
+						<VBox />
+						<Label class="font14R_60white" textid="STRID_CHECKUPDATE_CURRENTVERSION" margin="16,0,0,0" height="auto"/>
+						<Label class="font12R_60white" name="NewVersionCurrentVersion" text="1.0.0.0" margin="16,4,0,0" height="auto"/>
+						<VBox />
+					</VBox>
+					<VBox />
+					<Button class="btn_gray" name="btn_find" textid="STRID_SETTING_CHECKUPDATE" margin="0,0,0,56" halign="center"/>
+				</VBox>
+			<!--已是最新版本页-->
+				<VBox name="newest_version">
+					<VBox height="60"/>
+					<Label bkimage="ic_vr_logo.png" width="64" height="64" halign="center"/>
+					<VBox height="16"/>
+					
+					<Label class="font16R_86white" textid="STRID_CHECKUPDATE_NEWEST" width="auto" halign="center"/>
+					<VBox width="608" height="72" bkcolor="versionbkcolor" borderround="32,32" margin="96,16,96,0">
+						<VBox />
+						<Label class="font12R_60white" textid="STRID_CHECKUPDATE_CURRENTVERSION" margin="16,0,0,0" height="auto"/>
+						<Label class="font12R_60white" name="NewestCurrentVersion" text="1.0.0.0" margin="16,4,0,0" height="auto"/>
+						<VBox />
+					</VBox>
+					
+					<Button class="btn_azure" name="btn_already" textid="STRID_SETTING_CHECKUPDATE" margin="0,135,0,56" halign="center"/>
+				</VBox>
+			<!--最新版本简介页-->
+				<VBox name="newest_introct">
+					<VBox height="60"/>
+					<Label bkimage="ic_vr_logo.png" width="64" height="64" halign="center"/>
+					<Label class="font12R_60white" name="IntroductNewVersion" text="1.0.0.0" margin="0,16,0,4" halign="center" height="auto"/>
+					<HBox height="auto" margin="0,16,0,4">
+						<HBox />
+						<Label class="font12R_60white" name="size" textid="STRID_CHECKUPDATE_SIZE" height="auto"/>
+						<Label class="font12R_60white" name="introduct_size_value" text="20" height="auto"/>
+						<Label class="font12R_60white" name="size_unit" text="MB" height="auto"/>
+						<HBox />
+					</HBox>
+					<VBox height="120" width="608" margin="96,16,96,0" bkcolor="versionbkcolor" borderround="16,16" padding="16,12,16,12">
+						<Label textid="STRID_CHECKUPDATE_LOG" width="auto" height="auto" normaltextcolor="trans_eightysix_white" font="system_bold_16"/>
+						<RichEdit class="font12R_60white" name="edit_introduct" multiline="true" vscrollbar="true" hscrollbar="true" autovscroll="true" wantreturnmsg="true" rich="true" readonly="true"/>
+					</VBox>
+					<VBox />
+					<Button class="btn_azure" name="btn_update" textid="STRID_CHECKUPDATE_UPDATE" halign="center" margin="0,0,0,56"/>
+				</VBox> 
+			<!--新版本下载页-->	
+				<VBox name="new_version_download">
+					<Box height="180">
+						<ArcCircleProgress name="cp_downloading" font="system_42" normaltextcolor="white" height="180" width="180" circular="true" circlewidth="20" bgcolor="versionbkcolor"
+						fgcolor="progress_bg" clockwise="true" textpadding="10,60,10,0" gradientcolor="progress_forebg" halign="center"/>
+						<Label text="%" font="system_24" normaltextcolor="white" textpadding="85,80,10,0" halign="center"/>
+					</Box>
+					<Label class="font12R_60white" name="DownLoadedfail" textid="STRID_DOWNLOAD_FAIL" margin="0,16,0,0" halign="center" height="16"/>
+					<Label class="font12R_60white" name="DownloadingNewVersion" text="1.0.0.0" margin="0,16,0,4" halign="center" height="auto"/>
+					<HBox height="auto" margin="0,16,0,4">
+						<HBox />
+						<Label class="font12R_60white" name="size" textid="STRID_CHECKUPDATE_SIZE"/>
+						<Label class="font12R_60white" name="downloading_size_value" text="20"/>
+						<Label class="font12R_60white" text="MB"/>
+						<HBox />
+					</HBox>
+					
+					<VBox height="120" width="608" margin="96,16,96,0" bkcolor="versionbkcolor" borderround="16,16" padding="16,12,16,12">
+						<Label textid="STRID_CHECKUPDATE_LOG" width="auto" height="auto" normaltextcolor="trans_eightysix_white" font="system_bold_16"/>
+						<RichEdit class="font12R_60white" name="edit_download" multiline="true" vscrollbar="true" hscrollbar="true" autovscroll="true" wantreturnmsg="true" rich="true" readonly="true"/>
+					</VBox>
+					<!--
+					<VBox height="18"/>
+					<Button class="btn_azure" name="btn_cancle" textid="STRING_CANCEL" halign="center"/>
+					<VBox height="56"/>
+					-->
+				</VBox>
+			<!--新版本下载完成页-->	
+				<VBox name="new_version_downloaded">
+					<Box height="180">
+						<CircleProgress name="cp_downloaded" font="system_42" normaltextcolor="white" height="180" width="180" circular="true" circlewidth="20" bgcolor="progress_forebg"
+						clockwise="true" textpadding="0,60,10,0" halign="center"/>
+						<Label text="%" font="system_24" normaltextcolor="white" textpadding="100,80,10,0" halign="center"/>
+					</Box>
+					<Label class="font12R_60white" name="DownLoadedNewVersion" text="1.0.0.0" margin="0,16,0,0" halign="center" height="16"/>
+					<HBox height="16" margin="0,16,0,0">
+						<HBox />
+						<Label class="font12R_60white" name="size" textid="STRID_CHECKUPDATE_SIZE" height="auto"/>
+						<Label class="font12R_60white" name="download_size_value" text="20" height="auto"/>
+						<Label class="font12R_60white" text="MB" height="auto"/>
+						<HBox />
+					</HBox>
+					
+					<VBox height="100" width="608" margin="96,16,96,0" bkcolor="versionbkcolor" borderround="16,16" padding="16,12,16,12">
+						<Label textid="STRID_CHECKUPDATE_LOG" width="auto" height="auto" normaltextcolor="trans_eightysix_white" font="system_14"/>
+						<RichEdit class="font12R_60white" name="edit_complete" multiline="true" vscrollbar="true" autovscroll="true" wantreturnmsg="true" rich="true" readonly="true"/>
+					</VBox>
+					
+					<VBox />
+					<Button class="btn_azure" name="btn_complete" textid="STRID_CHECKUPDATE_COMPLETE" margin="0,18,0,56" halign="center"/>
+				</VBox>
+		</TabBox>
+	</VBox>
+</Window>

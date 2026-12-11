@@ -1,0 +1,159 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox>
+		<VBox name="title" height="32">
+			<HBox width="stretch" height="32">
+				<HBox />
+				<Button name="min_btn" normalimage="ic_min_normal.png" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="close_btn" normalimage="ic_close_normal.png" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<VBox height="8"/>
+		<HBox height="auto">
+			<HBox width="48"/>
+			<Button name="btn_setting" textid="STRID_SETTING_SET" font="system_bold_32" width="auto" normaltextcolor="trans_eightysix_white"/>
+			<HBox />
+		</HBox>
+		<VBox height="32"/>
+		
+		<VListBox vscrollbar="true" padding="48,0,48,0" scrollbarpadding="0,0,8,0">
+			<Label textid="STRID_SETTING_GENERAL" font="system_bold_14" height="auto" width="stretch" normaltextcolor="trans_eightysix_white" margin="16,0,16,16"/>
+			<VBox padding="16,16,16,20" width="stretch" height="auto" bkcolor="listbox" borderround="16,16">
+				<CheckBox name="op_start" height="24" textid="STRID_SETTING_AUTO_START" font="system_14" normaltextcolor="trans_eightysix_white" align="vcenter" normalimage="file='btn_select.png' dest='0,0,24,24'" 
+				selectednormalimage="file='btn_selected.png' dest='0,0,24,24'" textpadding="36,0,0,0" selected="true" margin="0,0,16,0"/>
+				<Control bkcolor="trans_ten_white" height="1" margin="0,16,0,0"/>
+				<Label textid="STRID_SETTING_CLOSE_MAINWINDOW" font="system_14" height="auto" normaltextcolor="trans_eightysix_white" width="stretch" margin="0,16,16,0"/>
+				<Option class="circle_option_2" name="op_min" group="option_group1" textid="STRID_SETTING_MIN" margin="0,8,0,0"/>
+				<Option class="circle_option_2" name="op_quit" group="option_group1" textid="STRID_SETTING_CLOSE" margin="0,12,0,0" selected="true"/>
+			</VBox>
+			
+			<VBox name="stream" height="auto" visible="false">
+				<Label textid="STRID_SETTING_LAUNCHER" font="system_bold_14" height="auto" width="stretch" normaltextcolor="trans_eightysix_white" margin="16,32,16,16"/>
+				
+				<HBox height="auto" padding="16,16,16,20" bkcolor="listbox" borderround="16,16">
+					<VBox height="auto">
+						<Label textid="STRID_SETTING_WIRELESS_LAUNCHER" font="system_bold_14" normaltextcolor="trans_eightysix_white" margin="0,4,0,0"/>
+						<Label textid="STRID_SETTING_LAUNCHER_SET" font="system_14" normaltextcolor="trans_eightysix_white" margin="0,14,0,0"/>
+					</VBox>
+					<HBox />
+					<CheckBox name="ch_stream" normalimage="btn_switch_off.png" selectednormalimage="btn_switch_on.png" valign="center" margin="0,0,16,0"/>
+				</HBox>
+				
+				<VBox name="wireless_Stream" padding="16,8,16,16" width="stretch" height="auto" bkcolor="listbox" borderround="16,16" margin="0,32,0,16" visible="false">
+					<Label textid="STRID_SETTING_QUALITY" font="system_bold_14" height="auto" width="stretch" normaltextcolor="trans_ninty_white" margin="0,0,16,0"/>
+					<Option class="circle_option_2" name="op_smoothness" group="option_group3" textid="STRID_SETTING_SMOOTHNESS" margin="0,12,0,0"/>
+					<Option class="circle_option_2" name="op_optimal" group="option_group3" textid="STRID_SETTING_OPTIMAL" margin="0,12,0,0"/>
+					<Option class="circle_option_2" name="op_HD" group="option_group3" textid="STRID_SETTING_HD" margin="0,12,0,0" selected="true"/>
+					<Control bkcolor="trans_ten_white" height="1" margin="0,16,0,0"/>
+					<Label textid="STRID_SETTING_ENCODING" font="system_bold_14" height="auto" normaltextcolor="trans_ninty_white" margin="0,16,14,0"/>
+					<Option class="circle_option_2" name="op_264" group="option_group2" text="H264" margin="0,12,0,0" selected="true"/>
+					<Option class="circle_option_2" name="op_265" group="option_group2" text="H265" margin="0,12,0,0"/>
+					<Control bkcolor="trans_ten_white" height="1" margin="0,16,0,0"/>
+					<Label textid="STRID_SETTING_BIT" font="system_bold_14" height="auto" width="stretch" normaltextcolor="trans_ninty_white" margin="0,14,0,12"/>
+					
+					<HBox height="24">
+						<Slider class="slider_green" name="sl_progress" value="30"/>
+						<HBox width="16"/>
+						<Label name="slider_value" text="30" font="system_14" normaltextcolor="trans_eightysix_white"/>
+						<Label name="slider_unit" text="Mbps" font="system_14" normaltextcolor="trans_eightysix_white"/>
+					</HBox>
+					<Control bkcolor="trans_ten_white" height="1" margin="0,16,0,0"/>
+					<HBox height="auto">
+						<VBox height="auto">
+							<Label textid="STRID_SETTING_AUDIO" font="system_bold_14" normaltextcolor="trans_eightysix_white" margin="0,4,0,0"/>
+							<Label textid="STRID_SETTING_AUDIO_TIP" font="system_14" normaltextcolor="trans_eightysix_white" margin="0,14,0,0"/>
+						</VBox>
+						<HBox />
+						<CheckBox name="ch_audio" normalimage="btn_switch_off.png" selectednormalimage="btn_switch_on.png" valign="center" margin="0,0,16,0"/>
+					</HBox>
+				</VBox>
+			</VBox>	
+			
+			<Label textid="STRID_SETTING_ABOUT" font="system_bold_14" height="auto" width="stretch" normaltextcolor="trans_eightysix_white" margin="16,32,16,16"/>
+			<VBox padding="16,0,16,0" width="stretch" height="auto" bkcolor="listbox" borderround="16,16">
+				<ButtonBox name="about_VersionNum" height="auto" padding="0,18,0,14">
+					<HBox height="auto" mouse="false">
+						<Label name="Version" textid="STRID_SETTING_VERSION" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" mouse="false"/>
+						<HBox mouse="false"/>
+						<Label name="versionNum" text="11.0.0.9" font="system_14" width="auto" normaltextcolor="trans_eightysix_white" mouse="false"/>
+					</HBox>
+				</ButtonBox>
+				<Control bkcolor="trans_ten_white" height="1"/>
+				
+				<ButtonBox name="checkupdate" height="48">
+					<HBox mouse="false">
+						<Label name="lb_check" textid="STRID_SETTING_CHECKUPDATE" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center" mouse="false"/>
+						<HBox width="10" mouse="false"/>
+						<Label name="tip" bkcolor="red" borderround="5,5" width="5" height="5" valign="center" mouse="false"/>
+						<HBox mouse="false"/>
+						<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+					</HBox>
+				</ButtonBox>
+				<Control bkcolor="trans_ten_white" height="1"/>
+				
+				<ButtonBox name="forum" height="48">
+					<HBox mouse="false">
+						<Label textid="STRID_SETTING_FORUNM" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center" mouse="false"/>
+						<HBox mouse="false"/>
+						<Label name="link" text="https://cn.club.vmall.com/forum.php?mod=forumdisplay&fid=4301&filter=typeid&typeid=12137" font="system_14" width="auto" normaltextcolor="trans_sixty_white" valign="center" mouse="false"/>
+						<HBox width="4" mouse="false"/>
+						<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+					</HBox>
+				</ButtonBox>
+				
+				<Control bkcolor="trans_ten_white" height="1"/>
+				
+				<ButtonBox name="frequent" height="48">
+					<HBox mouse="false">
+						<Label textid="STRID_SETTING_FREQUENTLY" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center" mouse="false"/>
+						<HBox mouse="false"/>
+						<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+					</HBox>
+				</ButtonBox>
+				<Control bkcolor="trans_ten_white" height="1"/>
+				
+				<ButtonBox name="opensource" height="48">
+					<HBox mouse="false">
+						<Label textid="STRID_SETTING_OPENSOURCE" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center" mouse="false"/>
+						<HBox mouse="false"/>
+						<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+					</HBox>
+				</ButtonBox>
+				<Control bkcolor="trans_ten_white" height="1"/>
+				
+				<ButtonBox name="privacy" height="48">
+					<HBox mouse="false">
+						<Label textid="STRID_SETTING_PRIVACY" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center" mouse="false"/>
+						<HBox mouse="false"/>
+						<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+					</HBox>
+				</ButtonBox>
+				<Control bkcolor="trans_ten_white" height="1"/>
+				
+				<ButtonBox name="UserPermmit" height="48">
+					<HBox mouse="false">
+						<Label textid="STRID_SETTING_USERPERMMIT" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center" mouse="false"/>
+						<HBox mouse="false"/>
+						<Control bkimage="ic_next.png" width="12" height="24" valign="center" mouse="false"/>
+					</HBox>
+				</ButtonBox>
+				<Control bkcolor="trans_ten_white" height="1"/>
+				
+				<ButtonBox name="Copyright" height="auto" padding="0,14,0,18">
+					<HBox height="16">
+						<Label textid="STRID_SETTING_COPYRIGHT" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center"/>
+						<HBox mouse="false"/>
+						<Label textid="STRID_SETTING_COPYRIGHT_VALUE" font="system_14" height="auto" width="auto" normaltextcolor="trans_eightysix_white" valign="center"/>					
+					</HBox>
+				</ButtonBox>
+			</VBox>
+			<VBox height="124"/>
+		</VListBox>
+		<HBox height="auto" padding="0,36,0,36" margin="0,0,48,0">
+			<HBox />
+			<Button class="set_btn_gray" name="Application" textid="STRID_SETTING_APPLICATION" align="center"/>
+			<Button class="set_btn_azure" name="Confirms" textid="STRING_OK" align="center" margin="10,0,10,0" />
+			<Button class="set_btn_gray" name="Cancel" textid="STRING_CANCEL" align="center"/>
+		</HBox>
+	</VBox>
+</Window>

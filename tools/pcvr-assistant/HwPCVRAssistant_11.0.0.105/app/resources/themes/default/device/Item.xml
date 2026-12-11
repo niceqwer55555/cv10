@@ -1,0 +1,9 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<ListContainerElement class="listitem_vr" height="36">	
+		<HBox height="36" mouse="false">
+			<Control name="image_home" width="24" height="24" margin="20,6,0,6" mouse="false"/>
+			<Label name="label_home" margin="8,0,0,0" normaltextcolor="trans_eightysix_white" font="system_14" valign="center" mouse="false"/>
+		</HBox>
+	</ListContainerElement>
+</Window>

@@ -1,0 +1,38 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window shadowcorner="0,0,0,0" size="420,240" caption="0,0,0,35" roundcorner="16,16">
+	<VBox bkcolor="backcolor">
+		
+		<HBox height="32">
+			<Label class="font12R_40white" textid="STRID_TIP_TITLE" valign="center" margin="24,0,0,0"/>
+			<HBox />
+			<Button name="closebtn" width="48" height="32" normalimage="ic_close_normal.png" hotimage="ic_close_hover.png"/>
+		</HBox>
+		
+		<VBox height="stretch" margin="24,16,24,24">
+			<Label class="font14R_90white" name="prompt_content" textid="STRID_TIP_VALUE" halign="center"/>
+			<VBox />
+		</VBox>
+		
+		<HBox height="30" margin="24,0,24,24">
+			<HBox />
+			<Button class="set_btn_azure" name="btn_restart" textid="STRID_TIP_RESTART" />
+			<Button class="set_btn_gray" name="btn_cancel" textid="STRING_CANCEL" margin="16,0,0,0"/>
+			<HBox />
+		</HBox> 
+		
+		<!--
+		<Label name="connect_tip" text="连接提示" font="arial_24" normaltextcolor="color_palette14" margin="24,40,24,0" halign="left"/>
+		<VBox height="stretch" margin="24,24,24,24">
+			<Label name="prompt_content" text="电脑正在发起无线串流请求，请确认连接。" height="auto" font="arial_20" width="378" normaltextcolor="color_palette14_60" singleline="false"/>
+		</VBox>
+		
+		<HBox height="48" margin="16,0,16,24">
+			<HBox />
+			<Button name="btn_restart" text="取消" font="arial_20" align="center" width="177" height="48" hotimage="button.png" normaltextcolor="color_palette14" hottextcolor="btnhovercolor"/>
+			<Label bkimage="ic_splitting.png" width="2" margin="16,0,16,0" valign="center"/>
+			<Button name="btn_cancel" text="连接" font="arial_20" align="center" width="177" height="48" hotimage="button.png" normaltextcolor="color_palette14" hottextcolor="btnhovercolor"/>
+			<HBox />
+		</HBox> 
+		-->
+	</VBox>
+</Window>

@@ -1,0 +1,152 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox bkcolor="black">
+		<HBox height="140">
+			<HBox width="250">
+				<HBox width="50"/>
+				<VBox>
+					<VBox height="40"/>
+					<Label name="lb_wifi" text="WIFI名称：" font="system_20" normaltextcolor="white"/>
+					<Label name="lb_wifi_value" text="" font="system_20" normaltextcolor="white"/>
+				</VBox>
+			</HBox>
+			<HBox width="250">
+				<VBox>
+					<VBox height="40"/>
+					<Label name="lb_phone_name" text="手机名称：" font="system_20" normaltextcolor="white"/>
+					<Label name="lb_phone_name_value" text="" font="system_20" normaltextcolor="white"/>
+				</VBox>
+			</HBox>
+			<HBox width="100"/>
+			<VBox width="100">
+				<VBox />
+				<Button class="btn_global_blue_80x30" name="btn_view_log" width="100" height="50" text="查看log" normaltextcolor="white" borderround="4,4"/>
+				<VBox />
+			</VBox>
+			<HBox width="50"/>
+			<VBox width="100">
+				<VBox />
+				<Button class="btn_global_blue_80x30" name="btn_start_launch" width="100" height="50" text="启动launch" normaltextcolor="white" borderround="4,4"/>
+				<VBox />
+			</VBox>
+			<HBox width="50"/>
+			<VBox width="100">
+				<VBox />
+				<Button class="btn_global_blue_80x30" name="btn_stop_steamVR" width="100" height="50" text="关闭SteamVR" normaltextcolor="white" borderround="4,4"/>
+				<VBox />
+			</VBox>
+		</HBox>
+		<HBox height="50">
+		</HBox>
+		<HBox height="150">
+			<HBox width="150"/>
+			<Label name="PC" bkimage="PC.png" width="150" height="90"/>
+			<HBox width="30"/>
+			<VBox>
+				<VBox />
+				<Label name="line_pc_connected" bkimage="btn_normal.png" width="150" height="5"/>
+				<VBox height="90"/>
+				<VBox />
+			</VBox>
+			<HBox width="30"/>
+			<Label name="Routers" bkimage="routers.png" width="150" height="90"/>
+			<HBox width="30"/>
+			<VBox>
+				<VBox />
+				<Label name="line_phone_connected" bkimage="btn_normal.png" width="150" height="5"/>
+				<VBox height="90"/>
+				<VBox />
+			</VBox>
+			<HBox width="30"/>
+			<Label name="mobile" bkimage="mobile.png" width="125" height="90"/>
+			<HBox width="150"/>
+		</HBox>
+		<HBox height="180">
+			<HBox width="250"/>
+			<VBox name="VR_Locator" width="100">
+				<!--<Label name="locator_version" text="V 1.0.0.1" font="system_16" normaltextcolor="gray"/>-->
+				<VBox height="50"/>
+				<Label name="locator_png" bkimage="HuaWei_no_standby.png" width="100" height="64"/>
+				<VBox height="30"/>
+				<HBox>
+					<HBox />
+					<Label name="locator_state" text="未连接" font="system_16" normaltextcolor="white"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="200"/>
+			<VBox name="VR_LeftHandle" width="64">	
+				<!--<Label name="lefthandle_version" text="V 1.0.0.1" font="system_16" normaltextcolor="gray"/>-->
+				<VBox height="50"/>
+				<Label name="lefthandle_png" bkimage="HuaWei_VR_left_controller_off.png" width="64" height="64"/>
+				<VBox height="30"/>
+				<HBox>
+					<HBox />
+					<Label name="lefthandle_state" text="未连接" font="system_16" normaltextcolor="white"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="200"/>
+			<VBox name="VR_RightHandle" width="64">
+				<!--<Label name="righthandle_version" text="V 1.0.0.1" font="system_16" normaltextcolor="gray"/>-->
+				<VBox height="50"/>
+				<Label name="righthandle_png" bkimage="HuaWei_VR_right_controller_off.png" width="64" height="64"/>
+				<VBox height="30"/>
+				<HBox>
+					<HBox />
+					<Label name="righthandle_state" text="未连接" font="system_16" normaltextcolor="white"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="250"/>
+		</HBox>
+	<!--	<HBox height="200">
+			<HBox width="670">
+				<HBox width="50"/>
+				<VBox width="150">
+					<Label name="lb_bitrate" text="Bitrate" font="system_20" normaltextcolor="white"/>
+					<VBox height="30"/>
+					<Label name="lb_quality" text="Quality" font="system_20" normaltextcolor="white"/>
+					<VBox height="30"/>
+					<Label name="lb_maxbitrate" text="MaxDynamicBitrate" font="system_20" normaltextcolor="white"/>
+				</VBox>
+				<HBox width="30"/>
+				<VBox width="300">
+					<VBox height="10"/>
+					<Slider class="slider_green" name="sli_bitrate" value="70" margin="10"/>
+					<VBox height="40"/>
+					<Slider class="slider_green" name="sli_quality" value="70" margin="10"/>
+					<VBox height="40"/>
+					<Slider class="slider_green" name="sli_maxbitrate" value="70" margin="10"/>
+				</VBox>
+				<HBox width="30"/>
+				<VBox width="50">
+					<Label name="lb_bitrate_value" text="Bitrate" font="system_20" normaltextcolor="white"/>
+					<VBox height="30"/>
+					<Label name="lb_quality_value" text="Quality" font="system_20" normaltextcolor="white"/>
+					<VBox height="30"/>
+					<Label name="lb_maxbitrate_value" text="MaxDynamicBitrate" font="system_20" normaltextcolor="white"/>
+				</VBox>
+			</HBox>
+			<HBox width="100">
+				<VBox width="70">
+					<CheckBox class="checkbox_font12" name="ch_csv" text="csv" margin="0,5,0,10" normaltextcolor="white"/>
+					<VBox height="30"/>
+					<CheckBox class="checkbox_font12" name="ch_log" text="log" margin="0,5,0,10" normaltextcolor="white"/>
+					<VBox height="30"/>
+					<CheckBox class="checkbox_font12" name="ch_center" text="中心区优化" margin="0,5,0,10" normaltextcolor="white"/>
+				</VBox>
+			</HBox>
+			<HBox width="100">
+				<VBox width="100">
+					<Combo class="list" name="co_quality" height="30" padding="6" bkimage="file='../public/combo/normal.png' corner='5,5,30,5'"/>
+					<VBox height="25"/>
+					<Combo class="list" name="co_fps" height="30" padding="6" bkimage="file='../public/combo/normal.png' corner='5,5,30,5'"/>
+					<VBox height="25"/>
+					<Combo class="list" name="co_sharpness" height="30" padding="6" bkimage="file='../public/combo/normal.png' corner='5,5,30,5'"/>
+				</VBox>
+			</HBox>
+		</HBox>
+		-->
+	</VBox>
+</Window>

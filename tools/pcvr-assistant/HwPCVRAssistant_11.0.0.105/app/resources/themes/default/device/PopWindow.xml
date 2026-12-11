@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window shadowcorner="0,0,0,0" size="400,230" caption="0,0,0,40" roundcorner="32,32">
+	<VBox bkcolor="Vlistbox">
+		<HBox height="32">
+			<Label class="font12R_40white" textid="STRID_POPWINDOW_TIP" valign="center" margin="24,0,0,0"/>
+			<HBox />
+			<Button name="closebtn" width="48" height="32" normalimage="ic_close_normal.png" hotimage="ic_close_hover.png"/>
+		</HBox>
+
+		<VBox height="stretch" margin="24,16,24,24">
+			<VBox />
+			<Label class="font14R_90white" name="prompt_content" linelimit="false" width="352" text="升级成功" singleline="false"/>
+			<VBox />
+		</VBox>
+		
+		<VBox height="40" margin="24,0,24,32">
+			<Button class="tip_btn_azure" name="btn_confirm" textid="STRID_POPWINDOW_CONFIRM" halign="center"/>
+		</VBox> 
+	</VBox>
+</Window>

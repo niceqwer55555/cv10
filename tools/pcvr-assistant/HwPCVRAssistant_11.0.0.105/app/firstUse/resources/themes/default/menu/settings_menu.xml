@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VListBox class="menu">
+		<MenuElement class="menu_element" name="setting" width="180">
+			<Button width="auto" height="auto" bkimage="menu_settings.png" valign="center" mouse="true"/>
+			<Label class="menu_text" text="设置" margin="30,0,0,0"/>
+		</MenuElement>
+		<MenuElement class="menu_element" name="update" width="180">
+			<Button width="auto" height="auto" bkimage="menu_update.png" valign="center" mouse="true"/>
+			<Label class="menu_text" text="检查更新" margin="30,0,0,0"/>
+		</MenuElement>
+		<MenuElement class="menu_element" name="feedback" width="180">
+			<Button width="auto" height="auto" bkimage="menu_feedback.png" valign="center" mouse="true"/>
+			<Label class="menu_text" text="反馈建议" margin="30,0,0,0"/>
+		</MenuElement>
+		<MenuElement class="menu_element" name="about" width="180">
+			<Button width="auto" height="auto" bkimage="menu_about.png" valign="center" mouse="true"/>
+			<Label class="menu_text" text="关于" margin="30,0,0,0"/>
+		</MenuElement>
+	</VListBox>
+</Window>

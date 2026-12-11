@@ -1,0 +1,206 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window size="800,480" caption="0,0,0,35" roundcorner="16,16" shadowattached="false">
+	<VBox bkcolor="listbox"> 
+		<VBox height="32">
+			<HBox width="stretch">
+				<Label class="font12R_40white" textid="STRID_FIRMUPDATE_TITLE" width="auto" margin="24,0,0,0" valign="center"/>
+				<HBox />
+				<Button name="minbtn" normalimage="ic_min_normal.png" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="close_btn" normalimage="ic_close_normal.png" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>	
+		
+		<VBox height="426">
+			<TabBox name="Page_FirmwareUpdate" selectedid="0">
+				<!--固件更新主页-->
+				<VBox name="Page_FirmwareMain">
+					<VBox />
+					<HBox height="352">
+						<HBox width="24"/>
+							<Label bkimage="img_devices_6dof_default.png" width="352" height="352"/>
+							<HBox width="48"/>
+							<VBox width="352">
+								<VBox />
+								<HBox width="352" height="64"  bkcolor="versionbkcolor" borderround="32,32">
+									<Label class="font14R_60white" name="allConnect" textid="STRID_DEVICEMANAGE_DISCONNECT" width="auto" valign="center" margin="16,0,10,0"/>
+									<HBox />
+									<Label bkimage="ic_devices_6dof_mid.png" valign="center"/>
+									<Label class="font14R_60white" name="locatorConnect" textid="STRID_DEVICEMANAGE_DISCONNECT" margin="5,0,0,0" valign="center"/>
+									<Label bkimage="ic_devices_6dof_diag_l.png" valign="center" margin="10,0,0,0"/>
+									<Label class="font14R_60white" name="left_battery" textid="STRID_DEVICEMANAGE_DISCONNECT" margin="5,0,0,0" valign="center"/>
+									<Label bkimage="ic_devices_6dof_diag_r.png" margin="10,0,0,0" valign="center"/>
+									<Label class="font14R_60white" name="right_battery" textid="STRID_DEVICEMANAGE_DISCONNECT" margin="5,0,22,0" valign="center"/>
+								</HBox>
+								<ButtonBox name="firmware" height="64" width="352" margin="0,16,0,0"  bkcolor="versionbkcolor" borderround="32,32"> 
+									<HBox mouse="false">
+										<Label class="font14R_60white" textid="STRID_FIRMUPDATE" width="auto" margin="16,0,10,0" mouse="false" valign="center" mouse="false"/>
+										<HBox mouse="false"/>
+										<Label bkimage="ic_update.png" width="22" height="22" valign="center" mouse="false"/>
+										<Label name="redpoint" bkimage="ic_update_dot.png" width="6" height="6" margin="3,20,0,0" mouse="false"/>
+										<HBox width="22" mouse="false"/>
+									</HBox>
+								</ButtonBox>
+								<VBox />
+							</VBox>
+						<HBox />
+					</HBox>
+					<VBox />
+				</VBox>
+				<!--正在检查-->
+					
+				<VBox name="Page_Checking">
+					<VBox height="448">
+						<!--
+						<Label bkimage="img_devices_6dof.png" height="120" width="120" halign="center"/>
+						-->
+						<Box height="160" width="160" bkimage="file='img_devices_6dof_check.png' dest='38,38,122,122'" halign="center">
+							<CircleProgress class="font12R_40white" name="cp_Updating" height="160" width="160" circular="true" circlewidth="20" 
+							bgcolor="normal" fgcolor="click" clockwise="true" halign="center"/>
+						</Box>
+						<Label class="font14R_60white" textid="STRID_CHECKUPDATE_CHECKING" margin="0,25,0,0" halign="center"/>
+						<VBox width="608" height="72" bkcolor="versionbkcolor" borderround="32,32" margin="96,16,96,0">
+							<VBox />
+							<Label class="font14R_60white"textid="STRID_CHECKUPDATE_CURRENTVERSION" margin="16,5,0,0" height="auto"/>
+							<Label class="font12R_60white" name="CheckingVersionNum" text="1.0.0.0" margin="16,4,0,12" height="auto"/>
+							<VBox />
+						</VBox>
+						<VBox />
+						<Button class="btn_azure" name="CheckingCheckUpdate" textid="STRID_SETTING_CHECKUPDATE" margin="0,0,0,56" halign="center"/>
+					</VBox>
+				</VBox>
+				<!--已是最新版本-->
+					
+				<VBox name="Page_Newest">
+					<VBox height="448">
+						<HBox height="90">
+							<Button name="Newest_back" bkimage="ic_back.png" height="32" margin="32,10,0,0"/>
+							<Label bkimage="img_devices_6dof_small.png" height="80" width="80" halign="center" margin="300,10,0,0"/>
+						</HBox>
+						<Label class="font14R_60white" height="auto" name="NewestVersion" textid="STRID_CHECKUPDATE_NEWEST" margin="0,16,0,0" halign="center"/>
+						<VBox width="608" height="72" bkcolor="versionbkcolor" borderround="32,32" margin="96,16,96,0">
+							<VBox />
+							<Label class="font14R_60white" textid="STRID_CHECKUPDATE_CURRENTVERSION" margin="16,0,0,0" height="auto"/>
+							<Label class="font12R_60white" name="NewestVersionNum" text="1.0.0.0" margin="16,4,0,0" height="auto"/>
+							<VBox />
+						</VBox>
+						<VBox height="140"/>
+						<Button class="btn_azure" name="NewestCheckUpdate" textid="STRID_SETTING_CHECKUPDATE" margin="0,0,0,56" halign="center"/>
+					</VBox>
+				</VBox>
+				<!--发现新版本-->
+					
+				<VBox name="Page_FindNew">
+					<VBox height="448">
+						<HBox height="90">
+							<Button name="FindNew_back" bkimage="ic_back.png" height="32" margin="32,10,0,0"/>
+							<Label bkimage="img_devices_6dof_small.png" height="80" width="80" halign="center" margin="300,10,0,0"/>
+						</HBox>
+						
+						<Label class="font14R_60white" textid="STRID_CHECKUPDATE_FIND_NEW" halign="center" margin="0,24,0,0"/>
+						<ButtonBox name="btn_FindNewVersion" width="608" height="72" borderround="32,32" bkcolor="versionbkcolor" margin="96,16,96,0">
+							<VBox mouse="false">
+								<VBox mouse="false"/>
+								<HBox height="auto" mouse="false">
+									<Label class="font14R_60white" textid="STRID_CHECKUPDATE_NEW" margin="16,0,0,0" height="auto" mouse="false"/>
+									<Label bkimage="ic_update_dot.png" margin="8,0,0,0" valign="center" mouse="false"/>
+								</HBox>
+								<Label class="font12R_60white" name="FindNewVersion" text="1.0.0.0" margin="16,4,0,0" height="auto" mouse="false"/>
+								<VBox mouse="false"/>
+							</VBox>
+						</ButtonBox>
+						<VBox width="608" height="72" bkcolor="versionbkcolor" borderround="32,32" margin="96,16,96,0">
+							<VBox />
+							<Label class="font14R_60white" textid="STRID_CHECKUPDATE_CURRENTVERSION" margin="16,0,0,0" height="auto"/>
+							<Label class="font12R_60white" name="FindNewCurVersionNum" text="1.0.0.0" margin="16,4,0,0" height="auto"/>
+							<VBox />
+						</VBox>
+						<VBox />
+						<Button class="btn_azure" name="FindNewCheckUpdate" textid="STRID_SETTING_CHECKUPDATE" margin="0,0,0,56" halign="center"/>
+					</VBox>
+				</VBox>
+				<!--新版本说明-->
+					
+				<VBox name="Page_NewDescription">
+					<VBox height="448">
+						<HBox height="90">
+							<Button name="NewDescription_back" bkimage="ic_back.png" height="32" margin="32,10,0,0"/>
+							<Label bkimage="img_devices_6dof_small.png" height="80" width="80" halign="center" margin="300,10,0,0"/>
+						</HBox>
+						
+						<Label class="font14R_60white" name="NewDesVersion" text="1.0.0.0" height="24" margin="0,24,0,0" halign="center"/>
+						<HBox height="24" margin="0,4,0,8">
+							<HBox />
+							<Label class="font12R_40white" name="NewDesPackageSize" text="20"/>
+							<Label class="font12R_40white" text="MB" />
+							<HBox />
+						</HBox>
+						<!--
+						<Label class="font14R_60white" height="auto" textid="STRID_FIRMUPDATE_FIX" margin="0,5,0,0" halign="center"/>
+						-->
+						<VBox width="600" height="120" margin="100,20,100,0" bkcolor="versionbkcolor" borderround="16,16" padding="16,16,16,24">
+							<Label class="font14R_60white" height="auto" textid="STRID_CHECKUPDATE_LOG"/>
+							<RichEdit class="font14R_60white" name="NewDescription" multiline="true" vscrollbar="true" rich="true" text="" readonly="true">
+							</RichEdit>
+						</VBox>
+						
+						<VBox />
+						<Button class="btn_azure" name="NewDesUpdate" textid="STRID_CHECKUPDATE_UPDATE" margin="0,32,0,56" halign="center"/>
+					</VBox>
+				</VBox>
+				<!--更新中-->
+					
+				<VBox name="Page_Updating">
+					<VBox height="448">
+						<Box height="180">
+							<ArcCircleProgress name="cp_Updating" font="system_42" normaltextcolor="white" height="180" width="180" circular="true" circlewidth="20" bgcolor="versionbkcolor" fgcolor="progress_bg" clockwise="true"
+							textpadding="10,60,10,0" gradientcolor="progress_forebg" halign="center"/>
+							<Label text="%" font="system_24" normaltextcolor="white" textpadding="85,80,10,0" halign="center"/>
+						</Box>
+						<Label class="font16B_60white" name="updating" height="auto" textid="STRID_FIRMUPDATE_UPDATING" margin="0,16,0,0" halign="center"/>
+						<VBox height="16"/>
+						<!--
+						<Label class="font14R_60white" textid="STRID_FIRMUPDATE_FIX" height="auto" margin="0,5,0,0" halign="center"/>
+						-->
+						<VBox width="600" height="100" margin="100,0,100,0" bkcolor="versionbkcolor" borderround="16,16" padding="16,16,16,24">
+							<Label class="font14R_60white" height="auto" textid="STRID_CHECKUPDATE_LOG"/>
+							<RichEdit class="font12R_60white" name="re_Updating" multiline="true" vscrollbar="true" rich="true" text="" readonly="true">
+							</RichEdit>
+						</VBox>
+						<VBox />
+						<Button class="btn_azure" name="cancel" textid="STRID_FIRMUPDATE_UPGRADING" margin="0,29,0,56" enabled="false" halign="center"/>
+					</VBox>
+				</VBox>
+				<!--更新完成-->
+					
+				<VBox name="Page_Updated">
+					<VBox height="448">
+						<HBox height="180">
+							<Button name="Updated_back" bkimage="ic_back.png" height="32" margin="32,10,0,0"/>
+							<Box height="180">
+								<CircleProgress name="cp_Updated" font="system_42" normaltextcolor="white" height="180" width="180" circular="true" circlewidth="20" bgcolor="progress_forebg" clockwise="true"
+								textpadding="0,60,10,0" margin="255,0,0,0"/>
+								<Label text="%" font="system_24" normaltextcolor="white" textpadding="35,80,10,0" halign="center"/>
+							</Box>
+						</HBox>
+						<!--
+						<CircleProgress name="cp_Updated" font="system_42" normaltextcolor="white" height="180" width="180" circular="true" circlewidth="20" bgcolor="versionbkcolor" fgcolor="progress_forebg" clockwise="true"
+						value="100" textpadding="10,60,10,0" halign="center" margin="0,23,0,0"/>
+						-->
+						<Label class="font14R_60white" textid="STRID_FIRMUPDATE_COMPLETE" height="auto" margin="0,16,0,0" halign="center"/>
+						<VBox height="16"/>
+						<!--
+						<Label class="font14R_60white" textid="STRID_FIRMUPDATE_FIX" height="auto" margin="0,5,0,0" halign="center"/>
+						-->
+						<VBox width="600" height="100" margin="100,0,100,0" bkcolor="versionbkcolor" borderround="16,16" padding="16,16,16,16">
+							<Label class="font14R_60white" height="auto" textid="STRID_CHECKUPDATE_LOG"/>
+							<RichEdit class="font12R_60white" name="rc_Updated" multiline="true" vscrollbar="true" rich="true" text="" readonly="true">
+							</RichEdit>
+						</VBox>
+						<VBox />
+						<Button class="btn_azure" name="Updated" textid="STRID_CHECKUPDATE_COMPLETE" margin="0,29,0,56" halign="center"/>
+					</VBox>
+				</VBox>
+			</TabBox>
+		</VBox>
+	</VBox>
+</Window>

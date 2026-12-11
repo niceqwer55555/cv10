@@ -1,0 +1,47 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox bkcolor="black">
+		<VBox name="title" height="32">
+			<HBox width="stretch" height="32">
+				<HBox />
+				<Button name="min_btn" normalimage="ic_min_normal.png" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="close_btn" normalimage="ic_close_normal.png" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<VBox height="auto" margin="48,0,48,0">
+			<HBox height="auto">
+				<VBox height="auto" margin="0,38,0,0">
+					<Label class="font32B_86white" textid="STRID_DEVICEMANAGE_TIP_1"/>
+					<Label class="font16R_60white" textid="STRID_DEVICEMANAGE_TIP_2" margin="0,6,0,0"/>
+				</VBox>
+				<HBox />
+				<!--
+				<Button class="btn_azure" text="添加设备" valign="center"/>
+				-->
+			</HBox>
+			<HBox height="auto">
+				<ButtonBox name="VR_GLASS" margin="0,70,0,0" bkcolor="listbox" width="474" height="300" borderround="48,48">
+					<VBox mouse="false">
+						<Label class="font24B_86white" text="HUAWEI VR GLASS" margin="36,36,0,0" height="auto" mouse="false"/>
+						<Label class="font18R_60white" name="glass_state" textid="STRID_DEVICEMANAGE_DISCONNECT" height="auto" margin="36,10,0,0" mouse="false"/>
+						<Label bkimage="img_devices_glass.png" width="150" height="150" margin="36,24,0,20" mouse="false"/>
+					</VBox>
+				</ButtonBox>
+				<ButtonBox name="Dof_Firmware" margin="36,70,48,0" bkcolor="listbox" width="474" height="300" borderround="48,48">
+					<VBox mouse="false">
+						<Label class="font24B_86white" height="auto" textid="STRID_DEVICEMANAGE_TITLE" margin="36,36,0,10" mouse="false"/>
+						<HBox mouse="false" height="auto">
+							<Label name="locator_state" bkimage="ic_devices_6dof_mid.png" margin="40,0,0,0" valign="center" mouse="false"/>
+							<Label class="font18R_60white" name="locator_connect" textid="STRID_DEVICEMANAGE_DISCONNECT" margin="10,0,0,0" mouse="false"/>
+							<Label bkimage="ic_devices_6dof_l.png" margin="16,0,0,0" valign="center" mouse="false"/>
+							<Label class="font18R_60white" name="lefthandle_electricity" textid="STRID_DEVICEMANAGE_DISCONNECT" margin="10,0,0,0" mouse="false"/>
+							<Label bkimage="ic_devices_6dof_r.png" margin="16,0,0,0" valign="center" mouse="false"/>
+							<Label class="font18R_60white" name="righthandle_electricity" textid="STRID_DEVICEMANAGE_DISCONNECT" margin="10,0,0,0" mouse="false"/>						
+						</HBox>
+						<Label bkimage="img_devices_6dof.png" margin="36,24,0,20" mouse="false"/>
+					</VBox>
+				</ButtonBox>
+			</HBox>
+		</VBox>
+	</VBox>
+</Window>

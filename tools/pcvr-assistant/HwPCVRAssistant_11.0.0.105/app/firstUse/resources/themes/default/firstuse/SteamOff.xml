@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window >
+	<VBox name="VBox1">
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<VBox height="254"/>
+				<Label bkimage="ic_connect_fail.png" width="72" height="72" halign="center"/>
+				
+				<Label class="font40B_86white" textid="STRID_STEAMOFF_UNINSTALL" height="auto" halign="center" margin="0,12,0,0"/>
+				<HBox height="auto" margin="0,12,0,0" valign="top">
+					<HBox />
+					<Label class="font18R_60white" textid="STRID_STEAMOFF_TIP1"/>
+					<Button class="font18R_317AF7" name="btn_steam_install"/>
+					<Label class="font18R_60white" textid="STRID_STEAMOFF_TIP3"/>
+					<HBox />
+				</HBox>
+				<VBox />
+				<HBox height="40" margin="0,0,0,56">
+					<HBox />
+					<Button class="btn_gray" name="btnskip_steamoff" textid="STRID_STEAMOFF_SKIP"/>
+					<Button class="btn_azure" name="btnnext_steamoff" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+	</VBox>
+</Window>

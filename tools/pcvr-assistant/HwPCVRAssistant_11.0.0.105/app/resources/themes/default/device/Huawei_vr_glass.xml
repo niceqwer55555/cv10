@@ -1,0 +1,25 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window size="800,480" caption="0,0,0,35" roundcorner="16,16" shadowattached="false">
+	<VBox bkcolor="listbox"> 
+		<VBox height="32">
+			<HBox name="title">
+				<Label text="HUAWEI VR GLASS" font="system_12" width="auto" normaltextcolor="trans_fourty_white" margin="24,0,0,0" valign="center"/>
+				<HBox />
+				<Button name="minbtn" normalimage="ic_min_normal.png" width="48" height="32" pushedimage="ic_min_hover.png" hotimage="ic_min_hover.png"/>
+				<Button name="closebtn" normalimage="ic_close_normal.png" width="48" height="32" pushedimage="ic_close_hover.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<VBox>
+			<VBox />
+			<HBox height="352">
+				<HBox />
+					<Label bkimage="img_devices_glass_default.png" width="352" height="352"/>
+					<Box bkcolor="gray" width="352" height="64" margin="48,0,24,0" valign="center" bkcolor="versionbkcolor" borderround="32,32">
+						<Label class="font18R_60white" name="glass_state" textid="STRID_DEVICEMANAGE_DISCONNECT" margin="16,0,0,0" valign="center"/>
+					</Box>
+				<HBox />
+			</HBox>
+			<VBox />
+		</VBox>
+	</VBox>
+</Window>

@@ -1,0 +1,25 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Window>
+	<VBox>
+		<HBox height="800">
+			<HBox width="50"/>
+			<VBox width="300">
+				<VBox height="200">
+					<RichEdit class="prompt" name="edit1" bkcolor="color_palette12" width="stretch" height="stretch" 
+					multiline="true" vscrollbar="true" hscrollbar="true" autovscroll="true" 
+					normaltextcolor="darkcolor" wantreturnmsg="true" rich="true"/>
+				</VBox>
+				<VBox height="20"/>
+				<RichEdit class="prompt" name="edit2" bkcolor="color_palette12" width="stretch" height="stretch" 
+				multiline="true" vscrollbar="true" hscrollbar="true" autovscroll="true" 
+				normaltextcolor="darkcolor" wantreturnmsg="true" rich="true"/>
+			</VBox>
+			<HBox width="50"/>
+			<RichEdit class="prompt" name="edit3" bkcolor="color_palette12" width="stretch" height="stretch" 
+			multiline="true" vscrollbar="true" hscrollbar="true" autovscroll="true" 
+			normaltextcolor="darkcolor" wantreturnmsg="true" rich="true"/>
+			<HBox width="100"/>
+		</HBox>
+		<VBox height="40"/>
+	</VBox>
+</Window>

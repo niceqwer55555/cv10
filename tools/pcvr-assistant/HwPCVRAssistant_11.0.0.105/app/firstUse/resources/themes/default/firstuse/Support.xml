@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window>
+	<VBox name="VBox1">	
+		<VBox>
+			<!--
+			<VBox height="auto">
+				<Label class="font40B_86white" name="lb_normal_run" textid="STRID_CHECK_UNNORMAL_RUN" halign="center" margin="0,40,0,0"/>
+				<!--
+				<HBox height="24" maxwidth="752" margin="48,24,48,0">
+					<Label class="font14R_90white" name="lb_tip1" width="auto" align="center" singleline="false" textid="STRID_CHECK_TIP_1"/>
+					<Button class="font14R_blue" name="btn_pass_requirement" width="auto" textid="STRID_CHECK_TIP_2" align="center" margin="4,0,0,0"/>
+					<Label class="font14R_90white" name="lb_tip2" width="auto" textid="STRID_CHECK_TIP_3" align="center"  margin="4,0,0,0"/>
+					<Button class="font14R_blue" name="btn_pass_tool" width="auto" textid="STRID_CHECK_TIP_4" align="center"  margin="4,0,0,0"/>
+					<Label class="font14R_90white" name="lb_tip3" align="center"  width="auto" textid="STRID_CHECK_TIP_5" singleline="false"  margin="4,0,0,0"/>
+				</HBox>
+				
+				<RichEditLink class="font18R_86white" name="btn_pass_requirement"  height="28" maxwidth="752"  multiline="true" rich="true" readonly="true" textid="" halign="center" margin="48,0,48,0"/>
+			</VBox>
+			-->
+			<HBox height="auto" margin="80,36,80,0" padding="0,12,0,0"> 
+				<Label class="font16R_86white" name="lb_dispalycard" textid="STRID_CHECK_DISCARD" height="auto" width="auto" normaltextcolor="trans_sixty_white"/>
+				<VBox height="auto"> 
+					<HBox height="auto">
+						<HBox width="8"/>
+						<VBox height="auto" width="auto">
+							<Label class="font16R_E84026" name="lb_dispalycard_value" height="auto" text="NVIDIA®GeForce®GTX970" normaltextcolor="trans_sixty_white"/>
+							<Label class="font16R_E84026" name="lb_dispalycard_tip" height="auto" textid="STRID_CHECK_DISCARD_TIP" normaltextcolor="trans_sixty_white"/>
+						</VBox>
+						<HBox />
+						<Button class="font16R_317AF7" name="btn_discard_details" textid="STRID_CHECK_DISCARD_DETAILS" valign="center"/>
+					</HBox>
+					
+				</VBox>
+			</HBox>
+			
+			<Control class="splitline_hor_leve13" width="1074" margin="132,12,64,0"/>
+			
+			<HBox height="auto" margin="80,0,80,0" padding="0,12,0,12">
+				<Label class="font16R_86white" textid="STRID_CHECK_CPU" height="auto" width="auto" font="system_14" normaltextcolor="trans_sixty_white"/>
+				<HBox width="8"/>
+				<VBox height="auto" width="auto">
+					<Label class="font16R_E84026" name="lb_cpu" height="auto" text="NVIDIA®GeForce®GTX970" normaltextcolor="trans_sixty_white"/>
+					<Label class="font16R_E84026" name="lb_cpu_value" height="auto" textid="STRID_CHECK_CPU_TIP" normaltextcolor="trans_sixty_white"/>
+				</VBox>
+				<HBox />
+				<Button class="font16R_317AF7" name="btn_cpu_details" height="auto" textid="STRID_CHECK_CPU_DETAILS" valign="center"/>
+			</HBox>
+			<VBox />
+			<HBox height="40" margin="0,0,0,56">
+				<HBox />
+				<Button class="btn_gray" name="btnskip_set" textid="STRID_STEAMOFF_SKIP"/>
+				<Button class="btn_azure" name="btnnext_set" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+				<HBox />
+			</HBox>
+		</VBox>
+	</VBox>
+</Window>

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window size="1280,800" caption="0,0,0,40">
+	<VBox bkcolor="black">
+		<VBox height="32">
+			<HBox>
+				<HBox />
+				<Button name="minbtn" width="48" height="32" normalimage="ic_min_normal.png" hotimage="ic_min_hover.png"/>
+				<Button name="closebtn" width="48" height="32" normalimage="ic_close_normal.png" hotimage="ic_close_hover.png"/>
+			</HBox>
+		</VBox>
+		<VBox height="768">
+			<TabBox name="page_tab" selectedid="0">
+				<!--连接设备页-->
+				<VBox name="PageConnectDevice">
+					<!--<Include source="firstuse\connect_device.xml"/>
+					<ChildBox xmlfile="firstuse\connect_device.xml">
+					</ChildBox>
+					-->
+				</VBox>
+				<!--steam未安装页-->
+				<VBox name="PageSteamOff">
+					<!--<Include source="firstuse\SteamOff.xml"/>
+					<ChildBox xmlfile="firstuse\SteamOff.xml">
+					</ChildBox>
+					-->
+				</VBox>
+				<!--安装手柄电池页-->
+				<VBox name="PageBetarry">
+					<VBox height="auto">
+						<Label class="font40B_86white" textid="STRID_HANDLE_BETTARY" height="auto" halign="center" margin="48,40,48,0"/>
+						<Label class="font18R_60white" textid="STRID_HANDLE_TIP" height="auto" halign="center" margin="48,24,48,12"/>
+						<Label name="batterAnimal" bkimage="file='../battery/dianchi_001.jpg' dest='0,0,700,464' source='0,0,700,464'" width="700" height="464" halign="center"/>
+					</VBox>
+					<VBox name="PageBettaryLow">
+					</VBox>
+				</VBox>
+				<!--插入定位器页-->
+				<VBox name="PageInsertLocator">
+					<!--
+					<ChildBox xmlfile="firstuse\head_locator.xml">
+					</ChildBox>
+					-->
+				</VBox>
+				<!--戴眼镜提示页-->
+				<VBox name="PageWearGlass">
+					<!--
+					<ChildBox xmlfile="firstuse\wear_glass.xml">
+					</ChildBox>
+					-->
+				</VBox>
+				<!--硬件检测页-->
+				<VBox name="PageHardWareCheck">
+					<VBox>
+							<VBox height="auto" >
+								<Label class="font40B_86white" name="lb_normal_run" textid="STRID_CHECK_UNNORMAL_RUN" height="46" halign="center" margin="48,40,48,0"/>
+								<HBox height="26" margin="48,24,48,0">
+									<RichEditLink class="font18R_86white" name="btn_pass_requirement" multiline="true" rich="true" readonly="true" textid="" halign="center"/>
+								</HBox>
+							</VBox>
+						
+						<VBox name="PageCheckPass">
+						</VBox>
+					</VBox>
+				</VBox>
+				<!--连接手机和无线路由页-->
+				<VBox name="PageMobileRouting">
+				</VBox>
+				<!--连接头戴设备和手机页-->
+				<VBox name="PageHeadMobile">
+					<ChildBox xmlfile="firstuse\head_mobile.xml">
+					</ChildBox>
+				</VBox>
+				<!--手柄按键介绍页-->
+				<VBox name="PageHandleKey">
+					<!--
+					<ChildBox xmlfile="firstuse\handle_introduct.xml">
+					</ChildBox>
+					-->
+				</VBox>
+				<!--手柄配对页-->
+				<VBox name="PageHandlePair_L">
+					<!--
+					<ChildBox xmlfile="firstuse\handle_paired_l.xml">
+					</ChildBox>
+					-->
+				</VBox>
+				<VBox name="PageHandlePair_R">
+					<!--
+					<ChildBox xmlfile="firstuse\handle_paired_r.xml">
+					</ChildBox>
+					-->
+				</VBox>
+				<!--无线串流连接页-->
+				<VBox name="PageWireless">
+				</VBox>
+				<!--选择设备的连接方式页-->
+				<VBox name="PageSelectConnectMode">
+				</VBox>
+				<!--有线串流连接页-->
+				<VBox name="PageWireStream">
+				<!--
+					<ChildBox xmlfile="firstuse\wire_launch.xml">
+					</ChildBox>
+					-->
+				</VBox>
+			</TabBox>
+		</VBox>
+	</VBox>
+</Window>

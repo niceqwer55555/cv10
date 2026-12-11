@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window >
+	<VBox name="VBox1">
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<HBox height="32">
+					<HBox />
+					<Control class="connect_hot" valign="center"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<Control class="connect_select" margin="8,0,0,0"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<HBox />
+				</HBox>
+				<HBox height="40" margin="0,24,0,56">
+					<HBox />
+					<Button class="btn_gray" name="btnback_betarry" textid="STRID_HANDLE_BACK"/>
+					<Button class="btn_azure" name="btnnext_betarry" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+	</VBox>
+</Window>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window >
+	<VBox name="VBox1">
+		<HBox>
+			<HBox width="48"/>
+			<VBox>
+				<Label class="font40B_86white" textid="STRID_HANDLE_INFO" height="auto" halign="center" margin="0,40,0,0"/>
+				<Label class="font18R_60white" textid="STRID_HANDLE_INFO_TIP" height="auto" halign="center" margin="0,24,0,12"/>
+				<Box bkimage="file='img_connect_handle_Introduction.png' dest='0,0,900,464' source='0,0,900,464'" width="900" height="464" halign="center">
+					<VBox height="auto">
+						<HBox height="auto" margin="40,55,40,0">
+							<VBox height="auto" width="177">
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_Y" height="21" width="177" align="right"/>
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_X" height="21" width="177" align="right" margin="0,34,0,0"/>
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_ROCKER" height="21" width="177" align="right" margin="0,32,0,0"/>
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_MENU" height="21" width="177" align="right" margin="0,27,0,0"/>
+							</VBox>
+							
+							<HBox width="468"/>
+							
+							<VBox height="auto" width="177">
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_B" height="21" width="177" align="left"/>
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_A" height="21" width="177" align="left" margin="0,34,0,0"/>
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_ROCKER" height="21" width="177" align="left" margin="0,32,0,0"/>
+								<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_MAIN" height="21" width="177" align="left" margin="0,27,0,0"/>
+							</VBox>
+						</HBox >
+						
+						<Label class="font16B_DDDDDD" textid="STRID_HANDLE_INFO_TIP_GRIP" height="21" width="49" align="center" margin="426,52,0,0"/>
+					</VBox>
+					
+				</Box>
+				<HBox height="32">
+					<HBox />
+					<Control class="connect_hot" valign="center"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<Control class="connect_select" margin="8,0,0,0"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<Control class="connect_hot" margin="8,0,0,0"/>
+					<HBox />
+				</HBox>
+				<HBox height="40" margin="0,24,0,56">
+					<HBox />
+					<Button class="btn_gray" name="btnback_handle_introduct" textid="STRID_HANDLE_BACK"/>
+					<Button class="btn_azure" name="btnnext_handle_introduct" textid="STRID_STEAMOFF_NEXT" margin="24,0,0,0"/>
+					<HBox />
+				</HBox>
+			</VBox>
+			<HBox width="48"/>
+		</HBox>
+	</VBox>
+</Window>
