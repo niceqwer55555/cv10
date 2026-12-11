@@ -128,9 +128,103 @@ jobs:
           path: tools/cv10-offload-host/build/cv10-offload-host.exe
           if-no-files-found: error
 
+  # ---------- ALVR client APK (niceqwer55555/alvr-hw, branch 6dof) ----------
+  build-alvr-client:
+    runs-on: ubuntu-24.04
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout ALVR
+        uses: actions/checkout@v4
+        with:
+          repository: niceqwer55555/alvr-hw
+          ref: 6dof
+          path: alvr-src
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-32"
+
+      - name: Set up NDK r26b
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r26b
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: alvr-src
+
+      - name: Prepare Android deps
+        working-directory: alvr-src
+        run: cargo xtask prepare-deps --platform android
+
+      - name: Build client APK
+        working-directory: alvr-src/alvr/client_openxr
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: cargo xtask build-client
+
+      - name: Upload client APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: alvr-client-apk
+          path: alvr-src/build/alvr_client_android/alvr_client_android.apk
+          if-no-files-found: error
+
+  # ---------- ALVR streamer + launcher for Windows (with the 6DoF override) ----------
+  build-alvr-server:
+    runs-on: windows-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout ALVR
+        uses: actions/checkout@v4
+        with:
+          repository: niceqwer55555/alvr-hw
+          ref: 6dof
+          path: alvr-src
+          submodules: recursive
+
+      - name: Install packaging tools
+        run: choco install zip unzip pkgconfiglite -y --no-progress
+
+      - name: Prepare Windows deps
+        working-directory: alvr-src
+        run: cargo xtask prepare-deps --platform windows
+
+      - name: Build streamer and launcher
+        working-directory: alvr-src
+        run: |
+          cargo xtask build-streamer --platform windows --ci
+          cargo xtask build-launcher --platform windows --ci
+
+      - name: Package server, launcher and source snapshot
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path alvr-src/build/alvr_streamer* -DestinationPath dist/alvr_streamer_windows.zip
+          Compress-Archive -Path alvr-src/build/alvr_launcher* -DestinationPath dist/alvr_launcher_windows.zip
+          git -C alvr-src archive --format=tar.gz -o "$PWD/dist/alvr-hw-source.tar.gz" HEAD
+
+      - name: Upload server artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: alvr-server-windows
+          path: dist/*
+          if-no-files-found: error
+
   # ---------- Release: annotate a timestamped tag with the branch, attach all builds ----------
   release:
-    needs: [build-android, build-gamepad, build-host]
+    needs: [build-android, build-gamepad, build-host, build-alvr-client, build-alvr-server]
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -152,6 +246,18 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: host-artifact
+          path: dist
+
+      - name: Download ALVR client APK
+        uses: actions/download-artifact@v4
+        with:
+          name: alvr-client-apk
+          path: dist
+
+      - name: Download ALVR server package
+        uses: actions/download-artifact@v4
+        with:
+          name: alvr-server-windows
           path: dist
 
       - name: Generate final SHA256SUMS
@@ -183,13 +289,23 @@ jobs:
           body: |
             分支 `${{ github.ref_name }}` 的源码构建，时间戳 tag `${{ needs.build-android.outputs.tag }}`（提交 `${{ github.sha }}`）。
 
-            全部附件均由本仓库源码编译：普通版双 ABI、full 版（内置 `vendor/cv10-kit-sdk` 定位资产与控制器模型）、Khronos Broker 1.0.0、Windows Gamepad 接收端，以及无线 6DoF 卸载所需的 `cv10-offload-host.exe`。详见 [BUILD.md](BUILD.md)。
+            **客户端**
+            - `Monado-CV10-<tag>-*.apk`：手机 OpenXR 运行时（普通版双 ABI + full 版，含定位资产与手柄模型）
+            - `alvr_client_android.apk`：ALVR 客户端（来自 `niceqwer55555/alvr-hw` 的 `6dof` 分支）
+            - `Khronos-OpenXR-Runtime-Broker-1.0.0.apk`
 
-            `Monado-CV10-<tag>-source.tar.gz` 为对应的完整源码快照（含 `vendor/` 离线资产与模型，附 `BUILD_INFO.txt` 标注 commit），解压后用 `scripts/build-all.sh` 可离线重建全部 Android 产物。
+            **服务端**
+            - `alvr_streamer_windows.zip` / `alvr_launcher_windows.zip`：ALVR Windows 服务端与启动器（含 CV10 无线 6DoF 覆盖）
+            - `cv10-offload-host.exe`：调用原厂 `HandlerDLL.dll` 计算双手 6DoF 的主机
+            - `Monado-CV10-Gamepad-Windows-x64.zip`
+
+            **源代码**
+            - `Monado-CV10-<tag>-source.tar.gz`：本仓库完整快照（含 `vendor/` 离线资产、手柄模型与 `cv10-offload-host`，附 `BUILD_INFO.txt`）
+            - `alvr-hw-source.tar.gz`：ALVR 服务端源码快照（`6dof` 分支，含 `cv10_offload.rs`）
 
             签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。
 
-            用 `SHA256SUMS` 核对文件。
+            用 `SHA256SUMS` 核对文件。详见 [BUILD.md](BUILD.md)。
           files: |
             dist/*.apk
             dist/*.zip
