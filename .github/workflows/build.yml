@@ -260,8 +260,31 @@ jobs:
           name: alvr-server-windows
           path: dist
 
-      - name: Generate final SHA256SUMS
-        run: (cd dist && sha256sum *.apk *.zip *.tar.gz *.exe > SHA256SUMS)
+      - name: Install zip tools
+        run: sudo apt-get update && sudo apt-get install -y zip unzip
+
+      # Everything is merged into exactly three assets: client / server / source.
+      - name: Bundle client, server and source
+        env:
+          TAG: ${{ needs.build-android.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p raw bundle/client bundle/server bundle/source
+          mv dist/* raw/
+          mv raw/*.apk bundle/client/
+          mv raw/*.exe bundle/server/
+          for z in raw/*.zip; do unzip -q "$z" -d bundle/server/; done
+          mkdir -p bundle/server/vendor
+          cp -r tools/cv10-offload-host/vendor/win64 bundle/server/vendor/
+          mkdir -p bundle/source/alvr-hw
+          tar -xzf raw/alvr-hw-source.tar.gz -C bundle/source/alvr-hw
+          for t in raw/Monado-*.tar.gz; do tar -xzf "$t" -C bundle/source/; done
+          (cd bundle/client && zip -q -r "../../dist/Monado-CV10-${TAG}-client.zip" .)
+          (cd bundle/server && zip -q -r "../../dist/Monado-CV10-${TAG}-server.zip" .)
+          tar -czf "dist/Monado-CV10-${TAG}-source.tar.gz" -C bundle/source .
+          rm -rf raw bundle
+          (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS)
+          ls -lh dist
 
       # Annotated tag, so `git show <tag>` records the source branch and commit.
       - name: Create annotated tag
@@ -289,28 +312,26 @@ jobs:
           body: |
             分支 `${{ github.ref_name }}` 的源码构建，时间戳 tag `${{ needs.build-android.outputs.tag }}`（提交 `${{ github.sha }}`）。
 
-            **客户端**
-            - `Monado-CV10-<tag>-*.apk`：手机 OpenXR 运行时（普通版双 ABI + full 版，含定位资产与手柄模型）
-            - `alvr_client_android.apk`：ALVR 客户端（来自 `niceqwer55555/alvr-hw` 的 `6dof` 分支）
+            发布只有三个包：
+
+            **客户端 `Monado-CV10-<tag>-client.zip`**
+            - `Monado-CV10-<tag>-arm64-v8a.apk`、`-armeabi-v7a.apk`、`-full-arm64-v8a.apk`
+            - `alvr_client_android.apk`
             - `Khronos-OpenXR-Runtime-Broker-1.0.0.apk`
 
-            **服务端**
-            - `alvr_streamer_windows.zip` / `alvr_launcher_windows.zip`：ALVR Windows 服务端与启动器（含 CV10 无线 6DoF 覆盖）
-            - `cv10-offload-host.exe`：调用原厂 `HandlerDLL.dll` 计算双手 6DoF 的主机
-            - `Monado-CV10-Gamepad-Windows-x64.zip`
+            **服务端 `Monado-CV10-<tag>-server.zip`**
+            - `alvr_streamer_windows/`、`alvr_launcher_windows/`（含 CV10 无线 6DoF 覆盖）
+            - `cv10-offload-host.exe` + `vendor/win64/`（完整原厂 DLL 与 VC++ 运行库）
+            - `Monado-CV10-Gamepad-Windows-x64/`
 
-            **源代码**
-            - `Monado-CV10-<tag>-source.tar.gz`：本仓库完整快照（含 `vendor/` 离线资产、手柄模型与 `cv10-offload-host`，附 `BUILD_INFO.txt`）
-            - `alvr-hw-source.tar.gz`：ALVR 服务端源码快照（`6dof` 分支，含 `cv10_offload.rs`）
+            **源代码 `Monado-CV10-<tag>-source.tar.gz`**
+            - `Monado-CV10-<tag>-source/`：本仓库完整快照（含 `vendor/` 离线资产与模型）
+            - `alvr-hw/`：ALVR 服务端源码快照（`6dof` 分支，含 `cv10_offload.rs`）
 
-            签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。
-
-            用 `SHA256SUMS` 核对文件。详见 [BUILD.md](BUILD.md)。
+            签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。用 `SHA256SUMS` 核对三个包。
           files: |
-            dist/*.apk
             dist/*.zip
             dist/*.tar.gz
-            dist/*.exe
             dist/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

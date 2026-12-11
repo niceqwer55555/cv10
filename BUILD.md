@@ -67,7 +67,7 @@ GAMEPAD_ZIP=/path/to/Monado-CV10-Gamepad-Windows-x64.zip ./scripts/build-all.sh 
 3. **build-host**（ubuntu）：检查 `tools/cv10-offload-host/vendor/win64` 的 DLL 完整性、跑主机测试并用 MinGW 交叉编译 `cv10-offload-host.exe`；
 4. **build-alvr-client**（ubuntu）：从 `niceqwer55555/alvr-hw` 的 `6dof` 分支构建 ALVR 客户端 APK；
 5. **build-alvr-server**（windows）：构建 ALVR streamer/launcher（含 CV10 无线 6DoF 覆盖），并打包 ALVR 源码快照；
-6. **release**（ubuntu）：合并全部产物（客户端 APK、Windows 服务端、主机 exe、两份源码 tar.gz、统一 `SHA256SUMS`），创建带注释的时间戳 tag（`<分支名>-<UTC 时间戳>`，注释内含分支、提交与运行链接）并发布 Release。
+6. **release**（ubuntu）：把全部产物合并成三个附件——`*-client.zip`（Monado 三个 APK + ALVR 客户端 + Broker）、`*-server.zip`（ALVR streamer/launcher + `cv10-offload-host.exe` + `vendor/win64` + Gamepad）、`*-source.tar.gz`（本仓库源码 + `alvr-hw` 源码），生成统一 `SHA256SUMS`，创建带注释的时间戳 tag（`<分支名>-<UTC 时间戳>`，注释内含分支、提交与运行链接）并发布 Release。
 
 手动触发：Actions 页面 → "Build Monado CV10" → Run workflow。
 
