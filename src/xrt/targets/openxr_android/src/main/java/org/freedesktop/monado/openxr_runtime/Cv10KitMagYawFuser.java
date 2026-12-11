@@ -16,17 +16,27 @@ package org.freedesktop.monado.openxr_runtime;
  * <h2>Why self-calibration (no hard-coded scale)</h2>
  * The CV10 HID exposes the magnetometer as three UNSIGNED 16-bit words at report offsets
  * 0x11/0x13/0x15 with no documented sign or scale. Rather than guess those numbers, this class
- * calibrates them ONLINE from raw words: over a long sliding window it tracks the per-axis min and
- * max. For a compass rotating through all attitudes, the axis extrema bound the ellipse, so
- * {@code center = (max+min)/2} is the hard-iron offset and {@code radius = (max-min)/2} is the
- * soft-iron scale. This removes both the sign ambiguity (the world-frame fit picks it up) and the
- * unknown scale — the two reasons the raw words were previously left unused.
+ * calibrates them ONLINE. It fits the full 3x3 soft-iron ellipsoid from the sample covariance:
+ * with {@code c} the hard-iron centre ({@code (max+min)/2} / running mean) and {@code S} the
+ * soft-iron matrix, samples of a rotating compass lie on {@code (m-c) = S * unitSphere}, so the
+ * covariance {@code Σ = E[(m-c)(m-c)^T] ∝ S·S^T}. A symmetric eigendecomposition
+ * {@code Σ = V·diag(λ)·V^T} yields the whitening {@code W = Σ^-1/2 = V·diag(1/√λ)·V^T}:
+ * {@code b = W·(m-c)} maps the ellipsoid back to a sphere. The symmetric square root (rather
+ * than a triangular Cholesky factor) keeps the corrected magnitude well-conditioned across
+ * attitudes, which the anomaly gate relies on. Crucially {@code Σ}'s off-diagonal terms capture
+ * the CROSS-AXIS misalignment that the old per-axis min/max soft-iron (diagonal only) could not.
+ *
+ * <h2>Fallback</h2>
+ * When the hand only yaws about a level axis, only two body axes show spread and the covariance
+ * is rank-deficient — a 3x3 ellipsoid is not identifiable. In that case the code falls back to
+ * the original diagonal (per-axis radius) soft-iron, which is still useful for a level compass.
+ * The full matrix is used only once all three axes vary enough for a stable Cholesky.
  *
  * <h2>What it does NOT do</h2>
  * It never writes absolute yaw from a single magnetic reading (indoor magnetic anomalies would
  * snap the controller). It only applies a SMALL corrective rate toward the geomagnetic heading,
- * and only while the hand is still and the field is sane. Disabling it (default) leaves the
- * existing gyro-only yaw untouched, so this is an additive, switchable fix.
+ * and only while the hand is still and the field is sane. Disabling it leaves the existing
+ * gyro-only yaw untouched, so this is an additive, switchable fix.
  */
 public final class Cv10KitMagYawFuser {
 
@@ -50,16 +60,26 @@ public final class Cv10KitMagYawFuser {
     /** Acceptable field-magnitude window, relative to the running median length (0.7..1.3). */
     private final float magLo, magHi;
 
-    // Per-axis running extrema for hard/soft-iron self calibration (raw unsigned words).
+    // Per-axis running extrema (raw unsigned words) for the hard-iron centre and the diagonal
+    // soft-iron fallback / spread check.
     private float minX = Float.POSITIVE_INFINITY, maxX = Float.NEGATIVE_INFINITY;
     private float minY = Float.POSITIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
     private float minZ = Float.POSITIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
     private int samples;
 
+    // Incremental (Welford) mean and covariance of the raw words for the full 3x3 soft-iron fit.
+    private final double[] mean = new double[3];
+    private final double[][] cov = new double[3][3];   // sum of outer products about the mean
+    // Symmetric whitening W = Σ^-1/2 (row-major 3x3). Symmetric (not Cholesky) whitening maps
+    // any direction of the true field to the SAME length, which keeps the magnitude anomaly
+    // gate well-conditioned; a triangular factor L^-1 would make length direction-dependent.
+    private final double[] whitener = new double[9];
+    private boolean fullRank;                           // true when W is usable (3-axis spread)
+
     /** Smoothed field length, for anomaly rejection (raw words, pre-calibration). */
     private float fieldLen = Float.NaN;
 
-    /** Smoothed hard-iron-corrected field length, for anomaly rejection once calibrated. */
+    /** Smoothed whitened field length, for anomaly rejection once calibrated. */
     private float fieldLenCal = Float.NaN;
 
     /** Whether calibration has collected enough spread to be trusted. */
@@ -80,8 +100,8 @@ public final class Cv10KitMagYawFuser {
 
     /**
      * Feed one magnetometer sample (raw words) to update the online hard/soft-iron estimate.
-     * Call this on EVERY sample, moving or not — the extrema need attitude diversity to converge,
-     * and a moving hand supplies that diversity.
+     * Call this on EVERY sample, moving or not — the extrema and covariance need attitude
+     * diversity to converge, and a moving hand supplies that diversity.
      *
      * @param mx,my,mz raw unsigned magnetometer words from Cv10KitReport.Hand
      */
@@ -95,6 +115,22 @@ public final class Cv10KitMagYawFuser {
         if (mz > maxZ) maxZ = mz;
         samples++;
 
+        // Welford incremental mean + scatter matrix (cov = Σ/(n-1)).
+        double[] x = {mx, my, mz};
+        if (samples == 1) {
+            mean[0] = x[0]; mean[1] = x[1]; mean[2] = x[2];
+        } else {
+            double[] d = new double[3], d2 = new double[3];
+            for (int i = 0; i < 3; i++) {
+                d[i] = x[i] - mean[i];
+                mean[i] += d[i] / samples;
+                d2[i] = x[i] - mean[i];
+            }
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    cov[i][j] += d[i] * d2[j];
+        }
+
         float len = (float) Math.sqrt((double) mx * mx + my * my + mz * mz);
         if (Float.isFinite(len)) {
             fieldLen = Float.isNaN(fieldLen) ? len : fieldLen + 0.01f * (len - fieldLen);
@@ -103,29 +139,105 @@ public final class Cv10KitMagYawFuser {
         // Calibration is usable once we have enough samples AND the field shows real spread.
         // A hand that yaws in place varies only the two horizontal body axes; the vertical axis
         // stays constant, so requiring all three to vary would never calibrate a level compass.
-        // Require at least two axes with >10% of the largest spread — enough to define the
-        // hard-iron centre / soft-iron radii, while a stationary or zero field still fails.
+        // Two axes -> calibrated via the diagonal fallback; three axes -> full 3x3 ellipsoid.
         if (samples >= warmupSamples) {
             float sx = maxX - minX, sy = maxY - minY, sz = maxZ - minZ;
             float floor = Math.max(sx, Math.max(sy, sz)) * 0.10f;
             int varied = (sx > floor ? 1 : 0) + (sy > floor ? 1 : 0) + (sz > floor ? 1 : 0);
             calibrated = varied >= 2;
+            fullRank = updateWhitener(samples);
         }
 
-        // Track the hard-iron-corrected field length once calibrated. This — not the raw word
-        // length (which is dominated by the ~32768 unsigned offset) — is what detects a nearby
-        // magnet: only the deviation from the centre carries magnetic magnitude information.
+        // Track the HARD-IRON-CORRECTED field strength |m - centre| once calibrated. This is the
+        // physical total field magnitude (raw words are dominated by the ~32768 unsigned offset,
+        // which carries no magnetic information). Using the corrected magnitude — not the
+        // whitened magnitude, which varies with attitude because Σ is only an estimate — makes
+        // nearby-magnet detection well-conditioned for both the diagonal and full-3x3 paths.
         if (calibrated) {
-            float cx = 0.5f * (minX + maxX), cy = 0.5f * (minY + maxY), cz = 0.5f * (minZ + maxZ);
-            float rx = 0.5f * (maxX - minX), ry = 0.5f * (maxY - minY), rz = 0.5f * (maxZ - minZ);
-            if (rx > 1e-3f && ry > 1e-3f && rz > 1e-3f) {
-                // Soft-iron-normalized magnitude — same units correction() uses for blen.
-                float bx = (mx - cx) / rx, by = (my - cy) / ry, bz = (mz - cz) / rz;
-                float l = (float) Math.sqrt((double) bx * bx + by * by + bz * bz);
+            double dx = mx - mean[0], dy = my - mean[1], dz = mz - mean[2];
+            float l = (float) Math.sqrt(dx*dx + dy*dy + dz*dz);
+            if (Float.isFinite(l) && l > 1e-6f)
                 fieldLenCal = Float.isNaN(fieldLenCal) ? l : fieldLenCal + 0.01f * (l - fieldLenCal);
-            }
         }
     }
+
+    /**
+     * Compute the symmetric whitening W = Σ^-1/2 from Σ = cov/(n-1) via Jacobi eigendecomposition
+     * of the 3x3 symmetric covariance: Σ = V·diag(λ)·V^T, then W = V·diag(1/√λ)·V^T. Requires
+     * all three axes to have meaningful spread; a rank-deficient (level-compass) covariance
+     * returns false and the diagonal fallback is used instead.
+     */
+    private boolean updateWhitener(int n) {
+        if (n < 2) return false;
+        double inv = 1.0 / (n - 1);
+        double s00 = cov[0][0]*inv, s01 = cov[0][1]*inv, s02 = cov[0][2]*inv;
+        double s11 = cov[1][1]*inv, s12 = cov[1][2]*inv, s22 = cov[2][2]*inv;
+        if (!Double.isFinite(s00) || !Double.isFinite(s11) || !Double.isFinite(s22)) return false;
+        // Require each axis to carry at least 10% of the largest spread — a rank-deficient
+        // covariance (e.g. yaw-only level sweeps) cannot identify a full 3x3 ellipsoid.
+        double peak = Math.max(Math.sqrt(s00), Math.max(Math.sqrt(s11), Math.sqrt(s22)));
+        double floor = peak * 0.10;
+        if (Math.sqrt(s00) < floor || Math.sqrt(s11) < floor || Math.sqrt(s22) < floor) return false;
+
+        double[][] a = {{s00, s01, s02}, {s01, s11, s12}, {s02, s12, s22}};
+        double[][] v = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        // Cyclic Jacobi sweeps: annihilate off-diagonal entries by plane rotations.
+        for (int sweep = 0; sweep < 24; sweep++) {
+            double max = 0; int p = 0, q = 1;
+            for (int i = 0; i < 3; i++) for (int j = i+1; j < 3; j++) {
+                double av = Math.abs(a[i][j]);
+                if (av > max) { max = av; p = i; q = j; }
+            }
+            if (max < 1e-12 * peak) break;
+            double app = a[p][p], aqq = a[q][q], apq = a[p][q];
+            double tau = (aqq - app) / (2 * apq);
+            double t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau*tau));
+            double c = 1 / Math.sqrt(1 + t*t), s = t*c;
+            for (int k = 0; k < 3; k++) {
+                double akp = a[k][p], akq = a[k][q];
+                a[k][p] = a[p][k] = c*akp - s*akq;
+                a[k][q] = a[q][k] = s*akp + c*akq;
+                double vkp = v[k][p], vkq = v[k][q];
+                v[k][p] = c*vkp - s*vkq;
+                v[k][q] = s*vkp + c*vkq;
+            }
+        }
+        double l0 = a[0][0], l1 = a[1][1], l2 = a[2][2];
+        double eigenFloor = peak * 1e-6;
+        if (!(l0 > eigenFloor) || !(l1 > eigenFloor) || !(l2 > eigenFloor)) return false;
+        if (!Double.isFinite(l0) || !Double.isFinite(l1) || !Double.isFinite(l2)) return false;
+        double inv0 = 1/Math.sqrt(l0), inv1 = 1/Math.sqrt(l1), inv2 = 1/Math.sqrt(l2);
+        // W = V·diag(1/√λ)·V^T
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
+            double w = v[i][0]*inv0*v[j][0] + v[i][1]*inv1*v[j][1] + v[i][2]*inv2*v[j][2];
+            if (!Double.isFinite(w)) return false;
+            whitener[i*3 + j] = w;
+        }
+        return true;
+    }
+
+    /**
+     * Map a raw reading to the soft-iron-corrected domain. Symmetric whitening W=Σ^-1/2
+     * (cross-axis included) when the ellipsoid is identifiable, else diagonal fallback.
+     */
+    private float[] whiten(float mx, float my, float mz) {
+        if (fullRank) {
+            double d0 = mx - mean[0], d1 = my - mean[1], d2 = mz - mean[2];
+            double b0 = whitener[0]*d0 + whitener[1]*d1 + whitener[2]*d2;
+            double b1 = whitener[3]*d0 + whitener[4]*d1 + whitener[5]*d2;
+            double b2 = whitener[6]*d0 + whitener[7]*d1 + whitener[8]*d2;
+            if (Double.isFinite(b0) && Double.isFinite(b1) && Double.isFinite(b2))
+                return new float[] {(float) b0, (float) b1, (float) b2};
+            return null;
+        }
+        float cx = 0.5f*(minX+maxX), cy = 0.5f*(minY+maxY), cz = 0.5f*(minZ+maxZ);
+        float rx = 0.5f*(maxX-minX), ry = 0.5f*(maxY-minY), rz = 0.5f*(maxZ-minZ);
+        if (rx < 1e-3f || ry < 1e-3f || rz < 1e-3f) return null;
+        return new float[] {(mx-cx)/rx, (my-cy)/ry, (mz-cz)/rz};
+    }
+
+    /** Whether the full 3x3 soft-iron ellipsoid is being used (else diagonal fallback). */
+    public boolean fullEllipsoid() { return calibrated && fullRank; }
 
     /**
      * Compute a small yaw-correction rate (rad/s, world frame) that pulls the integrated yaw
@@ -135,7 +247,7 @@ public final class Cv10KitMagYawFuser {
      *
      * <p>Frame convention matches Cv10KitTrackingService: the published quaternion maps body to
      * world with world +Y up, and "yaw" is rotation about world +Y. Gravity-free magnetic north
-     * is derived from the horizontal projection of the calibrated field.</p>
+     * is derived from the horizontal projection of the soft-iron-corrected field.</p>
      *
      * @param qx,qy,qz,qw current body->world orientation (x,y,z,w)
      * @param mx,my,mz    raw magnetometer words at this instant
@@ -157,21 +269,25 @@ public final class Cv10KitMagYawFuser {
         float gyroMag = (float) Math.sqrt((double) gx * gx + gy * gy + gz * gz);
         if (gyroMag > stillGyroRad) return 0f;
 
-        // Hard-iron removal + soft-iron normalization to a unit sphere in raw space.
-        float cx = 0.5f * (minX + maxX), cy = 0.5f * (minY + maxY), cz = 0.5f * (minZ + maxZ);
-        float rx = 0.5f * (maxX - minX), ry = 0.5f * (maxY - minY), rz = 0.5f * (maxZ - minZ);
-        if (rx < 1e-3f || ry < 1e-3f || rz < 1e-3f) return 0f;
+        // Hard-iron removal + full (or diagonal) soft-iron whitening to a unit sphere.
+        float[] b = whiten(mx, my, mz);
+        if (b == null) return 0f;
+        float bx = b[0], by = b[1], bz = b[2];
 
-        // Field sanity: reject local magnetic anomalies (motors, magnets) whose magnitude
-        // departs strongly from the learned baseline. Compare hard-iron-CORRECTED lengths —
-        // the raw word length is dominated by the unsigned ~32768 offset and cannot detect a
-        // nearby magnet. Use the same soft-iron-normalized magnitude the heading uses.
-        float bx = (mx - cx) / rx, by = (my - cy) / ry, bz = (mz - cz) / rz;
-        float blen = (float) Math.sqrt((double) bx * bx + by * by + bz * bz);
+        // Field sanity: reject local magnetic anomalies (motors, magnets) whose total field
+        // magnitude departs strongly from the learned baseline. Compare the hard-iron-corrected
+        // magnitude |m - centre| (same domain as the baseline learned in observe), which is
+        // independent of the soft-iron whitening and stable across attitudes.
+        double dcx = mx - mean[0], dcy = my - mean[1], dcz = mz - mean[2];
+        float corrLen = (float) Math.sqrt(dcx*dcx + dcy*dcy + dcz*dcz);
         if (!Float.isFinite(fieldLenCal) || fieldLenCal <= 1e-3f) return 0f;
-        if (blen < fieldLenCal * magLo || blen > fieldLenCal * magHi) return 0f;
+        // The corrected magnitude varies with attitude under soft iron (up to ~40% on a strongly
+        // sheared ellipsoid), so widen the anomaly window here. A real nearby magnet still changes
+        // it by multiples, far outside [0.56, 1.5]; only gross anomalies are rejected.
+        float lo = magLo * 0.80f, hi = magHi * 1.15f;
+        if (corrLen < fieldLenCal * lo || corrLen > fieldLenCal * hi) return 0f;
 
-        // Rotate the calibrated field into the WORLD frame using the current attitude.
+        // Rotate the corrected field into the WORLD frame using the current attitude.
         float[] world = rotateByQuat(qx, qy, qz, qw, bx, by, bz);
         // Horizontal (world X/Z) projection: magnetic north direction in the ground plane.
         float hx = world[0], hz = world[2];
@@ -236,8 +352,12 @@ public final class Cv10KitMagYawFuser {
     public void reset() {
         minX = minY = minZ = Float.POSITIVE_INFINITY;
         maxX = maxY = maxZ = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < 3; i++) { mean[i] = 0; for (int j = 0; j < 3; j++) cov[i][j] = 0; }
+        for (int i = 0; i < 9; i++) whitener[i] = 0;
+        fullRank = false;
         samples = 0;
         fieldLen = Float.NaN;
+        fieldLenCal = Float.NaN;
         calibrated = false;
         refHx = Float.NaN; refHz = Float.NaN;
     }

@@ -2494,7 +2494,7 @@ public final class Cv10KitTrackingService extends Service
         void configureImuCalibration(Cv10KitCalibration.ImuCalibration cal, boolean enabled) {
             if (!enabled || cal == null) { imuCal = null; return; }
             imuCal = new Cv10KitImuCalibrator(cal.gyroScale, cal.gyroMisalignment, cal.gyroBias,
-                    cal.accelScale, cal.accelMisalignment, cal.accelBias);
+                    cal.accelScale, cal.accelMisalignment, cal.accelBias, cal.gyroToAccel);
         }
 
         void integrate(Cv10KitReport.Head sample) {

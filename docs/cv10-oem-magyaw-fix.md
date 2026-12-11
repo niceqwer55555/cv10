@@ -107,9 +107,20 @@ debug.cv10.mag_yaw_warmup=600   # 自标定预热样本数
 
 确认后，把这些属性固化为代码默认值即可默认开启。
 
-## 6. 未做 / 后续
+## 6. misalign 标定矩阵补全（后续轮次）
 
-- **逐台 IMU 标定矩阵**（原厂 XML 的 gyro/accel misalign）：量级 ~0.5°，对漂移影响远小于
-  yaw 绝对参考缺失，本轮未移植。若真机仍有微小倾斜漂移，可把 XML 结构搬成可加载标定。
+本修初始版本只用了 IMU 的 bias + 对角 scale、磁力计的对角软铁。后续按"与 PC 全部对齐"
+补齐了三处 misalign：
+
+1. **IMU gyro/accel misalign**：`Cv10KitImuCalibrator` 用与 `Cv10KitSlamParameters` 一致的
+   上三角 scale/misalign 矩阵 + `M·raw + (-M⁻¹·bias)`，逐位等价原厂；默认开启（`debug.cv10.imu_cal=0` 关）。
+2. **gyroToAccel 轴间失准**：把原厂 `accelToGyro = inverseRotation(gyroToAccel)` 四元数左乘到
+   accel 标定矩阵，把加速度计旋入陀螺坐标系；`apply()` 改为完整 3×3 乘法（上三角捷径会丢旋转项）。
+3. **磁力计完整 3×3 软铁**：`Cv10KitMagYawFuser` 从 per-axis min/max 升级为协方差 Jacobi
+   特征分解求 `W = Σ⁻¹⁄²` 的在线椭球拟合，含交叉轴 misalign；姿态不足时回退对角；磁异常门控
+   改用硬铁校正域场强 `|m-mean|`，避免白化长度随姿态波动造成误杀。
+
+自测：IMU 18/18、磁力计 20/20（含交叉轴剪切闭环收敛）、GyroDeadband 18/18。
+
 - **PC 集中方案**（用户另一问）：原厂 PC `VR6DOF.dll` 确实把 IMU/SLAM/图像集中处理，
   架构可行；但无论数据放哪算，标定与磁力计参考都必须在，本修复补的正是这个核心。

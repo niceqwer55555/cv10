@@ -61,6 +61,43 @@ public final class MagYawSelfTest {
         return magReading(yaw, 0.0, b, s, field, 0.0);
     }
 
+    /**
+     * Reading with a FULL 3x3 soft-iron matrix (scale + cross-axis misalignment). body = M * R^T*w
+     * with M having off-diagonal shears, so the locus is a TILTED ellipsoid that a diagonal
+     * (per-axis) soft-iron fit cannot undo. Column-major 9 entries, row r col c = M[r*3+c].
+     */
+    static float[] magReadingShear(double yaw, double pitch, double[] b, double[] M,
+                                   double bh, double bv) {
+        return magReadingShear(yaw, pitch, 0.0, b, M, bh, bv);
+    }
+
+    /** Full 3-DOF variant: world->body rotation R^T, then reading = M * (R^T * world). */
+    static float[] magReadingShear(double yaw, double pitch, double roll, double[] b, double[] M,
+                                   double bh, double bv) {
+        double[] w = {0.0, bv, bh};
+        // Inverse rotations to express the world field in the body frame: Rz(-roll),
+        // Rx(-pitch), Ry(-yaw), matching the yaw/pitch order of magReading().
+        double cr = Math.cos(-roll), sr = Math.sin(-roll);
+        double x1 = cr*w[0] - sr*w[1];
+        double y1 = sr*w[0] + cr*w[1];
+        double z1 = w[2];
+        double cp = Math.cos(-pitch), sp = Math.sin(-pitch);
+        double y2 = cp*y1 - sp*z1;
+        double z2 = sp*y1 + cp*z1;
+        double cy = Math.cos(-yaw), sy = Math.sin(-yaw);
+        double x3 = cy*x1 + sy*z2;
+        double z3 = -sy*x1 + cy*z2;
+        double[] body = {x3, y2, z3};
+        double[] out = new double[3];
+        for (int r = 0; r < 3; r++)
+            out[r] = M[r*3]*body[0] + M[r*3+1]*body[1] + M[r*3+2]*body[2];
+        return new float[] {
+                (float)(32768 + b[0] + out[0]),
+                (float)(32768 + b[1] + out[1]),
+                (float)(32768 + b[2] + out[2])
+        };
+    }
+
     /** Hamilton product a⊗b, matching Cv10KitTrackingService.quatMul. */
     static float[] quatMul(float[] a, float[] b) {
         float ax=a[0],ay=a[1],az=a[2],aw=a[3], bx=b[0],by=b[1],bz=b[2],bw=b[3];
@@ -241,6 +278,83 @@ public final class MagYawSelfTest {
             // Recover the yaw of the converged quaternion; must end near true heading 0.
             double finalYaw = 2 * Math.atan2(q[1], q[3]);
             check("T10 service-path converges (unit + side correct)", Math.abs(finalYaw) < 0.06);
+        }
+
+        // --- T11-T13: full 3x3 soft-iron with cross-axis shear (tilted ellipsoid) ---
+        // A diagonal per-axis fit cannot undo a tilted ellipsoid; the full covariance-based
+        // Cholesky whitening can. These tests prove the cross-axis terms are actually handled.
+        {
+            double[] sb = {410.0, -260.0, 730.0};          // hard iron, unknown to fuser
+            double[] shear = new double[] {                 // full soft-iron matrix M (row-major)
+                    1.00,  0.35, -0.10,
+                   -0.18,  1.00,  0.24,
+                    0.12, -0.20,  0.95
+            };
+            // Sweep all three attitude DOFs so the field covers the whole ellipsoid; otherwise
+            // a rank-deficient sample set biases Σ and the whitened length varies with direction.
+            java.util.function.Consumer<Cv10KitMagYawFuser> shearSweep = f -> {
+                for (int i = 0; i < 2400; i++) {
+                    double yaw = 2*Math.PI*i/2400.0;
+                    double pitch = 0.6*Math.sin(3*2*Math.PI*i/2400.0);
+                    double roll = 0.5*Math.sin(2*2*Math.PI*i/2400.0);
+                    float[] m = magReadingShear(yaw, pitch, roll, sb, shear, bh, bv);
+                    f.observe(m[0], m[1], m[2]);
+                }
+            };
+
+            // T11: a sheared ellipsoid still calibrates, and the FULL matrix path is selected.
+            {
+                Cv10KitMagYawFuser f = new Cv10KitMagYawFuser(600, 0.05f, 0.25f, 0.70f, 1.30f);
+                shearSweep.accept(f);
+                check("T11 sheared ellipsoid calibrated", f.calibrated());
+                check("T11 full 3x3 ellipsoid selected", f.fullEllipsoid());
+            }
+
+            // T12: closed-loop yaw converges back to the latched heading under cross-axis shear.
+            {
+                Cv10KitMagYawFuser f = new Cv10KitMagYawFuser(600, 0.05f, 0.25f, 0.70f, 1.30f);
+                shearSweep.accept(f);
+                float[] m0 = magReadingShear(0.0, 0.0, sb, shear, bh, bv);
+                float[] q0 = yawQuat(0.0);
+                f.correction(q0[0],q0[1],q0[2],q0[3], m0[0],m0[1],m0[2], 0,0,0);
+
+                double estYaw = 0.30;
+                for (int step = 0; step < 800; step++) {
+                    float[] qe = yawQuat(estYaw);
+                    float[] me = magReadingShear(0.0, 0.0, sb, shear, bh, bv);
+                    float rate = f.correction(qe[0],qe[1],qe[2],qe[3], me[0],me[1],me[2], 0,0,0);
+                    estYaw += rate * 0.010;
+                }
+                check("T12 sheared closed loop converges", Math.abs(estYaw) < 0.08);
+            }
+
+            // T13: converge from several different pitch offsets — the cross-axis coupling means
+            // a diagonal fit would leave a pitch-dependent heading bias; full fit removes it.
+            {
+                boolean allConverge = true;
+                double[] pitches = {-0.5, -0.2, 0.0, 0.3, 0.55};
+                for (double pitch : pitches) {
+                    Cv10KitMagYawFuser f = new Cv10KitMagYawFuser(600, 0.05f, 0.25f, 0.70f, 1.30f);
+                    shearSweep.accept(f);
+                    // Latch AND run at the same non-zero pitch.
+                    float[] m0 = magReadingShear(0.0, pitch, sb, shear, bh, bv);
+                    float[] q0 = yawQuat(0.0);
+                    // Feed a few samples at this pitch so fieldLenCal baseline matches.
+                    f.correction(q0[0],q0[1],q0[2],q0[3], m0[0],m0[1],m0[2], 0,0,0);
+                    double estYaw = 0.25;
+                    for (int step = 0; step < 800; step++) {
+                        float[] qe = yawQuat(estYaw);
+                        float[] me = magReadingShear(0.0, pitch, sb, shear, bh, bv);
+                        float rate = f.correction(qe[0],qe[1],qe[2],qe[3], me[0],me[1],me[2], 0,0,0);
+                        estYaw += rate * 0.010;
+                    }
+                    if (!(Math.abs(estYaw) < 0.09)) {
+                        allConverge = false;
+                        System.out.println("    pitch=" + pitch + " estYaw=" + String.format("%.4f", estYaw));
+                    }
+                }
+                check("T13 converges across pitches (no cross-axis bias)", allConverge);
+            }
         }
 
         System.out.println("=== " + passed + " passed, " + failed + " failed ===");

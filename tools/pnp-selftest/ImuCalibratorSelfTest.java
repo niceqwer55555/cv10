@@ -113,6 +113,43 @@ public class ImuCalibratorSelfTest {
             check("T8 singular rejected", !c2.valid());
         }
 
+        // T9: identity gyroToAccel -> axis rotation is a no-op, matches legacy 6-arg path.
+        {
+            double[] q = {0, 0, 0, 1};
+            Cv10KitImuCalibrator a = new Cv10KitImuCalibrator(one, zero, zero, one, zero, zero, q);
+            Cv10KitImuCalibrator b = new Cv10KitImuCalibrator(one, zero, zero, one, zero, zero);
+            float[] ra = a.accel(1f, 2f, 3f), rb = b.accel(1f, 2f, 3f);
+            check("T9 identity quat matches legacy", close(ra, rb[0], rb[1], rb[2], 1e-6));
+        }
+
+        // T10: 90deg gyroToAccel about Z -> accel vector rotated into gyro frame, and the
+        // result is byte-for-byte the stock Cv10KitSlamParameters.multiply(inverseRotation, M).
+        {
+            double[] s = {1, 1, 1}, mis = {0.01, 0.02, 0.03}, bias = {0.1, -0.2, 0.3};
+            double[] q = {0, 0, Math.sin(Math.PI/4), Math.cos(Math.PI/4)}; // +90deg about Z
+            Cv10KitImuCalibrator c = new Cv10KitImuCalibrator(one, zero, zero, s, mis, bias, q);
+            // Stock: accelToGyro = inverse(q) = rotation by -90deg about Z; apply (R*M)*raw + b'
+            // where b' = transformedBias(M,bias). For raw=(1,0,0): M*raw = col0 of M.
+            double[] bt = sdkTransformedBias(s, mis, bias);
+            // M upper-tri = [[1,.01,.02],[0,1,.03],[0,0,1]]; its first column = (1,0,0).
+            // R(-90Z)=[[0,1,0],[-1,0,0],[0,0,1]]; R*M first column = (0,-1,0); + b'.
+            double ex = bt[0], ey = -1 + bt[1], ez = bt[2];
+            check("T10 gyroToAccel rotation applied", close(c.accel(1f, 0f, 0f), ex, ey, ez, 1e-5));
+            // Sanity: the rotation must actually change the result vs. no-rotation path.
+            Cv10KitImuCalibrator flat = new Cv10KitImuCalibrator(one, zero, zero, s, mis, bias);
+            float[] cf = flat.accel(1f, 0f, 0f);
+            check("T10 rotation differs from flat", Math.abs(cf[0] - ex) > 0.1);
+        }
+
+        // T11: malformed gyroToAccel (all-zero / NaN) falls back to no rotation, stays valid.
+        {
+            double[] q0 = {0, 0, 0, 0}, qn = {Float.NaN, 0, 0, 1};
+            Cv10KitImuCalibrator a = new Cv10KitImuCalibrator(one, zero, zero, one, zero, zero, q0);
+            Cv10KitImuCalibrator b = new Cv10KitImuCalibrator(one, zero, zero, one, zero, zero, qn);
+            check("T11 zero quat no rotation", close(a.accel(1,2,3), 1, 2, 3, 1e-6) && a.valid());
+            check("T11 NaN quat no rotation", close(b.accel(1,2,3), 1, 2, 3, 1e-6) && b.valid());
+        }
+
         System.out.println("=== " + passed + " passed, " + failed + " failed ===");
         if (failed != 0) System.exit(1);
     }

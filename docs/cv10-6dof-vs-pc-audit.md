@@ -36,33 +36,28 @@
 | 显示时 pose 外推 | ✅ `predictPose` | ✅ 死区 + 速率自适应窗口 | `Cv10KitPosePredictor` | ✅ 等价 |
 | 防漂移光学锚定 | ✅ | ✅ 曝光时刻头位，不叠 SLAM 位置 | `Cv10KitOpticalAnchor` | ✅ 等价 |
 | 手臂可达夹紧 | ✅（XML rig） | ✅ `clampArmReach` 0.60/0.75m | `Cv10KitTrackingService` | ✅ 新增 |
-| **逐台 IMU 标定矩阵** | ✅ XML 全量 | ⚠️ 部分 | 见下 | ⚠️ **主要差距** |
-| **磁力计标定真值** | ✅ `magn`+`magAccuracy` | ⚠️ 在线自标定替代 | `Cv10KitMagYawFuser` | ⚠️ **主要差距** |
+| **逐台 IMU 标定矩阵** | ✅ XML 全量 | ✅ gyro/accel misalign + gyroToAccel 全量 | `Cv10KitImuCalibrator` | ✅ 已补齐 |
+| **磁力计软铁矩阵** | ✅ `magn`+`magAccuracy` | ✅ 在线 3×3 椭球自标定 | `Cv10KitMagYawFuser` | ✅ 已补齐 |
 
-## 唯一实质性差距：逐台标定数据
+## 逐台标定数据：已全部接入
 
-PC 端 `vrglass-handler.xml` 里每组手柄/头显有完整标定真值：
-
-- `gyroBias` / `gyroScale` / `gyroMisalign`（3×3）
-- `accelBias` / `accelScale` / `accelMisalign`（3×3）
-- `gyro2accel`、`gravityConstant`
-- `gyroNoiseSigma` / `accelNoiseSigma`（EKF 噪声模型）
-- `delayCam2IMU` / `handlerDelayCam2IMU` / `ControllerPredictedTime`
-- 相机内参 / 双目外参 `Tbc`/`Tcm` / LED rig
-
-安卓端现状：
+PC 端 `vrglass-handler.xml` 里每组手柄/头显有完整标定真值（`gyroBias/Scale/Misalign`、`accelBias/Scale/Misalign`、`gyro2accel`、噪声 sigma、时序延迟、相机/LED rig）。安卓端现状：
 
 - 头部/手部 SLAM 走**原厂 so**，标定由 `Cv10KitSlamParameters` / `Cv10KitHandParameters` 从 HID 配置解析（2112B / 7224B），**同源**
-- 姿态积分的加速度/陀螺 scale 用固定常量（`Cv10KitReport` 的 `0.000244f*9.8f`），**没有逐台 misalign 矩阵**
-- 陀螺零偏靠静止窗运行时学习（等价原厂 `BiasUpdate`，但收敛初期有残留）
-- 磁力计用本次新增的在线硬铁/软铁自标定，**不依赖固定标定真值**
+- Java Mahony 姿态路径由 `Cv10KitImuCalibrator` 复用**同一套 HID 标定**：
+  - `gyro/accel` 的 bias + 上三角 scale/misalign 矩阵（3 参数 misalign），逐位对齐原厂 `M·raw + (-M⁻¹·bias)`
+  - **`gyroToAccel` 轴间失准四元数**：按原厂 `accelToGyro = inverseRotation(gyroToAccel)` 左乘到 accel 矩阵，把加速度计旋入陀螺坐标系
+  - 全矩阵 3×3 乘法（非上三角捷径），保证旋转项不被丢弃
+  - 默认开启，`debug.cv10.imu_cal=0` 关闭
+- 陀螺零偏靠静止窗运行时学习（等价原厂 `BiasUpdate`，叠加逐台 bias 标定后收敛残留显著降低）
+- 磁力计由 `Cv10KitMagYawFuser` 做**在线完整 3×3 软铁椭球自标定**：协方差 Jacobi 特征分解求 `Σ^-1/2`，含交叉轴 misalign；姿态不足时回退对角；硬铁校正域场强做磁异常门控
 
 ## 判断
 
 1. **"6DoF 算法齐全吗？"——齐全。** 原厂三大核心（手部 6DoF、头部 SLAM、NPU 推理）都是原厂 so 直接调用，不是阉割版；Java 自研的 VIO/PnP/深度/预测/光学锚定都是等价实现且有 JVM 自测覆盖。
-2. **"和 PC 有什么区别？"——区别在标定数据和个别实现细节**，不在算法骨架：
-   - 缺逐台 misalign 矩阵（量级 ~0.5°，影响小于磁力计 yaw）
-   - 磁力计走自标定而非真值（精度待真机，已默认开启，可用 `debug.cv10.mag_yaw_sign` 翻符号）
+2. **"和 PC 有什么区别？"——剩余区别只在实现细节**，不在算法骨架或标定矩阵：
+   - 逐台 IMU 标定（bias/scale/misalign + gyroToAccel）与磁力计 3×3 软铁矩阵均已补齐（本轮）
+   - 磁力计是**在线自标定**而非固定真值（无需真机标定文件；精度待真机，已默认开启，可用 `debug.cv10.mag_yaw_sign` 翻符号）
    - 自适应增益是两档而非原厂连续函数
 3. **这些差距都不是"漂移/固定"的根因**——漂移主因（yaw 无绝对参考、碎片环带偏 anchor、臂位移被掐死）已分别用地磁融合、双目深度权威、统一相对帧修复。
 
