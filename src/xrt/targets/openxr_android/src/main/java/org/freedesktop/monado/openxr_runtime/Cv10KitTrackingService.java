@@ -554,7 +554,7 @@ public final class Cv10KitTrackingService extends Service
             t.tiltKp = property("debug.cv10.tilt_kp", t.tiltKp);
             t.tiltKpMoving = property("debug.cv10.tilt_kp_moving", t.tiltKpMoving);
             t.tiltSign = (int) property("debug.cv10.tilt_sign", t.tiltSign);
-            t.magYawFusion = "1".equals(systemProperty("debug.cv10.mag_yaw", "0").trim());
+            t.magYawFusion = "1".equals(systemProperty("debug.cv10.mag_yaw").trim());
             t.magYawSign = property("debug.cv10.mag_yaw_sign", t.magYawSign);
             t.magYawStillRad = property("debug.cv10.mag_yaw_still", t.magYawStillRad);
             t.magYawMaxRate = property("debug.cv10.mag_yaw_rate", t.magYawMaxRate);
