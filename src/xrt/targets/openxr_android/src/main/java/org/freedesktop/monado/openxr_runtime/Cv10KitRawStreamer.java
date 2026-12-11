@@ -62,7 +62,12 @@ final class Cv10KitRawStreamer implements AutoCloseable {
             FRAME_HEADER + 2 * Cv10KitReport.CAMERA_WIDTH * Cv10KitReport.CAMERA_HEIGHT;
 
     private static final int IMU_QUEUE = 2048;
-    private static final int FRAME_QUEUE = 2;
+    // Keep only the newest stereo frame: on hosts without the Huawei NPU the OEM CPU
+    // algorithm cannot keep up with the kit's ~45 fps, so older queued frames only add lag.
+    private static final int FRAME_QUEUE = 1;
+    // Cap offloaded frames at 8 fps. IMU still streams at full rate, so the PC can
+    // extrapolate poses between PnP corrections without flooding its CPU OpenCV path.
+    private static final long FRAME_INTERVAL_NS = 125_000_000L;
     // Device timestamps (kit HID/camera clock) and ALVR's XrTime are different clocks. Send the
     // measured offset often enough for the server to align hand poses without visible drift.
     private static final long CLOCK_INTERVAL_NS = 500_000_000L;
@@ -94,6 +99,7 @@ final class Cv10KitRawStreamer implements AutoCloseable {
     private long imuDropped;
     private long framesQueued;
     private long framesDropped;
+    private long lastFrameQueuedNs;
     private long lastLogNs;
     private long lastClockSentNs;
 
@@ -175,6 +181,9 @@ final class Cv10KitRawStreamer implements AutoCloseable {
         if (!running || frame == null || headPose == null || headPose.length != Cv10KitReport.HeadPose.BYTES) {
             return;
         }
+        long now = System.nanoTime();
+        if (lastFrameQueuedNs != 0 && now - lastFrameQueuedNs < FRAME_INTERVAL_NS) return;
+        lastFrameQueuedNs = now;
         byte[] packet;
         synchronized (framePoolLock) {
             packet = framePool.pollFirst();
