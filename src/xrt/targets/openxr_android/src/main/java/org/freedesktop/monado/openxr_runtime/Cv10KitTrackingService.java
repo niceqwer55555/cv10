@@ -491,6 +491,16 @@ public final class Cv10KitTrackingService extends Service
         // +1 applies the correction about (vEst x vMeas); -1 flips it. Kept adjustable because
         // the sign depends on the quaternion multiplication order used below.
         int tiltSign = 1;
+        // Self-calibrating geomagnetic yaw fusion (OEM ComplementaryFilter::GpeAhrs equivalent).
+        // OFF by default: it must be validated on device, where the yaw sign convention and the
+        // local magnetic field are known. Set debug.cv10.mag_yaw=1 to enable once confirmed.
+        boolean magYawFusion = false;
+        // Yaw correction sign (+1/-1) and gains, tunable on device without a rebuild — the yaw
+        // sign depends on the quaternion convention just like tiltSign.
+        float magYawSign = -1f;
+        float magYawStillRad = 0.05f;   // gyro magnitude below which correction is trusted
+        float magYawMaxRate = 0.25f;    // cap on correction rate (rad/s)
+        int magYawWarmup = 600;         // samples before hard/soft-iron estimate is usable
         // Debug-only vertical sign check: negates the published hand Y. Used to determine
         // whether the arm-model/optical mix is inverted relative to the physical hand.
         boolean invertY = false;
@@ -544,6 +554,11 @@ public final class Cv10KitTrackingService extends Service
             t.tiltKp = property("debug.cv10.tilt_kp", t.tiltKp);
             t.tiltKpMoving = property("debug.cv10.tilt_kp_moving", t.tiltKpMoving);
             t.tiltSign = (int) property("debug.cv10.tilt_sign", t.tiltSign);
+            t.magYawFusion = "1".equals(systemProperty("debug.cv10.mag_yaw", "0").trim());
+            t.magYawSign = property("debug.cv10.mag_yaw_sign", t.magYawSign);
+            t.magYawStillRad = property("debug.cv10.mag_yaw_still", t.magYawStillRad);
+            t.magYawMaxRate = property("debug.cv10.mag_yaw_rate", t.magYawMaxRate);
+            t.magYawWarmup = (int) property("debug.cv10.mag_yaw_warmup", t.magYawWarmup);
             t.holdMs = (int) property("debug.cv10.hold_ms", t.holdMs);
             t.depthScale = property("debug.cv10.depth_scale", t.depthScale);
             t.handYOffset = property("debug.cv10.hand_y_offset", t.handYOffset);
@@ -2458,6 +2473,9 @@ public final class Cv10KitTrackingService extends Service
         private volatile boolean signalValid;
         // Bias-corrected body angular velocity in world frame, for display-time prediction.
         private volatile float wxWorld, wyWorld, wzWorld;
+        // Self-calibrating geomagnetic yaw fusion (OEM GpeAhrs equivalent), one per hand. Created
+        // lazily only when debug.cv10.mag_yaw=1 so the default path is byte-for-byte unchanged.
+        private Cv10KitMagYawFuser magFuser;
 
         void integrate(Cv10KitReport.Head sample) {
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
@@ -2487,7 +2505,40 @@ public final class Cv10KitTrackingService extends Service
                         gxBias, gyBias, gzBias, gyroDevAvg, biasLockFrames, sample.deviceNs));
             }
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
+
+            // Optional self-calibrating geomagnetic yaw fusion (OEM ComplementaryFilter::GpeAhrs).
+            // OFF by default; enable with debug.cv10.mag_yaw=1 after on-device sign validation.
+            // It removes the residual ~18 deg/min yaw drift that gyro-only integration leaves,
+            // by observing the raw compass words (hard/soft-iron self-calibrated online — no
+            // fixed scale needed) and applying a small, gated correction ONLY while the hand is
+            // still and the field is sane. Everything below is skipped when the switch is off.
+            if (tune.magYawFusion) {
+                if (magFuser == null) {
+                    magFuser = new Cv10KitMagYawFuser(tune.magYawWarmup, tune.magYawStillRad,
+                            tune.magYawMaxRate, 0.70f, 1.30f);
+                }
+                magFuser.setSign(tune.magYawSign);
+                magFuser.observe(sample.mx, sample.my, sample.mz);
+                long dtNs = sample.deviceNs - lastMagYawNs;
+                lastMagYawNs = sample.deviceNs;
+                if (dtNs > 0 && dtNs <= 100_000_000L) {
+                    float rate = magFuser.correction(x, y, z, w,
+                            sample.mx, sample.my, sample.mz,
+                            sample.gx, sample.gy, sample.gz);
+                    if (rate != 0f) {
+                        float a = rate * dtNs * 1e-9f; // world-Y rotation (rad) for this step; dtNs is ns
+                        float[] q = quatMul(0f, (float) Math.sin(a * 0.5f), 0f,
+                                (float) Math.cos(a * 0.5f), x, y, z, w);
+                        float n = (float) Math.sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);
+                        if (n > 1e-6f && Float.isFinite(n)) {
+                            x = q[0]/n; y = q[1]/n; z = q[2]/n; w = q[3]/n;
+                        }
+                    }
+                }
+            }
         }
+
+        private long lastMagYawNs;
 
         private void integrate(long deviceNs, float ax, float ay, float az,
                                float gx, float gy, float gz) {
@@ -2716,6 +2767,8 @@ public final class Cv10KitTrackingService extends Service
             frozenImuSamples = 0;
             imuFrozen = false;
             signalValid = false;
+            lastMagYawNs = 0;
+            if (magFuser != null) magFuser.reset();
         }
 
         /**

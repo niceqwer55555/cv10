@@ -1,0 +1,115 @@
+# 华为 VR 原厂姿态算法逆向与磁力计 yaw 漂移修复
+
+日期：2026-12-11
+
+## 1. 背景与问题
+
+真机反馈：手柄仍存在**朝向漂移**（静止时缓慢旋转）与**位置固定/悬空**。此前的位置侧修复
+（`a57fcee` 可达球夹紧、`d34bc19` 碎片环深度、`5fbf162` tilt 修复）覆盖了位置与 pitch/roll，
+但 yaw 一直缺一个**绝对参考**：6 轴 IMU 只能靠陀螺积分 yaw，静止时残余零偏
+（代码注释：`0.005 rad/s → ~18°/min`）会持续积分成可见漂移。
+
+`Cv10KitTrackingService` 早有注释：磁力计 `Cv10KitReport.Hand.mx/my/mz` 只打 `CV10_MAG_RAW`
+日志没接入，因为 HID 字段是**无符号 16 位**（偏移 0x11/0x13/0x15），符号和 scale 都未记录。
+
+## 2. 逆向资料与证据链
+
+用户提供了三批资料，逐一核实：
+
+| 资料 | 内容 | 价值 |
+|---|---|---|
+| `HuaweiVR_Full_Package.zip` | 升级器(刷机/RSA验签/DFU)逆向 + 43 脚本 + C# 源码重建 | 与位姿无关 |
+| `work.rar` | PC VR 驱动的**重建桩 DLL**（内部实现被 stub 替换，1万+ stubs） | 仅剩接口/字符串 |
+| 华为知识库 `W00026754` | `HwPCVRAssistant_11.0.0.105.exe`，Inno Setup → 解出**原始未修改 DLL** | 核心真货 |
+
+关键发现（全部来自原始二进制 / XML，可复现）：
+
+### 2.1 原厂姿态算法结构（`vendor/cv10-kit-sdk/libVR6Dof.so`，带完整 C++ 符号）
+
+- 姿态融合用 **`ARVR_CONTROLLER::ComplementaryFilter`**（互补滤波），不是简单 Mahony：
+  - `BiasUpdate` — 零偏更新
+  - `GetAdaptiveGain` — 按运动状态自适应增益
+  - `GpeAhrs(...)` — **地磁 AHRS 融合**（geomagnetic + AHRS），即 yaw 绝对参考
+  - `UpdateWithAhrs` / `VioCorrection` / `GetMeasurement`
+- `ImuPreProc::CompensateImu` — 3×3 标定矩阵补偿 `M·v + b`（scale+misalign+bias）
+- `Hmd.dll` 导出数据格式含 **`magn:x,y,z,magAccuracy`** —— 磁力计是接入算法的，且带精度字段
+
+### 2.2 原厂逐台 IMU 标定（`vrglass-handler.xml`）
+
+三组标定（头显 locator + 左右手柄），每组：
+```xml
+gyroBias / gyroScale / gyroMisalign
+accelBias / accelScale / accelMisalign
+gyro2accel / gyroNoiseSigma / accelNoiseSigma / gyroBiasSigma
+gravityConstant=9.8, delayCam2IMU=-0.0299, handlerDelayCam2IMU=-0.032
+```
+gyroBias 量级 `0.003~0.009 rad/s` —— **正是 CV10 注释里"残留 0.005 rad/s"的来源**。
+原厂是逐台标定后减掉零偏，CV10 端只靠运行时慢学习（只消 ~90%）。
+
+### 2.3 推论
+
+原厂解决 yaw 漂移 = **磁力计绝对参考（GpeAhrs）+ 逐台 IMU 标定**。
+CV10 缺的是前者（后者有部分 scale + 运行时 bias 学习）。
+
+## 3. 修复实现
+
+### 3.1 新增 `Cv10KitMagYawFuser.java`（纯 Java，无 Android 依赖）
+
+对齐原厂 `GpeAhrs` 思路，但用**在线自标定**摆脱对未知固定 scale 的依赖：
+
+1. **硬铁/软铁自标定**：长窗口跟踪每轴 min/max，`center=(max+min)/2` 为硬铁偏置，
+   `radius=(max-min)/2` 为软铁尺度。至少有 2 轴出现 spread 才认为标定有效
+   （水平罗盘绕垂直轴旋转只改变两轴，符合物理）。
+2. **倾斜补偿**：用当前姿态把磁力计转到世界系，取水平投影算磁北。
+3. **闭环 yaw 融合**：锁定首个有效水平航向为参考，把航向误差经比例+限幅后作为
+   world-Y 修正速率；参考缓慢跟随以适应真实地理变化。
+4. **双门控**：陀螺速率 > 阈值（手在动）或磁场强度偏离基线（磁干扰）→ 不修正。
+5. **强守卫**：NaN/非法四元数/磁力计、未标定、场近垂直 → 返回 0。
+6. **符号可调**：`setSign()`，默认 -1；依赖四元数约定，真机可用属性翻转无需重编译。
+
+### 3.2 接入 `Cv10KitTrackingService`
+
+- `Tunables` 加开关与增益，**`debug.cv10.mag_yaw` 默认 0（关闭）**。
+- `RigOrientation.integrate(Hand)`：`observe` 磁力计 → 计算修正 → 以
+  `quatMul(dq, q)`（world-Y 左乘）叠加到四元数。**关闭时逐字节走原路径**。
+- `reset()` 重置 fuser 与时间戳。
+
+调试属性：
+```
+debug.cv10.mag_yaw=1        # 开启（默认0）
+debug.cv10.mag_yaw_sign=-1  # 符号，漂移变大就改 1
+debug.cv10.mag_yaw_still=0.05   # 静止判定陀螺阈值(rad/s)
+debug.cv10.mag_yaw_rate=0.25    # 修正速率上限(rad/s)
+debug.cv10.mag_yaw_warmup=600   # 自标定预热样本数
+```
+
+## 4. 验证
+
+- `MagYawSelfTest` **16/16**：含标定收敛、闭环符号、运动/磁异常门控、NaN 守卫、
+  以及**精确模拟服务接入路径**（dtNs→秒换算 + quatMul 左乘）的闭环收敛。
+- 修复过程中发现并修正了一个单位 bug（`dtNs` 纳秒转秒应为 `1e-9`，误写 `1e-6`），
+  T10 专门守住这一点。
+- 回归：`GyroDeadbandSelfTest` 18/18、`HandImuSelfTest` 全过。
+
+## 5. 真机启用步骤（诚实边界）
+
+沙箱**无任何真机磁力计样本**（`CV10_MAG_RAW` 历史日志全为 0 / 合成数据），
+无法离线拟合出原厂那种固定 scale/符号——这正是采用在线自标定的原因。启用流程：
+
+1. 抓日志确认磁力计有数据：
+   ```
+   adb logcat | grep -E "CV10_MAG_RAW|CV10_GYRO_RAW" > mag.txt
+   ```
+   静止手柄时应看到 `raw=(x,y,z)` 三轴有非零读数；把手柄各方向转一圈让三轴都有变化。
+2. `adb shell setprop debug.cv10.mag_yaw 1`，观察静止 yaw 是否收敛。
+3. 若漂移**变大**，符号反了：`setprop debug.cv10.mag_yaw_sign 1`。
+4. 若修正太慢/太快，调 `mag_yaw_rate`。
+
+确认后，把这些属性固化为代码默认值即可默认开启。
+
+## 6. 未做 / 后续
+
+- **逐台 IMU 标定矩阵**（原厂 XML 的 gyro/accel misalign）：量级 ~0.5°，对漂移影响远小于
+  yaw 绝对参考缺失，本轮未移植。若真机仍有微小倾斜漂移，可把 XML 结构搬成可加载标定。
+- **PC 集中方案**（用户另一问）：原厂 PC `VR6DOF.dll` 确实把 IMU/SLAM/图像集中处理，
+  架构可行；但无论数据放哪算，标定与磁力计参考都必须在，本修复补的正是这个核心。
