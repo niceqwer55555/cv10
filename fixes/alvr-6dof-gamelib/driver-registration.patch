@@ -1,0 +1,143 @@
+diff --git a/README.md b/README.md
+index 8d6ce618..7103a1dc 100644
+--- a/README.md
++++ b/README.md
+@@ -64,6 +64,8 @@ $BIN launch                     # 按已保存的方式启动
+ 
+ 两种启动方式都兼容本项目的游戏库（`native`/`steam`/`both` 同步模式）：无论由 Steam 还是直接由 SteamVR 启动，游戏都会出现在 SteamVR 库中。Dashboard 的「SteamVR 设置」区也提供启动方式单选。
+ 
++> 无论用 Dashboard 的游戏库「Launch SteamVR」按钮还是 `alvr-steam-tool launch`，启动前都会把当前安装的 ALVR 驱动写入 `openvrpaths.vrpath` 的 `external_drivers`，并注销其它目录残留的旧 ALVR 驱动。SteamVR 的「设置 → 加载项」只显示已注册且能加载的驱动；如果之前从别处启动 SteamVR 看不到 ALVR，通常是旧驱动残留注册项导致加载失败，重启一次 Dashboard/CLI 启动即可自动清理。
++
+ ## 本地编译
+ 
+ 一键脚本 `scripts/build.sh`（支持离线编译）：
+diff --git a/alvr/dashboard/build.rs b/alvr/dashboard/build.rs
+index 17f9aa3d..2727d307 100644
+--- a/alvr/dashboard/build.rs
++++ b/alvr/dashboard/build.rs
+@@ -1,6 +1,12 @@
+ #[cfg(windows)]
+ fn main() {
+     let mut resource = winres::WindowsResource::new();
++    // Allow overriding the Windows SDK toolkit path. winres discovers it via `reg.exe`,
++    // which may be unavailable in restricted environments. Set this to the directory
++    // containing rc.exe (e.g. ".../Windows Kits/10/bin/<version>/x64").
++    if let Ok(toolkit_path) = std::env::var("ALVR_WINRES_TOOLKIT_PATH") {
++        resource.set_toolkit_path(&toolkit_path);
++    }
+     resource.set_icon("resources/dashboard.ico");
+     resource.compile().unwrap();
+ }
+diff --git a/alvr/dashboard/src/game_library/mod.rs b/alvr/dashboard/src/game_library/mod.rs
+index 77d4b7d3..6833a4e1 100644
+--- a/alvr/dashboard/src/game_library/mod.rs
++++ b/alvr/dashboard/src/game_library/mod.rs
+@@ -16,6 +16,7 @@
+ /// SteamVR 原生 VRMANIFEST 同步（不依赖 Steam 客户端的「非 Steam 游戏」）。
+ pub mod steamvr_manifest;
+ 
++use alvr_filesystem as afs;
+ use serde::{Deserialize, Serialize};
+ use std::{
+     ffi::OsStr,
+@@ -229,12 +230,34 @@ impl GameLibrary {
+         self.steamvr_launch_mode = mode;
+     }
+ 
++    /// 启动 SteamVR 前，把当前安装的 ALVR 驱动注册为 OpenVR 外部驱动，并注销其它 ALVR 安装
++    /// 残留的注册项。SteamVR 的设置 -> 加载项列表只列出已注册且能成功加载的驱动；游戏库里的
++    /// 「启动 SteamVR」不经过 Dashboard 的启动器，因此需要在这里做同样的注册。
++    fn register_current_alvr_driver() -> Result<(), String> {
++        let exe = std::env::current_exe()
++            .map_err(|e| format!("无法定位当前程序路径，注册 ALVR 驱动失败：{e}"))?;
++        let layout = afs::filesystem_layout_from_dashboard_exe(&exe)
++            .ok_or_else(|| "无法从当前程序路径推导 ALVR 安装目录".to_string())?;
++        let manifest = layout.openvr_driver_manifest();
++        if !manifest.is_file() {
++            return Err(format!(
++                "未找到 ALVR OpenVR 驱动清单 {}，SteamVR 加载项中将无法显示 ALVR",
++                manifest.display()
++            ));
++        }
++
++        alvr_server_io::register_alvr_driver(&layout.openvr_driver_root_dir)
++            .map_err(|e| format!("注册 ALVR OpenVR 驱动失败：{e}"))
++    }
++
+     /// 启动 SteamVR，返回实际用于启动的可执行文件（Steam 客户端或自定义 SteamVR 客户端）。
+     /// 行为由 steamvr_launch_mode 决定：
+     /// - steam  ：通过 Steam 客户端（steam://rungameid/250820）启动
+     /// - custom ：直接启动自定义/自动检测到的 SteamVR 可执行客户端
+     /// - auto   ：自定义客户端 → Steam 客户端 → 自动检测客户端（依次回退）
+     pub fn launch_steamvr(&self) -> Result<PathBuf, String> {
++        Self::register_current_alvr_driver()?;
++
+         match self.steamvr_launch_mode {
+             SteamvrLaunchMode::ViaSteam => self.launch_via_steam(),
+             SteamvrLaunchMode::CustomClient => self.launch_custom_client(),
+diff --git a/alvr/dashboard/src/steamvr_launcher/mod.rs b/alvr/dashboard/src/steamvr_launcher/mod.rs
+index 13787012..02e206c4 100644
+--- a/alvr/dashboard/src/steamvr_launcher/mod.rs
++++ b/alvr/dashboard/src/steamvr_launcher/mod.rs
+@@ -139,17 +139,11 @@ impl Launcher {
+ 
+         let alvr_driver_dir = crate::get_filesystem_layout().openvr_driver_root_dir;
+ 
+-        // Make sure to unregister any other ALVR driver because it would cause a socket conflict
+-        let other_alvr_dirs = alvr_server_io::get_registered_drivers()
+-            .unwrap_or_default()
+-            .into_iter()
+-            .filter(|path| {
+-                path.to_string_lossy().to_lowercase().contains("alvr") && *path != alvr_driver_dir
+-            })
+-            .collect::<Vec<_>>();
+-        alvr_server_io::driver_registration(&other_alvr_dirs, false).ok();
+-
+-        alvr_server_io::driver_registration(&[alvr_driver_dir], true).ok();
++        // Register this installation as the sole ALVR driver. Stale ALVR paths from other
++        // installations would otherwise conflict with it and break the SteamVR add-ons list.
++        if let Err(err) = alvr_server_io::register_alvr_driver(&alvr_driver_dir) {
++            warn!("Failed to register ALVR driver: {err:?}");
++        }
+ 
+         if let Err(err) = unblock_alvr_driver() {
+             warn!("Failed to unblock ALVR driver: {:?}", err);
+diff --git a/alvr/server_io/src/openvr_drivers.rs b/alvr/server_io/src/openvr_drivers.rs
+index 02a5fe15..3800e246 100644
+--- a/alvr/server_io/src/openvr_drivers.rs
++++ b/alvr/server_io/src/openvr_drivers.rs
+@@ -7,7 +7,7 @@ use serde_json as json;
+ use std::{
+     collections::{HashMap, HashSet},
+     fs,
+-    path::PathBuf,
++    path::{Path, PathBuf},
+ };
+ 
+ pub fn get_registered_drivers() -> Result<Vec<PathBuf>> {
+@@ -41,6 +41,25 @@ pub fn driver_registration(driver_paths: &[PathBuf], register: bool) -> Result<(
+     openvrpaths::save_openvr_paths_json(&openvr_paths_json)
+ }
+ 
++/// Register `driver_root` as the only ALVR driver visible to SteamVR.
++///
++/// SteamVR loads every registered driver whose manifest name is `alvr_server`. If an old
++/// installation is still registered, its incompatible DLL can fail with
++/// `VRInitError_Init_InterfaceNotFound(105)` and be skipped, while the current driver may not
++/// show up in the SteamVR add-ons list at all. Unregistering stale ALVR paths first avoids
++/// that conflict.
++pub fn register_alvr_driver(driver_root: &Path) -> Result<()> {
++    let stale_alvr_dirs = get_registered_drivers()?
++        .into_iter()
++        .filter(|path| {
++            path != driver_root && path.to_string_lossy().to_lowercase().contains("alvr")
++        })
++        .collect::<Vec<_>>();
++
++    driver_registration(&stale_alvr_dirs, false)?;
++    driver_registration(&[driver_root.to_owned()], true)
++}
++
+ pub fn get_driver_dir_from_registered() -> Result<PathBuf> {
+     for dir in get_registered_drivers()? {
+         let maybe_driver_name = || -> Result<_> {

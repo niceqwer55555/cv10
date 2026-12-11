@@ -174,6 +174,12 @@ jobs:
           path: alvr-src
           submodules: recursive
 
+      # Game library's "Launch SteamVR" bypasses the Dashboard launcher; register the
+      # current ALVR driver first so SteamVR add-ons can load it (and drop stale copies).
+      - name: Patch ALVR game-library driver registration
+        shell: bash
+        run: git -C alvr-src apply ../cv10-src/fixes/alvr-6dof-gamelib/driver-registration.patch
+
       - name: Verify bundled OEM DLLs
         run: python tools/cv10-offload-host/tools/check_vendor.py tools/cv10-offload-host/vendor/win64
         working-directory: cv10-src
@@ -188,7 +194,10 @@ jobs:
       - name: Build streamer and launcher
         working-directory: alvr-src
         run: |
-          cargo xtask build-streamer --platform windows --ci
+          # --gpl bundles FFmpeg/x264 CPU encoding (VideoEncoderSW + avcodec-*.dll).
+          # Steam Deck Windows has no hardware H.264 encoder; without this the streamer
+          # can only try AMF/NVENC/VPL and fails to start video encoding.
+          cargo xtask build-streamer --platform windows --ci --gpl
           cargo xtask build-launcher --platform windows --ci
 
       # The server looks for vendor/win64 next to the registered driver folder, so shipping it
