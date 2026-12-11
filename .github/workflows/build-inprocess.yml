@@ -1,0 +1,325 @@
+name: Build Monado CV10 (in-process 6DoF)
+
+# 独立分支专用：ALVR 服务端内嵌原厂手柄算法（alvr-hw `6dof`），
+# 不再需要 cv10-offload-host.exe。原 build.yml 保持不变，仅在 6dof 分支运行。
+
+on:
+  push:
+    branches: [6dof-inprocess]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ---------- Android side: 3 APKs + Khronos Broker, built offline from source ----------
+  build-android:
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends glslang-tools libeigen3-dev
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" "platforms;android-36" \
+            "build-tools;34.0.0" "build-tools;36.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Tag format: <branch>-<UTC timestamp>, e.g. 6dof-inprocess-20261211-132000.
+      - name: Generate timestamp tag
+        id: tag
+        run: |
+          branch="${GITHUB_REF_NAME}"
+          safe="$(printf '%s' "$branch" | sed 's/[^A-Za-z0-9._-]/-/g')"
+          echo "tag=${safe}-$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify vendored assets
+        run: (cd vendor && sha256sum -c SHA256SUMS.vendor)
+
+      - name: Build all Android artifacts
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          CV10_KEYSTORE_BASE64: ${{ secrets.CV10_KEYSTORE_BASE64 }}
+          CV10_KEYSTORE_PASSWORD: ${{ secrets.CV10_KEYSTORE_PASSWORD }}
+          CV10_KEY_ALIAS: ${{ secrets.CV10_KEY_ALIAS }}
+          CV10_KEY_PASSWORD: ${{ secrets.CV10_KEY_PASSWORD }}
+        run: ./scripts/build-all.sh
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: build/dist/**
+          if-no-files-found: error
+
+  # ---------- Windows side: gamepad receiver zip from source ----------
+  build-gamepad:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build gamepad zip
+        run: pwsh ./scripts/build-gamepad.ps1
+
+      - name: Upload gamepad zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamepad-artifact
+          path: build/dist/Monado-CV10-Gamepad-Windows-x64.zip
+          if-no-files-found: error
+
+  # ---------- ALVR client APK (niceqwer55555/alvr-hw, branch 6dof) ----------
+  build-alvr-client:
+    runs-on: ubuntu-24.04
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout ALVR
+        uses: actions/checkout@v4
+        with:
+          repository: niceqwer55555/alvr-hw
+          ref: 6dof
+          path: alvr-src
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-32"
+
+      - name: Set up NDK r26b
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r26b
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: alvr-src
+
+      - name: Prepare Android deps
+        working-directory: alvr-src
+        run: cargo xtask prepare-deps --platform android
+
+      - name: Build client APK
+        working-directory: alvr-src/alvr/client_openxr
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: cargo xtask build-client
+
+      - name: Upload client APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: alvr-client-apk
+          path: alvr-src/build/alvr_client_android/alvr_client_android.apk
+          if-no-files-found: error
+
+  # ---------- ALVR streamer + launcher for Windows (algorithm built into server_core) ----------
+  build-alvr-server:
+    runs-on: windows-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout CV10 (OEM DLL bundle)
+        uses: actions/checkout@v4
+        with:
+          path: cv10-src
+
+      - name: Checkout ALVR
+        uses: actions/checkout@v4
+        with:
+          repository: niceqwer55555/alvr-hw
+          ref: 6dof
+          path: alvr-src
+          submodules: recursive
+
+      - name: Verify bundled OEM DLLs
+        run: python tools/cv10-offload-host/tools/check_vendor.py tools/cv10-offload-host/vendor/win64
+        working-directory: cv10-src
+
+      - name: Install packaging tools
+        run: choco install zip unzip pkgconfiglite -y --no-progress
+
+      - name: Prepare Windows deps
+        working-directory: alvr-src
+        run: cargo xtask prepare-deps --platform windows
+
+      - name: Build streamer and launcher
+        working-directory: alvr-src
+        run: |
+          cargo xtask build-streamer --platform windows --ci
+          cargo xtask build-launcher --platform windows --ci
+
+      # The server looks for vendor/win64 next to the registered driver folder, so shipping it
+      # inside alvr_streamer_windows keeps the launcher-installed copy self-contained.
+      - name: Bundle OEM DLLs into the streamer
+        shell: pwsh
+        run: |
+          $vendor = "alvr-src/build/alvr_streamer_windows/vendor"
+          New-Item -ItemType Directory -Force $vendor | Out-Null
+          Copy-Item -Path "cv10-src/tools/cv10-offload-host/vendor/win64" -Destination $vendor -Recurse
+
+      - name: Package server, launcher and source snapshot
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path alvr-src/build/alvr_streamer* -DestinationPath dist/alvr_streamer_windows.zip
+          Compress-Archive -Path alvr-src/build/alvr_launcher* -DestinationPath dist/alvr_launcher_windows.zip
+          git -C alvr-src archive --format=tar.gz -o "$PWD/dist/alvr-hw-source.tar.gz" HEAD
+
+      - name: Upload server artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: alvr-server-windows
+          path: dist/*
+          if-no-files-found: error
+
+  # ---------- Release: annotate a timestamped tag with the branch, attach all builds ----------
+  release:
+    needs: [build-android, build-gamepad, build-alvr-client, build-alvr-server]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android-artifacts
+          path: dist
+
+      - name: Download gamepad zip
+        uses: actions/download-artifact@v4
+        with:
+          name: gamepad-artifact
+          path: dist
+
+      - name: Download ALVR client APK
+        uses: actions/download-artifact@v4
+        with:
+          name: alvr-client-apk
+          path: dist
+
+      - name: Download ALVR server package
+        uses: actions/download-artifact@v4
+        with:
+          name: alvr-server-windows
+          path: dist
+
+      - name: Install zip tools
+        run: sudo apt-get update && sudo apt-get install -y zip unzip
+
+      # Everything is merged into exactly three assets: client / server / source.
+      # No standalone host exe: alvr_server_core runs the OEM module in-process.
+      - name: Bundle client, server and source
+        env:
+          TAG: ${{ needs.build-android.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p raw bundle/client bundle/server bundle/source
+          mv dist/* raw/
+          mv raw/*.apk bundle/client/
+          for z in raw/*.zip; do unzip -q "$z" -d bundle/server/; done
+          mkdir -p bundle/source/alvr-hw
+          tar -xzf raw/alvr-hw-source.tar.gz -C bundle/source/alvr-hw
+          for t in raw/Monado-*.tar.gz; do tar -xzf "$t" -C bundle/source/; done
+          (cd bundle/client && zip -q -r "../../dist/alvr-client-${TAG}.zip" .)
+          (cd bundle/server && zip -q -r "../../dist/alvr-server-${TAG}.zip" .)
+          tar -czf "dist/alvr-cv10-${TAG}-source.tar.gz" -C bundle/source .
+          rm -rf raw bundle
+          (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS)
+          ls -lh dist
+
+      # Annotated tag, so `git show <tag>` records the source branch and commit.
+      - name: Create annotated tag
+        env:
+          TAG: ${{ needs.build-android.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG already exists"
+          else
+            git tag -a "$TAG" \
+              -m "branch: ${GITHUB_REF_NAME}" \
+              -m "commit: ${GITHUB_SHA}" \
+              -m "run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            git push origin "$TAG"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build-android.outputs.tag }}
+          name: Monado CV10 ${{ needs.build-android.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            分支 `${{ github.ref_name }}` 的源码构建，时间戳 tag `${{ needs.build-android.outputs.tag }}`（提交 `${{ github.sha }}`）。
+
+            发布只有三个包：ALVR 客户端、ALVR 服务端、源代码。
+
+            **ALVR 客户端 `alvr-client-<tag>.zip`**
+            - `alvr_client_android.apk`：ALVR 客户端
+            - `Monado-CV10-<tag>-arm64-v8a.apk`、`-armeabi-v7a.apk`、`-full-arm64-v8a.apk`：手机 OpenXR 运行时（已集成 6DoF 原始数据串流）
+            - `Khronos-OpenXR-Runtime-Broker-1.0.0.apk`
+
+            **ALVR 服务端 `alvr-server-<tag>.zip`**
+            - `alvr_streamer_windows/`、`alvr_launcher_windows/`：ALVR 服务端与启动器
+            - `alvr_streamer_windows/vendor/win64/`：原厂 `HandlerDLL.dll`，由 `alvr_server_core` 进程内直接加载，无需单独的 host 进程
+            - `Monado-CV10-Gamepad-Windows-x64/`
+
+            **源代码 `alvr-cv10-<tag>-source.tar.gz`**
+            - `Monado-CV10-<tag>-source/`：本仓库完整快照（含 `vendor/` 资产与模型）
+            - `alvr-hw/`：ALVR 源码快照（`6dof` 分支，含内嵌算法与 `cv10_host/`）
+
+            **模式行为**：只要配置了 `debug.cv10.offload.host`，ALVR 的双手位姿就始终由 PC 的原厂算法计算（6DoF 与 3DoF 会话相同），手机本地算法不再参与；头部追踪不变。
+
+            服务端启用方式：在启动 ALVR 的进程环境里设置 `ALVR_CV10_OFFLOAD=1`（可选 `ALVR_CV10_OFFLOAD_DIR`、`ALVR_CV10_OFFLOAD_PORT`，默认 41940）。不要再同时运行 `cv10-offload-host.exe`。
+
+            签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。用 `SHA256SUMS` 核对三个包。
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
