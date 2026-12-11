@@ -140,6 +140,10 @@ public final class Cv10KitTrackingService extends Service
     // Calibration data needed by the software PnP, captured once the kit is opened.
     private static volatile double[][] leftLedRig, rightLedRig;
     private static volatile Cv10KitPnp.Intrinsics pnpIntrinsics;
+    // OEM per-device IMU calibration (same fields the PC XML carries), captured from HID once
+    // the kit is opened and applied to the Java Mahony path. One per rig: head (locator) and
+    // each hand. Null until calibration is parsed; null => raw pass-through.
+    private static volatile Cv10KitCalibration.ImuCalibration headImuCal;
     // Debug-only pose replay: debug.cv10.inject=<csv> feeds a recorded 6DoF trajectory into
     // readHand() so the OpenXR hand path and 3D launcher can be exercised without physical
     // controllers. The CSV is "# t_ms rx ry rz lx ly lz" (metres, world/head frame).
@@ -502,6 +506,10 @@ public final class Cv10KitTrackingService extends Service
         float magYawStillRad = 0.05f;   // gyro magnitude below which correction is trusted
         float magYawMaxRate = 0.25f;    // cap on correction rate (rad/s)
         int magYawWarmup = 600;         // samples before hard/soft-iron estimate is usable
+        // Apply the OEM per-device IMU calibration (bias/scale/misalign from HID) to the Java
+        // Mahony path, matching what libVR6Dof/libarvr_slam already do internally. ON by default;
+        // set debug.cv10.imu_cal=0 to fall back to the raw HID values.
+        boolean imuCalibrate = true;
         // Debug-only vertical sign check: negates the published hand Y. Used to determine
         // whether the arm-model/optical mix is inverted relative to the physical hand.
         boolean invertY = false;
@@ -560,6 +568,7 @@ public final class Cv10KitTrackingService extends Service
             t.magYawStillRad = property("debug.cv10.mag_yaw_still", t.magYawStillRad);
             t.magYawMaxRate = property("debug.cv10.mag_yaw_rate", t.magYawMaxRate);
             t.magYawWarmup = (int) property("debug.cv10.mag_yaw_warmup", t.magYawWarmup);
+            t.imuCalibrate = !"0".equals(systemProperty("debug.cv10.imu_cal").trim());
             t.holdMs = (int) property("debug.cv10.hold_ms", t.holdMs);
             t.depthScale = property("debug.cv10.depth_scale", t.depthScale);
             t.handYOffset = property("debug.cv10.hand_y_offset", t.handYOffset);
@@ -2477,6 +2486,16 @@ public final class Cv10KitTrackingService extends Service
         // Self-calibrating geomagnetic yaw fusion (OEM GpeAhrs equivalent), one per hand. Created
         // lazily only when debug.cv10.mag_yaw=1 so the default path is byte-for-byte unchanged.
         private Cv10KitMagYawFuser magFuser;
+        // OEM per-device IMU calibration for this rig, configured once from the parsed HID
+        // calibration. Null means uncalibrated (no calibration data or switch off) -> raw pass-through.
+        private Cv10KitImuCalibrator imuCal;
+
+        /** Attach the parsed OEM IMU calibration; disabled or null calibration leaves raw path. */
+        void configureImuCalibration(Cv10KitCalibration.ImuCalibration cal, boolean enabled) {
+            if (!enabled || cal == null) { imuCal = null; return; }
+            imuCal = new Cv10KitImuCalibrator(cal.gyroScale, cal.gyroMisalignment, cal.gyroBias,
+                    cal.accelScale, cal.accelMisalignment, cal.accelBias);
+        }
 
         void integrate(Cv10KitReport.Head sample) {
             integrate(sample.deviceNs, sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz);
@@ -2543,6 +2562,13 @@ public final class Cv10KitTrackingService extends Service
 
         private void integrate(long deviceNs, float ax, float ay, float az,
                                float gx, float gy, float gz) {
+            // Apply the OEM per-device IMU calibration first so every downstream stage
+            // (gravity check, gyro zero-bias learning, Mahony tilt, display prediction) sees
+            // the same compensated values the stock SDK modules use internally.
+            if (imuCal != null) {
+                float[] c = imuCal.accel(ax, ay, az); ax = c[0]; ay = c[1]; az = c[2];
+                c = imuCal.gyro(gx, gy, gz); gx = c[0]; gy = c[1]; gz = c[2];
+            }
             float norm = (float) Math.sqrt(ax * ax + ay * ay + az * az);
             signalValid = norm > 3f;
             long dtNs = deviceNs - lastNs;
@@ -4817,6 +4843,7 @@ public final class Cv10KitTrackingService extends Service
             if (locator == null) throw new IOException("The locator did not supply SLAM calibration.");
             Cv10KitCalibration.CameraCalibration[] cameras = Cv10KitCalibration.locatorCameras(locator.data);
             Cv10KitCalibration.ImuCalibration imu = Cv10KitCalibration.locatorImu(locator.data);
+            headImuCal = imu;
             // Camera0 -> locator/head body extrinsic (Tbc). The locator cameras are mounted at a
             // large angle to the locator IMU (measured ~50 deg yaw plus a pitch), so treating a
             // camera point as a head point put a controller held in front ABOVE the head.
@@ -4864,6 +4891,11 @@ public final class Cv10KitTrackingService extends Service
                         // them only when debug.cv10.imu_extrinsic selects a direction.
                         leftImuToHandle = quatFloats(left.imuToHandle);
                         rightImuToHandle = quatFloats(right.imuToHandle);
+                        // Apply each hand's OEM IMU calibration to its Java orientation rig, so
+                        // the SDK-less fallback integrates the same compensated IMU the stock
+                        // libVR6Dof.so would have used.
+                        leftHandImu.configureImuCalibration(left.imu, tune.imuCalibrate);
+                        rightHandImu.configureImuCalibration(right.imu, tune.imuCalibrate);
                         Log.i("CV10_HAND_FRAME", String.format(java.util.Locale.ROOT,
                                 "extrinsic (PnP only) L=(%.3f,%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f,%.3f)",
                                 left.imuToHandle[0], left.imuToHandle[1], left.imuToHandle[2], left.imuToHandle[3],
@@ -5163,6 +5195,7 @@ public final class Cv10KitTrackingService extends Service
         // open successfully and still never return a valid pose, in which case the hand SDK must
         // be fed with the synthesized pose instead of waiting on SLAM forever.
         RigOrientation rig = hands != null ? new RigOrientation() : null;
+        if (rig != null) rig.configureImuCalibration(headImuCal, tune.imuCalibrate);
         Cv10KitReport.StereoFrame frame = null;
         Cv10KitReport.StereoFrame handPending = null;
         byte[] handPendingHead = null;
