@@ -5427,13 +5427,13 @@ public final class Cv10KitTrackingService extends Service
                 } else if (rawStreamer != null) {
                     // Local SDK skipped (no NPU host) but the PC still needs a head pose record.
                     Cv10KitRawStreamer streamer = rawStreamer;
-                    byte[] head = poseBuffer;
+                    byte[] headBytes = poseBuffer;
                     Cv10KitReport.HeadPose slamPose = slam == null ? null : slam.readPose(poseBuffer);
                     if (slamPose == null || !nonZeroPosition(poseBuffer)) {
-                        head = rig == null ? Cv10KitHands.headPose(frame.frame.deviceNs, 0f, 0f, 0f, 1f)
+                        headBytes = rig == null ? Cv10KitHands.headPose(frame.frame.deviceNs, 0f, 0f, 0f, 1f)
                                 : Cv10KitHands.headPose(frame.frame.deviceNs, rig.x, rig.y, rig.z, rig.w);
                     }
-                    streamer.offerFrame(frame, head);
+                    streamer.offerFrame(frame, headBytes);
                 }
                 if (slam != null) {
                     Cv10KitReport.HeadPose headPose = slam.readPose(poseBuffer);
