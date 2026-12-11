@@ -25,7 +25,7 @@ Header (16 bytes):
 |---|---|---|
 | 0 | u32 | magic `0x4F364356` (`"VC6O"`) |
 | 4 | u8 | version |
-| 5 | u8 | type (`1` HELLO, `3` HAND_IMU, `4` BYE) |
+| 5 | u8 | type (`1` HELLO, `3` HAND_IMU, `4` BYE, `5` CLOCK) |
 | 6 | u16 | payload length |
 | 8 | u32 | session id (random per streamer) |
 | 12 | u32 | sequence (currently 0) |
@@ -43,6 +43,16 @@ Header (16 bytes):
 
 These are the same numbers passed to `Cv10KitHands.nativeImu()` (already scaled by the kit
 report parser); the PC feeds them unchanged to `fmt:imu@org:controller`.
+
+`CLOCK` payload (8 bytes), sent twice per second:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | i64 | `System.nanoTime() - kit device timestamp` (ns) |
+
+The kit IMU and camera timestamps come from the glasses clock, not from the phone's monotonic
+clock. `alvr_server_core` adds this offset before extrapolating a hand pose onto ALVR's tracking
+timeline; without a `CLOCK` message the pose is published unchanged.
 
 ## TCP
 

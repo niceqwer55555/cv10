@@ -5212,6 +5212,10 @@ public final class Cv10KitTrackingService extends Service
             if (head != null && head.deviceNs > lastImu) {
                 long observed = arrival - head.deviceNs;
                 offset = lastImu == 0 ? observed : Math.min(observed, offset + (head.deviceNs - lastImu) / 1000);
+                // The PC needs the device-clock offset to map frame timestamps onto ALVR's
+                // tracking clock; the streamer throttles this to two messages per second.
+                Cv10KitRawStreamer clockStreamer = rawStreamer;
+                if (clockStreamer != null) clockStreamer.offerClockOffset(offset);
                 if (slam != null) slam.push(head);
                 if (rig != null) rig.integrate(head);
                 lastImu = head.deviceNs;

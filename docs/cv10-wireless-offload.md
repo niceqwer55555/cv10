@@ -21,13 +21,19 @@ CV10 眼镜 ──USB──> 手机（Monado CV10 运行时 + ALVR 客户端）
 “手机→PC→手机”会直接增加晕动，而手柄对几十毫秒的额外延迟不敏感。手机原本发给
 ALVR 的手柄位姿保留为 fallback，PC 掉线时自动退回。
 
+手柄位姿的时间对齐要注意：IMU 与相机帧的时间戳来自眼镜设备的时钟，而 ALVR 的
+`poll_timestamp` 是手机的 `CLOCK_MONOTONIC`（XrTime），两者不是同一时钟域。串流因此
+额外以 2 Hz 上报 `System.nanoTime() - device_ns` 的偏移；服务端先把手柄帧时刻映射到
+手机时钟，再用平滑后的速度外推到跟踪包时刻，让头和手处于同一时间基准。没有收到偏移
+（旧版 APK）时不做外推，退回原始行为。
+
 ## 代码改动点
 
 - 手机端：新增 `Cv10KitRawStreamer`，并在 `Cv10KitTrackingService` 的 worker 里挂四个点：
   1. 需要时也生成 `handsParameters`（`no_stock_sdk=1` 的机器同样适用）；
   2. worker 启动时创建串流（`debug.cv10.offload.host` 非空即启用；仅作用于 ALVR 的手柄
      位姿，6DoF 与 3DoF 会话都用 PC 算法，手机本地算法不再参与）；
-  3. 每个手柄 HID 样本调用 `offerImu`；
+  3. 每个手柄 HID 样本调用 `offerImu`，并按 2 Hz 调用 `offerClockOffset` 上报设备时钟偏移；
   4. 每一帧双目调用 `offerFrame`，头部 pose 原样转发。
 - ALVR 服务端：
   - `alvr/server_core/cv10_host/`：原厂模块的薄封装 + C ABI（`bridge.cpp`），
