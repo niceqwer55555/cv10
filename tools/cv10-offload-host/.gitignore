@@ -1,0 +1,4 @@
+build/
+*.exe
+hand-config.bin
+!vendor/win64/XmlRead.exe

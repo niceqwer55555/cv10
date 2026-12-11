@@ -1,0 +1,19 @@
+Huawei OEM binaries — NOT covered by the MIT license of this project.
+
+The following files were extracted from the official Huawei PC assistant
+(steamVRDriver/huaweiVR/bin/win64 of HwPCVRAssistant_11.0.0.105) and are
+included so that the host runs without an extra extraction step:
+
+  Ceres.dll, ControllerStatus.dll, HandlerDLL.dll, HiORBLib.dll, Hmd.dll,
+  VR6DOF.dll, XmlRead.exe, arvr_slam.dll, driver_huaweiVR.dll,
+  opencv_world452.dll, vrglass-handler.xml, vrglass-handler-default.xml,
+  data/
+
+They remain the property of Huawei and are provided only for use with genuine
+HUAWEI VR Glass hardware, under Huawei's own terms. Delete this folder if you
+do not accept those terms; the host still works with a folder produced by
+copy-vendor.ps1 from an installer you obtained yourself.
+
+The Microsoft Visual C++ runtime files (concrt140.dll, msvcp140*.dll,
+vcruntime140*.dll) come from Microsoft's redistributable package and are
+governed by the Visual Studio redistributable license.

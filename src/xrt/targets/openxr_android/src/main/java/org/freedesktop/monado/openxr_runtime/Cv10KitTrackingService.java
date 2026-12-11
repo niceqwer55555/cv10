@@ -515,7 +515,7 @@ public final class Cv10KitTrackingService extends Service
     }
 
     /** Reads a system property; empty when unavailable (JVM self-test, no override set). */
-    private static String systemProperty(String name) {
+    static String systemProperty(String name) {
         try {
             Class<?> props = Class.forName("android.os.SystemProperties");
             Object value = props.getMethod("get", String.class).invoke(null, name);
@@ -2379,6 +2379,8 @@ public final class Cv10KitTrackingService extends Service
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicReference<Cv10KitReport.StereoFrame> stereo = new AtomicReference<>();
+    // Non-null only while this worker streams raw kit data to a PC (debug.cv10.offload.host).
+    private static volatile Cv10KitRawStreamer rawStreamer;
     private Cv10KitCamera camera;
     private Cv10KitV4l2 v4l2;
     private UsbDevice kit;
@@ -4930,7 +4932,9 @@ public final class Cv10KitTrackingService extends Service
                                     " intrinsics="+String.format("%.2f,%.2f,%.2f,%.2f",cam0.intrinsics[0],cam0.intrinsics[1],cam0.intrinsics[2],cam0.intrinsics[3])+
                                     " imgW="+Cv10KitReport.CAMERA_WIDTH+" imgH="+Cv10KitReport.CAMERA_HEIGHT);
                         }
-                        if (!noStockSdk) {
+                        // The PC offload path needs the same per-device hand configuration the
+                        // stock SDK would use, even when this host skips the local SDK (no NPU).
+                        if (!noStockSdk || Cv10KitRawStreamer.enabled()) {
                             handsParameters = Cv10KitHandParameters.encode(Cv10KitHands.template(this), parameters,
                                     cameras[0], imu, left, right);
                         }
@@ -4982,15 +4986,21 @@ public final class Cv10KitTrackingService extends Service
             }
             // Optional diagnostic blob detector. Purely best-effort: it never feeds pose, and if
             // TFLite or the model asset is missing it quietly becomes a no-op.
+            Cv10KitRawStreamer streamer = Cv10KitRawStreamer.create(handsParameters);
+            rawStreamer = streamer;
             try (Cv10KitSlam openSlam = slam; Cv10KitHands openHands = hands;
-                 Cv10KitBlobDetector blobDetector = Cv10KitBlobDetector.create(this)) {
+                 Cv10KitBlobDetector blobDetector = Cv10KitBlobDetector.create(this);
+                 Cv10KitRawStreamer openStreamer = streamer) {
                 status = slam == null ? "Hand tracker loaded without head SLAM. Starting camera…"
                         : hands == null ? "Starting external Y8 camera for OpenXR head tracking…"
                         : "Hand tracker loaded. Starting external Y8 camera…";
-                Log.i("CV10_6DOF_PROBE", "entering track loop: slam=" + (slam != null) + " hands=" + (hands != null));
+                Log.i("CV10_6DOF_PROBE", "entering track loop: slam=" + (slam != null) + " hands=" + (hands != null)
+                        + " offload=" + (streamer != null));
                 main.post(() -> startCamera(job));
                 track(hid, slam, hands, blobDetector);
                 usbRetryCount = 0;
+            } finally {
+                rawStreamer = null;
             }
         } catch (InterruptedException stopped) {
             job.interrupt();
@@ -5161,7 +5171,7 @@ public final class Cv10KitTrackingService extends Service
         // Keep the locator's own orientation whenever hands are requested: a SLAM session can
         // open successfully and still never return a valid pose, in which case the hand SDK must
         // be fed with the synthesized pose instead of waiting on SLAM forever.
-        RigOrientation rig = hands != null ? new RigOrientation() : null;
+        RigOrientation rig = (hands != null || rawStreamer != null) ? new RigOrientation() : null;
         Cv10KitReport.StereoFrame frame = null;
         Cv10KitReport.StereoFrame handPending = null;
         byte[] handPendingHead = null;
@@ -5411,6 +5421,19 @@ public final class Cv10KitTrackingService extends Service
                     if (handPending != null && hands.push(handPending, handPendingHead)) handFrameTime = handPending.frame.deviceNs;
                     handPending = frame;
                     handPendingHead = headPose;
+                    // PC offload mirror: the exact frame + head pose the stock module just got.
+                    Cv10KitRawStreamer streamer = rawStreamer;
+                    if (streamer != null) streamer.offerFrame(frame, headPose != null ? headPose : poseBuffer);
+                } else if (rawStreamer != null) {
+                    // Local SDK skipped (no NPU host) but the PC still needs a head pose record.
+                    Cv10KitRawStreamer streamer = rawStreamer;
+                    byte[] head = poseBuffer;
+                    Cv10KitReport.HeadPose slamPose = slam == null ? null : slam.readPose(poseBuffer);
+                    if (slamPose == null || !nonZeroPosition(poseBuffer)) {
+                        head = rig == null ? Cv10KitHands.headPose(frame.frame.deviceNs, 0f, 0f, 0f, 1f)
+                                : Cv10KitHands.headPose(frame.frame.deviceNs, rig.x, rig.y, rig.z, rig.w);
+                    }
+                    streamer.offerFrame(frame, head);
                 }
                 if (slam != null) {
                     Cv10KitReport.HeadPose headPose = slam.readPose(poseBuffer);
@@ -5530,6 +5553,10 @@ public final class Cv10KitTrackingService extends Service
         // still receives timestamped samples (its visual PnP does not need device IMU time).
         if (forceIntegrate || previous == null || current.deviceNs > previous.data.deviceNs || arrival - previous.arrivalNs > STALE_NS) {
             if (hands != null) hands.push(current, right);
+            // PC offload: forward the exact controller sample the stock module would receive.
+            // This runs even when the local SDK is skipped (no_stock_sdk=1, no NPU host).
+            Cv10KitRawStreamer streamer = rawStreamer;
+            if (streamer != null) streamer.offerImu(current, right);
             // Integrate each hand's own IMU into an independent orientation. This runs even
             // when the stock SDK is skipped, so readHand() has a live, per-hand rotation source.
             if (handImuOrientationEnabled()) {
