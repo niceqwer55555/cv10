@@ -29,9 +29,6 @@ import java.util.Random;
  *   <li>TCP {@code port + 1}: CONFIG (7224 B) and one length-prefixed message per stereo frame.</li>
  * </ul>
  *
- * <p>Only used while the head SLAM session is active (6DoF). A 3DoF session keeps the original
- * phone pipeline and never opens the sockets.
- *
  * <p>Enabled with system properties:
  * <pre>
  *   setprop debug.cv10.offload.host 192.168.43.131   # PC IPv4, empty disables
@@ -100,13 +97,9 @@ final class Cv10KitRawStreamer implements AutoCloseable {
                 && !"0".equals(Cv10KitTrackingService.systemProperty("debug.cv10.offload.hands").trim());
     }
 
-    /** Returns null when the offload stream is disabled, the session is 3DoF, or no config is available. */
-    static Cv10KitRawStreamer create(byte[] config, boolean sixDof) {
+    /** Returns null when the offload stream is disabled or no hand configuration is available. */
+    static Cv10KitRawStreamer create(byte[] config) {
         if (!enabled() || config == null || config.length != Cv10KitHandParameters.SIZE) return null;
-        if (!sixDof) {
-            Log.i(TAG, "3DoF session: PC offload stays off, keeping the phone tracking pipeline");
-            return null;
-        }
         String host = Cv10KitTrackingService.systemProperty("debug.cv10.offload.host").trim();
         int port = 41940;
         try {

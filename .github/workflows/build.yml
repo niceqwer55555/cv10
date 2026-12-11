@@ -328,7 +328,7 @@ jobs:
             - `Monado-CV10-<tag>-source/`：本仓库完整快照（含 `vendor/` 资产与模型）
             - `alvr-hw/`：ALVR 源码快照（`6dof` 分支，含 `cv10_offload.rs`）
 
-            **模式行为**：6DoF 会话（head SLAM 已建立）且配置了 `debug.cv10.offload.host` 时，双手位姿由 PC 的原厂算法计算；3DoF 会话完全沿用手机原有流水线，不建立串流。
+            **模式行为**：只要配置了 `debug.cv10.offload.host`，ALVR 的双手位姿就始终由 PC 的原厂算法计算（6DoF 与 3DoF 会话相同），手机本地算法不再参与；头部追踪不变。
 
             签名：配置了正式证书 Secrets 时使用正式签名；否则为 CI 临时 debug 密钥，与既有正式包签名不同，不能覆盖安装。用 `SHA256SUMS` 核对三个包。
           files: |
