@@ -100,7 +100,7 @@ jobs:
           path: build/dist/Monado-CV10-Gamepad-Windows-x64.zip
           if-no-files-found: error
 
-  # ---------- Standalone Windows host (optional diagnostic; server_core has it built in) ----------
+  # ---------- Windows host for the wireless 6DoF offload (tools/cv10-offload-host) ----------
   build-host:
     runs-on: ubuntu-22.04
     steps:
@@ -264,9 +264,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y zip unzip
 
       # Everything is merged into exactly three assets: client / server / source.
-      # The standalone host exe is kept as an optional diagnostic tool; the server package
-      # already runs the same algorithm in-process from alvr_streamer_windows/vendor or the
-      # sibling vendor/ folder.
       - name: Bundle client, server and source
         env:
           TAG: ${{ needs.build-android.outputs.tag }}
