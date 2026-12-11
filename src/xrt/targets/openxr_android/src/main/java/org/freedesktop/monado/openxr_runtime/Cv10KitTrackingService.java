@@ -5205,8 +5205,8 @@ public final class Cv10KitTrackingService extends Service
             if (report != null) {
                 // HID input must be parsed even when the stock SDK is skipped: readHand()'s
                 // synthetic-grip fallback depends on a fresh HandInput to feed the controllers.
-                leftInput = updateHand(hands, report, false, arrival, leftInput);
-                rightInput = updateHand(hands, report, true, arrival, rightInput);
+                leftInput = updateHand(hands, report, false, arrival, leftInput, offset);
+                rightInput = updateHand(hands, report, true, arrival, rightInput, offset);
             }
             Cv10KitReport.Head head = report == null ? null : Cv10KitReport.head(report);
             if (head != null && head.deviceNs > lastImu) {
@@ -5488,7 +5488,7 @@ public final class Cv10KitTrackingService extends Service
     }
 
     private static HandInput updateHand(Cv10KitHands hands, byte[] report, boolean right, long arrival,
-            HandInput previous) throws IOException {
+            HandInput previous, long deviceClockOffset) throws IOException {
         long entryDiagNs = System.nanoTime();
         if (entryDiagNs - (right ? lastUpdateHandDiagR : lastUpdateHandDiagL) > 1_000_000_000L) {
             if (right) lastUpdateHandDiagR = entryDiagNs; else lastUpdateHandDiagL = entryDiagNs;
@@ -5560,7 +5560,10 @@ public final class Cv10KitTrackingService extends Service
             // PC offload: forward the exact controller sample the stock module would receive.
             // This runs even when the local SDK is skipped (no_stock_sdk=1, no NPU host).
             Cv10KitRawStreamer streamer = rawStreamer;
-            if (streamer != null) streamer.offerImu(current, right);
+            if (streamer != null) {
+                long locatorNs = deviceClockOffset > 0 ? arrival - deviceClockOffset : current.deviceNs;
+                streamer.offerImu(current, right, locatorNs);
+            }
             // Integrate each hand's own IMU into an independent orientation. This runs even
             // when the stock SDK is skipped, so readHand() has a live, per-hand rotation source.
             if (handImuOrientationEnabled()) {

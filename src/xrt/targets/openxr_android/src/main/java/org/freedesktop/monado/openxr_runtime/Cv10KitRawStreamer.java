@@ -150,11 +150,13 @@ final class Cv10KitRawStreamer implements AutoCloseable {
     }
 
     /** Queues one controller IMU sample. Never blocks the tracking worker. */
-    void offerImu(Cv10KitReport.Hand hand, boolean right) {
+    void offerImu(Cv10KitReport.Hand hand, boolean right, long deviceNs) {
         if (!running || hand == null) return;
         ByteBuffer payload = ByteBuffer.allocate(HAND_IMU_PAYLOAD).order(ByteOrder.LITTLE_ENDIAN);
         payload.put((byte) (right ? 1 : 0)).put(new byte[3]);
-        payload.putLong(hand.deviceNs);
+        // The OEM PC solver needs IMU and stereo frames on the SAME clock. The controller's own
+        // deviceNs uses a separate 32-bit clock, so stamp with the locator device clock instead.
+        payload.putLong(deviceNs);
         payload.putFloat(hand.ax).putFloat(hand.ay).putFloat(hand.az);
         payload.putFloat(hand.gx).putFloat(hand.gy).putFloat(hand.gz);
         payload.putInt(0);
