@@ -63,6 +63,7 @@ PC 端 `vrglass-handler.xml` 里每组手柄/头显有完整标定真值（`gyro
 
 ## 交付状态
 
-- 默认开启版 tag `cv10-20261211-045924`（HEAD `6c51810`），CI 全绿，7 产物上传，主 APK HTTP 200。
-- 关闭开关：`setprop debug.cv10.mag_yaw 0`
+- 全量 misalign 版 tag `cv10-20261211-082030`（HEAD `8194fe2`），CI 全绿，7 产物上传，主 APK HTTP 200。
+  - 含地磁 yaw 融合 + 逐台 IMU 标定（bias/scale/misalign + gyroToAccel）+ 磁力计 3×3 软铁椭球
+- 关闭开关：`setprop debug.cv10.mag_yaw 0`（磁力计 yaw）、`setprop debug.cv10.imu_cal 0`（IMU 标定）
 - 翻转符号：`setprop debug.cv10.mag_yaw_sign 1`（默认 -1）
