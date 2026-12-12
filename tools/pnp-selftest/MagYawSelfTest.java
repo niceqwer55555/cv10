@@ -171,14 +171,25 @@ public final class MagYawSelfTest {
             check("T3 correction capped", Math.abs(rate) <= 0.25f + 1e-6f);
         }
 
-        // --- T4: fast motion gate -> no correction even when calibrated ---
+        // --- T4: adaptive gain — correction stays ON during motion, cuts only when violent ---
         {
             Cv10KitMagYawFuser f = new Cv10KitMagYawFuser(600, 0.05f, 0.25f, 0.70f, 1.30f);
             sweep.accept(f);
+            // Latch the reference first at rest.
+            float[] m0 = magReading(0.0, 0.0, hardIron, scale, bh, bv);
+            float[] q0 = yawQuat(0.0);
+            f.correction(q0[0],q0[1],q0[2],q0[3], m0[0],m0[1],m0[2], 0,0,0);
             float[] q = yawQuat(0.1);
             float[] m = magReading(0.0, 0.0, hardIron, scale, bh, bv);
-            check("T4 motion gates correction off",
-                    f.correction(q[0],q[1],q[2],q[3], m[0],m[1],m[2], 0.8f,0f,0f) == 0f);
+            // 0.8 rad/s used to be hard-gated off (the drift bug); it must now still correct.
+            float movingRate = f.correction(q[0],q[1],q[2],q[3], m[0],m[1],m[2], 0.8f,0f,0f);
+            check("T4 correction ACTIVE during normal motion", Math.abs(movingRate) > 1e-4f);
+            // Still gain must be >= motion gain (adaptive schedule).
+            float stillRate = f.correction(q[0],q[1],q[2],q[3], m[0],m[1],m[2], 0f,0f,0f);
+            check("T4 still gain >= motion gain", Math.abs(stillRate) >= Math.abs(movingRate) - 1e-6f);
+            // Violent rotation (>3 rad/s) must still cut off to protect AHRS.
+            check("T4 violent rotation cuts correction",
+                    f.correction(q[0],q[1],q[2],q[3], m[0],m[1],m[2], 4.0f,0f,0f) == 0f);
         }
 
         // --- T5: magnetic anomaly (huge magnitude) rejected ---
@@ -246,8 +257,8 @@ public final class MagYawSelfTest {
                 if (step == 100) after1s = estYaw;
             }
             // Monotonic convergence (not divergence/oscillation) proves the sign and loop are
-            // correct. 0.30 -> <0.06 rad in 6 s; the slow tail is by design (the reference
-            // slowly follows the field so genuine heading changes are still tracked).
+            // correct. The reference is now FIXED (no self-absorption), so drift is fully
+            // pulled back rather than being adopted as a new heading.
             check("T9 closed loop converges toward zero (sign correct)", Math.abs(estYaw) < 0.06);
             check("T9 convergence is monotonic", after1s < 0.30 && estYaw < after1s);
         }
@@ -355,6 +366,75 @@ public final class MagYawSelfTest {
                 }
                 check("T13 converges across pitches (no cross-axis bias)", allConverge);
             }
+        }
+
+        // --- T14: convergence while the hand is MOVING (the real "keeps drifting" symptom) ---
+        // Gyro bias leaves a residual ~0.01 rad/s. In play the hand never holds still, so an
+        // adaptive correction must still bleed it off. This is the regression test for the old
+        // still-only gate that made the feature a no-op during gameplay.
+        {
+            Cv10KitMagYawFuser f = new Cv10KitMagYawFuser(600, 0.05f, 0.25f, 0.70f, 1.30f);
+            sweep.accept(f);
+            // Latch at rest.
+            float[] m0 = magReading(0.0, 0.0, hardIron, scale, bh, bv);
+            f.correction(0f,0f,0f,1f, m0[0],m0[1],m0[2], 0,0,0);
+
+            // Each 10 ms step: gyro integrates a residual +0.008 rad/s drift, while the compass
+            // reads the UNCHANGED true heading (magReading(0)). The hand is "moving" (gyroMag
+            // ~0.5 rad/s) so only the adaptive floor gain applies. Yaw must stay bounded.
+            double estYaw = 0.0;
+            final double residualBias = 0.008; // rad/s that bias learning failed to remove
+            final double motionGyro = 0.5;     // rad/s — well above the old 0.05 still threshold
+            final double dt = 0.010;
+            for (int step = 0; step < 900; step++) { // 9 s
+                float[] qe = yawQuat(estYaw);
+                float[] me = magReading(0.0, 0.0, hardIron, scale, bh, bv);
+                float rate = f.correction(qe[0],qe[1],qe[2],qe[3], me[0],me[1],me[2],
+                        (float) motionGyro, 0f, 0f);
+                estYaw += (residualBias + rate) * dt;
+            }
+            // Without adaptive correction: 0.008*9 = 0.072 rad unbounded. With it: near zero.
+            check("T14 drift bounded during motion (adaptive gain)", Math.abs(estYaw) < 0.04);
+        }
+
+        // --- T15: latched reference does NOT self-absorb into the drifting reading ---
+        // The old ref += 0.001*(h-ref) fold-in let drift become the new north. Verify that after
+        // many corrections under a constant drift, a fresh reading at the TRUE heading still
+        // yields a correction of the SAME sign/magnitude (reference stayed put).
+        {
+            Cv10KitMagYawFuser f = new Cv10KitMagYawFuser(600, 0.05f, 0.25f, 0.70f, 1.30f);
+            sweep.accept(f);
+            float[] m0 = magReading(0.0, 0.0, hardIron, scale, bh, bv);
+            f.correction(0f,0f,0f,1f, m0[0],m0[1],m0[2], 0,0,0);
+            // Drive several corrections at a drifted attitude.
+            float[] qd = yawQuat(0.20);
+            float[] md = magReading(0.0, 0.0, hardIron, scale, bh, bv);
+            float first = 0f, last = 0f;
+            for (int step = 0; step < 200; step++) {
+                last = f.correction(qd[0],qd[1],qd[2],qd[3], md[0],md[1],md[2], 0,0,0);
+                if (step == 0) first = last;
+            }
+            // With a FIXED reference the correction is stable; with the old self-absorbing
+            // reference it would decay toward zero as ref chased the drifted reading.
+            check("T15 reference stable across repeated corrections",
+                    Math.abs(last) > Math.abs(first) * 0.9f);
+        }
+
+        // --- T16: static drift still converges fully (no self-absorption leaves no residual) ---
+        {
+            Cv10KitMagYawFuser f = new Cv10KitMagYawFuser(600, 0.05f, 0.25f, 0.70f, 1.30f);
+            sweep.accept(f);
+            float[] m0 = magReading(0.0, 0.0, hardIron, scale, bh, bv);
+            f.correction(0f,0f,0f,1f, m0[0],m0[1],m0[2], 0,0,0);
+            double estYaw = 0.25;
+            for (int step = 0; step < 600; step++) {
+                float[] qe = yawQuat(estYaw);
+                float[] me = magReading(0.0, 0.0, hardIron, scale, bh, bv);
+                float rate = f.correction(qe[0],qe[1],qe[2],qe[3], me[0],me[1],me[2], 0,0,0);
+                estYaw += rate * 0.010;
+            }
+            // Fixed reference pulls all the way back; old self-absorbing ref left a residual.
+            check("T16 static drift converges with no residual", Math.abs(estYaw) < 0.03);
         }
 
         System.out.println("=== " + passed + " passed, " + failed + " failed ===");

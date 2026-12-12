@@ -30,7 +30,7 @@
 | 姿态互补滤波 | ✅ `ComplementaryFilter` | ✅ Mahony + 原厂 so 双路 | `RigOrientation.integrate` | ✅ 等价 |
 | 地磁 yaw 融合 | ✅ `GpeAhrs` + `magn`/`magAccuracy` | ✅ 本次新增自标定融合（默认开） | `Cv10KitMagYawFuser.java` | ⚠️ 结构等价，精度待真机 |
 | 陀螺零偏更新 | ✅ `BiasUpdate` | ✅ 静止窗学习（sf_steady_detection 同构） | `integrate` 2576-2600 | ✅ 等价 |
-| 自适应增益 | ✅ `GetAdaptiveGain` | ✅ 静止/运动两档 `tiltKp` | `tune.tiltKp`/`tiltKpMoving` | ⚠️ 简化（原厂连续） |
+| 自适应增益 | ✅ `GetAdaptiveGain` | ✅ 静止/运动两档 `tiltKp` + 磁力计 yaw 连续自适应增益（满增益→20%地板，>3rad/s 停） | `tune.tiltKp`/`tiltKpMoving` + `Cv10KitMagYawFuser` | ✅ 已对齐（连续） |
 | 位置预测 / 时延补偿 | ✅ `ControllerPredictedTime`/`SlamPredictedTime`/`delayCam2IMU` | ✅ 曝光时刻锚定 + α-β 外推 + `PosePredictor` | `Cv10KitPosePredictor` / `fuseHandOptical` | ✅ 等价（思路不同） |
 | VIO 位置融合 | ✅ EKF/Kalman | ✅ 误差状态 Kalman（6 状态） | `Cv10KitVioFusion.java` | ✅ 等价 |
 | 显示时 pose 外推 | ✅ `predictPose` | ✅ 死区 + 速率自适应窗口 | `Cv10KitPosePredictor` | ✅ 等价 |

@@ -32,22 +32,38 @@ package org.freedesktop.monado.openxr_runtime;
  * the original diagonal (per-axis radius) soft-iron, which is still useful for a level compass.
  * The full matrix is used only once all three axes vary enough for a stable Cholesky.
  *
+ * <h2>Gain schedule (OEM GetAdaptiveGain)</h2>
+ * A hard "still-only" gate is what makes a controller "keep drifting": during play the hand is
+ * never still, so a residual gyro bias integrates with NO counteracting correction at all. This
+ * class applies an ADAPTIVE gain instead — full gain near rest, reduced but STILL NONZERO during
+ * normal motion, cut off only under violent rotation ({@code >3 rad/s}) where AHRS fusion is not
+ * trustworthy. That continuously bleeds off the residual rate the still-only bias learner cannot
+ * remove. The latched reference is FIXED after the first valid reading — it must NOT be
+ * re-centred toward the current reading, or the accumulated drift becomes the "new north" and can
+ * never be caught up (a second cause of endless drift).
+ *
  * <h2>What it does NOT do</h2>
  * It never writes absolute yaw from a single magnetic reading (indoor magnetic anomalies would
- * snap the controller). It only applies a SMALL corrective rate toward the geomagnetic heading,
- * and only while the hand is still and the field is sane. Disabling it leaves the existing
- * gyro-only yaw untouched, so this is an additive, switchable fix.
+ * snap the controller): it only applies a SMALL, gated, adaptive corrective rate toward the
+ * geomagnetic heading. Disabling it leaves the existing gyro-only yaw untouched, so this is an
+ * additive, switchable fix.
  */
 public final class Cv10KitMagYawFuser {
 
     /** Number of samples before the hard/soft-iron estimate is considered usable. */
     private final int warmupSamples;
 
-    /** Fastest rate (rad/s) at which the magnetic correction is trusted as motion-free. */
+    /** Gyro rate (rad/s) below which the magnetic correction runs at FULL gain. */
     private final float stillGyroRad;
 
     /** Maximum correction rate (rad/s) applied per second — deliberately tiny to avoid snapping. */
     private final float maxCorrectionRadPerSec;
+
+    /** Above this gyro rate (rad/s) the hand is rotating too fast for AHRS fusion: skip correction. */
+    private static final float FAST_GYRO_CUTOFF = 3.0f;
+
+    /** Gain floor during vigorous (but sub-cutoff) motion, so drift is still bled off. */
+    private static final float MOTION_GAIN_FLOOR = 0.20f;
 
     /**
      * Sign of the world-frame yaw correction. -1 (default) drives an estimated yaw that drifted
@@ -241,9 +257,11 @@ public final class Cv10KitMagYawFuser {
 
     /**
      * Compute a small yaw-correction rate (rad/s, world frame) that pulls the integrated yaw
-     * toward geomagnetic north. Returns 0 unless the hand is still, calibration is valid and the
-     * field magnitude is sane. The caller integrates this rate alongside the gyro (deadbanded)
-     * rate; because it is capped and gated, it removes slow drift without visible snapping.
+     * toward the latched geomagnetic heading. Returns 0 only when calibration is invalid, the
+     * field magnitude is anomalous, inputs are non-finite, or the hand is rotating violently.
+     * Otherwise the correction is ADAPTIVE: full gain near rest, reduced (nonzero) gain during
+     * normal motion. The caller integrates this rate alongside the gyro; capped and gated, it
+     * bleeds off slow drift during play without visible snapping.
      *
      * <p>Frame convention matches Cv10KitTrackingService: the published quaternion maps body to
      * world with world +Y up, and "yaw" is rotation about world +Y. Gravity-free magnetic north
@@ -251,8 +269,8 @@ public final class Cv10KitMagYawFuser {
      *
      * @param qx,qy,qz,qw current body->world orientation (x,y,z,w)
      * @param mx,my,mz    raw magnetometer words at this instant
-     * @param gx,gy,gz    body-frame gyro rate (rad/s), for the stillness gate
-     * @return world-frame yaw correction rate (rad/s), nonzero only when safe to apply
+     * @param gx,gy,gz    body-frame gyro rate (rad/s), for the adaptive gain schedule
+     * @return world-frame yaw correction rate (rad/s), nonzero whenever safe to apply
      */
     public float correction(float qx, float qy, float qz, float qw,
                             float mx, float my, float mz,
@@ -263,11 +281,18 @@ public final class Cv10KitMagYawFuser {
         if (!Float.isFinite(mx) || !Float.isFinite(my) || !Float.isFinite(mz)) return 0f;
         if (!Float.isFinite(gx) || !Float.isFinite(gy) || !Float.isFinite(gz)) return 0f;
 
-        // Stillness gate: only correct yaw when the hand is essentially motionless. A moving
-        // hand has linear acceleration whose magnetic reading is still fine, but a fast wrist
-        // rotation makes AHRS fusion unreliable and the user would feel any pull.
+        // Adaptive gain (OEM GetAdaptiveGain): do NOT gate the correction off just because the
+        // hand is moving — playing always moves the hand, and a residual gyro bias then
+        // integrates unchecked (the "keeps drifting" symptom). Instead scale the correction:
+        // full gain when still, a reduced but nonzero floor during motion, and none at all only
+        // under violent rotation where the magnetic attitude estimate is unreliable.
         float gyroMag = (float) Math.sqrt((double) gx * gx + gy * gy + gz * gz);
-        if (gyroMag > stillGyroRad) return 0f;
+        if (gyroMag > FAST_GYRO_CUTOFF) return 0f;
+        float gain = 1.0f;
+        if (gyroMag > stillGyroRad) {
+            float t = (gyroMag - stillGyroRad) / (FAST_GYRO_CUTOFF - stillGyroRad);
+            gain = 1.0f - t * (1.0f - MOTION_GAIN_FLOOR);
+        }
 
         // Hard-iron removal + full (or diagonal) soft-iron whitening to a unit sphere.
         float[] b = whiten(mx, my, mz);
@@ -312,13 +337,10 @@ public final class Cv10KitMagYawFuser {
         // controller's estimated yaw drifted +delta while the physical heading held, the field
         // appears rotated +delta (R_est = Ry(delta)*R_true), so the correction must be -delta.
         // sign (-1 by default) applies that; a wrong convention is fixed on device via setprop.
-        // The reference is slowly re-centered so genuine geographic change is tracked without
-        // the fusion chasing its own correction.
-        float rate = clamp(sign * err * 0.5f, -maxCorrectionRadPerSec, maxCorrectionRadPerSec);
-        refHx += 0.001f * (hx - refHx);
-        refHz += 0.001f * (hz - refHz);
-        float rn = (float) Math.sqrt((double) refHx * refHx + refHz * refHz);
-        if (rn > 1e-6f) { refHx /= rn; refHz /= rn; }
+        // The reference is FIXED: never fold the current reading back into it, otherwise the
+        // accumulated drift is absorbed as the new north and can never be pulled back.
+        // Apply the adaptive motion gain to the error so drift keeps bleeding off during play.
+        float rate = clamp(sign * err * 0.5f * gain, -maxCorrectionRadPerSec, maxCorrectionRadPerSec);
         return rate;
     }
 
