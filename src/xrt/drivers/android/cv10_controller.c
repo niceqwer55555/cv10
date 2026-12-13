@@ -32,9 +32,8 @@
 // 32: per-source aim pitch in degrees.
 #define CV10_AIM_PITCH_REPORT_INDEX 32
 #define CV10_CONTROLLER_REPORT_FLOATS (CV10_AIM_PITCH_REPORT_INDEX + 1)
-// 6DoF kit readHand() extension: 0..9 as before, 10 trigger, 11 grip, 12/13 stick, 14 buttons,
-// 15 touches. Parallax pointer mode (out[4]==2) additionally uses 7=recenter epoch,
-// 8=world-up height correction and 17..19=LED-ring position in the camera frame.
+// 6DoF kit readHand() extension: 0..9 as before, 10 trigger, 11 grip, 12/13 stick,
+// 14 stick click, 15 Home, 16 confirm, 17..19 optical ring position (Parallax layout).
 #define CV10_KIT_REPORT_FLOATS 20
 #define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
@@ -192,13 +191,19 @@ struct cv10_controller
 	bool select;
 	bool menu;
 	bool orientation_valid;
+	bool kit_pointer;
+	float kit_height_m;
+	bool capture_heading;
+	struct xrt_quat pointer_heading;
+	int64_t ring_local_ns;
+	struct xrt_vec3 ring_local;
+	int64_t ring_ns;
+	struct xrt_vec3 ring_position;
+	bool ring_world_tracked;
+	int64_t grip_display_ns, ring_return_ns;
+	struct xrt_vec3 grip_display, ring_return_from;
 	bool phone;
 	bool phone_aims_from_top_edge;
-	// Latest 6DoF kit HID controls. Trigger/grip arrive normalized to 0..1 by the Java tracker
-	// (kitAnalog), the stick is still the vendor SDK's 0..1 value.
-	float kit_trigger, kit_grip, kit_stick_x, kit_stick_y;
-	uint32_t kit_buttons;
-	uint32_t kit_touches;
 	int battery_percent;
 	struct xrt_input samples[CV10_TOTAL_INPUT_COUNT];
 	int mode;
@@ -210,6 +215,8 @@ struct cv10_controller
 	bool timing;
 	struct xrt_system_roles roles;
 	unsigned cf20_index, phone_index;
+	int32_t kit_left_index, kit_right_index;
+	bool has_cf20, has_phone;
 	int32_t secondary_index;
 	bool buttons_only, secondary_requested;
 	xrt_result_t (*static_get_roles)(struct xrt_system_devices *, struct xrt_system_roles *);
@@ -218,25 +225,6 @@ struct cv10_controller
 	float aim_pitch_degrees;
 	bool kit;
 	bool right;
-	// Parallax IMU pointer (type 2): the Java HandPointer reports an orientation relative
-	// to its recentered neutral frame. The native side captures the head's horizontal
-	// heading on recenter and composes it, then estimates the wrist from head + shoulder.
-	bool kit_pointer;
-	bool capture_heading;
-	struct xrt_quat pointer_heading;
-	float kit_height_m;
-	int64_t ring_local_ns;
-	struct xrt_vec3 ring_local;
-	int64_t ring_ns;
-	struct xrt_vec3 ring_position;
-	bool ring_world_tracked;
-	// Last fused grip pose and its wall-clock time. The optical fit and the wrist estimate
-	// disagree by tens of cm; freezing this grip across an optical gap (instead of snapping to
-	// the wrist) is what stops the controller jumping/“moving by itself” when the ring is
-	// briefly lost or a head turn shifts the camera-relative fit. ring_return_* eases the
-	// reacquired grip back from the frozen position.
-	int64_t grip_display_ns, ring_return_ns;
-	struct xrt_vec3 grip_display, ring_return_from;
 };
 
 static bool
@@ -448,82 +436,39 @@ push_cf20_pose_locked(struct cv10_controller *d, const float *quaternion, int64_
 	d->pose_ns = pose_ns;
 }
 
-// Publish the 6DoF kit's Touch-profile controls. Called from both the HID report path and
-// update_inputs(): the out-of-process OpenXR state tracker does not call update_inputs() for
-// controllers, so the report path must keep these inputs in sync itself. ALVR's Quest bindings
-// read these names; the launcher keeps using the Simple select/menu inputs.
+// Publish the 6DoF kit's Touch-profile controls into the sample slots. The Parallax Java
+// tracker already applies the stick deadzone and publishes trigger/grip normalized to 0..1,
+// stick in -1..1, and stick-click/Home/confirm as separate boolean slots (14/15/16).
 static void
-kit_update_inputs_locked(struct cv10_controller *d, bool fresh)
+update_kit_inputs(struct cv10_controller *d, const float *values, int64_t ns)
 {
-	struct xrt_input *in = d->base.inputs;
-	const uint32_t buttons = fresh ? d->kit_buttons : 0;
-	const uint32_t touches = fresh ? d->kit_touches : 0;
-	const bool confirm = (buttons & CV10_KIT_BUTTON_CONFIRM) != 0;
-	const bool back = (buttons & CV10_KIT_BUTTON_BACK) != 0;
-	const bool home = (buttons & CV10_KIT_BUTTON_HOME) != 0;
-	const bool stick_click = (buttons & CV10_KIT_BUTTON_STICK_CLICK) != 0;
-	// 0x22 bit0 (gripTouch) is a grip/contact state, not the trigger: the motion3/motion4 HID
-	// captures keep it high for 34-44% of a normal session. Driving the analog trigger to 1.0
-	// from it therefore pinned ALVR's trigger on. Trust the 0x19 analog travel (normalized in
-	// kitAnalog) and use the real 0x21 bit4 contact for trigger/touch.
-	const bool trigger_contact = (touches & CV10_KIT_TOUCH_TRIGGER) != 0;
-	const float trigger_value = fresh ? fminf(fmaxf(d->kit_trigger, 0.0f), 1.0f) : 0.0f;
-	const float grip_value = fresh ? fminf(fmaxf(d->kit_grip, 0.0f), 1.0f) : 0.0f;
-	const bool trigger = trigger_value > 0.0f || (fresh && trigger_contact);
-	float sx = fresh ? d->kit_stick_x * 2.0f - 1.0f : 0.0f;
-	float sy = fresh ? d->kit_stick_y * 2.0f - 1.0f : 0.0f;
-	// OpenXR requires thumbstick components in [-1, 1]. Clamp first, then apply a radial
-	// deadzone (with rescale so the edge does not jump) to remove the resting offset that
-	// ALVR would otherwise forward straight into SteamVR.
-	sx = fminf(fmaxf(sx, -1.0f), 1.0f);
-	sy = fminf(fmaxf(sy, -1.0f), 1.0f);
-	const float mag = sqrtf(sx * sx + sy * sy);
-	if (mag <= CV10_KIT_STICK_DEADZONE) {
-		sx = 0.0f;
-		sy = 0.0f;
-	} else {
-		const float out_mag =
-		    fminf((mag - CV10_KIT_STICK_DEADZONE) / (1.0f - CV10_KIT_STICK_DEADZONE), 1.0f);
-		sx *= out_mag / mag;
-		sy *= out_mag / mag;
+	struct xrt_input *samples = d->samples;
+	set_scalar_input(&samples[CV10_KIT_TRIGGER_VALUE], values[10], ns);
+	cv10_set_button(&samples[CV10_KIT_TRIGGER_TOUCH], values[10] > 0, ns);
+	set_scalar_input(&samples[CV10_KIT_SQUEEZE_VALUE], values[11], ns);
+	struct xrt_input *stick = &samples[CV10_KIT_THUMBSTICK];
+	if (!stick->active || stick->value.vec2.x != values[12] || stick->value.vec2.y != values[13]) {
+		stick->timestamp = ns;
 	}
-	const bool stick_touch = stick_click || (touches & CV10_KIT_TOUCH_STICK) != 0 ||
-	                         sx * sx + sy * sy > 0.25f * 0.25f;
-	const int64_t ts = d->report_ns;
-
-	in[CV10_KIT_TRIGGER_VALUE].value.vec1.x = trigger_value;
-	in[CV10_KIT_SQUEEZE_VALUE].value.vec1.x = grip_value;
-	in[CV10_KIT_THUMBSTICK].value.vec2 = (struct xrt_vec2){sx, sy};
-
-	const struct
-	{
-		enum cv10_kit_input index;
-		bool value;
-	} booleans[] = {
-	    {CV10_KIT_TRIGGER_TOUCH, trigger || (touches & CV10_KIT_TOUCH_TRIGGER) != 0},
-	    {CV10_KIT_THUMBSTICK_CLICK, stick_click},
-	    {CV10_KIT_THUMBSTICK_TOUCH, stick_touch},
-	    {CV10_KIT_A_CLICK, confirm},
-	    {CV10_KIT_A_TOUCH, confirm || (touches & CV10_KIT_TOUCH_CONFIRM) != 0},
-	    {CV10_KIT_B_CLICK, back},
-	    {CV10_KIT_B_TOUCH, back || (touches & CV10_KIT_TOUCH_BACK) != 0},
-	    {CV10_KIT_X_CLICK, confirm},
-	    {CV10_KIT_X_TOUCH, confirm || (touches & CV10_KIT_TOUCH_CONFIRM) != 0},
-	    {CV10_KIT_Y_CLICK, back},
-	    {CV10_KIT_Y_TOUCH, back || (touches & CV10_KIT_TOUCH_BACK) != 0},
-	    {CV10_KIT_MENU_CLICK, back},
-	    {CV10_KIT_SYSTEM_CLICK, home},
-	    {CV10_KIT_THUMBREST_TOUCH, false},
-	};
-	for (size_t i = 0; i < ARRAY_SIZE(booleans); i++) {
-		in[booleans[i].index].value.boolean = booleans[i].value;
-	}
-	// One pass gives every kit input the same freshness, so an offline hand cannot leave a
-	// stale pressed button behind.
-	for (unsigned i = CV10_KIT_TRIGGER_VALUE; i < CV10_KIT_INPUT_COUNT; i++) {
-		in[i].active = fresh;
-		in[i].timestamp = ts;
-	}
+	stick->value.vec2 = (struct xrt_vec2){values[12], values[13]};
+	stick->active = true;
+	const bool confirm = values[16] != 0;
+	const bool back = values[6] != 0;
+	const bool stick_click = values[14] != 0;
+	cv10_set_button(&samples[CV10_KIT_THUMBSTICK_CLICK], stick_click, ns);
+	cv10_set_button(&samples[CV10_KIT_THUMBSTICK_TOUCH],
+	                stick_click || values[12] * values[12] + values[13] * values[13] > 0.0625f, ns);
+	cv10_set_button(&samples[CV10_KIT_A_CLICK], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_A_TOUCH], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_B_CLICK], back, ns);
+	cv10_set_button(&samples[CV10_KIT_B_TOUCH], back, ns);
+	cv10_set_button(&samples[CV10_KIT_X_CLICK], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_X_TOUCH], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_Y_CLICK], back, ns);
+	cv10_set_button(&samples[CV10_KIT_Y_TOUCH], back, ns);
+	cv10_set_button(&samples[CV10_KIT_MENU_CLICK], back, ns);
+	cv10_set_button(&samples[CV10_KIT_SYSTEM_CLICK], values[15] != 0, ns);
+	cv10_set_button(&samples[CV10_KIT_THUMBREST_TOUCH], false, ns);
 }
 
 
@@ -550,10 +495,7 @@ update_report_with_poses(struct cv10_controller *d,
 		d->secondary_requested = false;
 		d->select = false;
 		d->menu = false;
-		d->kit_trigger = d->kit_grip = 0.0f;
-		d->kit_stick_x = d->kit_stick_y = 0.5f;
-		d->kit_buttons = 0;
-		d->kit_touches = 0;
+		d->menu = false;
 	} else {
 		const bool phone = d->phone;
 		// Touch and button events can arrive between two orientation callbacks.
@@ -568,28 +510,19 @@ update_report_with_poses(struct cv10_controller *d,
 			update_touch_profile(d, values, input_ns);
 			d->aim_pitch_degrees = values[CV10_AIM_PITCH_REPORT_INDEX];
 		} else {
-			// readHand() extension: trigger/grip/stick/buttons behind the original ten floats.
-			d->kit_trigger = values[10];
-			d->kit_grip = values[11];
-			d->kit_stick_x = values[12];
-			d->kit_stick_y = values[13];
-			d->kit_buttons = (uint32_t)values[14];
-			d->kit_touches = (uint32_t)values[15];
+			update_kit_inputs(d, values, input_ns);
 		}
 		const float yaw = (!d->kit && !phone) ? values[8] : 0.0f;
 		const bool fixed_position = !d->kit && !phone && values[9] != 0;
 		const uint16_t link_epoch = (!d->kit && !phone) ? (uint16_t)values[13] : 0;
-		// Kit field 4: 0 unavailable, 1 optical pose, 2 IMU aiming with an estimated wrist.
-		// In pointer reports slot 7 is the recenter epoch and slot 8 the world-up height
-		// correction in metres; in non-pointer kit reports 7..9 remain the world position.
+		// Kit field 4: 0 unavailable, 1 optical pose, 2 IMU pointer with optional optical ring.
 		const bool pointer = d->kit && values[4] == 2;
-		d->kit_height_m =
-		    pointer && isfinite(values[8]) && fabsf(values[8]) <= 0.20f ? values[8] : 0.0f;
+		// In pointer reports slot 8 carries the signed world-up correction, in metres.
+		d->kit_height_m = pointer && isfinite(values[8]) && fabsf(values[8]) <= 0.20f ? values[8] : 0.0f;
 		const uint16_t home_epoch = pointer ? (uint16_t)values[7] : !d->kit ? (uint16_t)values[14] : 0;
 		const bool moved_origin = fixed_position &&
 		    (d->fixed_origin.x != values[10] || d->fixed_origin.y != values[11] || d->fixed_origin.z != values[12]);
-		const bool reset_pose = d->kit_pointer != pointer || d->cf20_yaw != yaw ||
-		                        d->fixed_position != fixed_position || moved_origin ||
+		const bool reset_pose = d->kit_pointer != pointer || d->cf20_yaw != yaw || d->fixed_position != fixed_position || moved_origin ||
 		                        d->link_epoch != link_epoch || d->home_epoch != home_epoch;
 		if (reset_pose) {
 			clear_pose_history_locked(d);
@@ -635,17 +568,7 @@ update_report_with_poses(struct cv10_controller *d,
 			                          XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 			                          XRT_SPACE_RELATION_POSITION_VALID_BIT;
 			if (pointer) {
-				// A fresh (or newly recentered) pointer must capture the head heading so the
-				// relative IMU orientation is anchored to the real world yaw. Do this on the
-				// first pose after a reset (pose_ns==0), when the head pose is about to be
-				// sampled in place_kit_pointer(), rather than in reset_pose() where the head
-				// pose may still be stale. This also keeps a still hand from being re-anchored
-				// on every report, which read as the controller drifting by itself.
 				if (d->pose_ns == 0) d->capture_heading = true;
-				// The relative IMU orientation is valid, but the wrist position is not in
-				// this report: slots 7..9 carry epoch/height, not a world position. Clear the
-				// position validity so place_kit_pointer() can estimate it from the head at
-				// query time instead of publishing a bogus position near the origin.
 				relation.relation_flags &= ~XRT_SPACE_RELATION_POSITION_VALID_BIT;
 			} else if (d->kit) {
 				relation.pose.position = (struct xrt_vec3){values[7], values[8], values[9]};
@@ -695,7 +618,11 @@ update_report_with_poses(struct cv10_controller *d,
 			d->base.inputs[CV10_PHONE_ALVR_GRIP].timestamp = d->pose_ns;
 		}
 		if (d->kit) {
-			kit_update_inputs_locked(d, report_fresh);
+			for (unsigned i = CV10_KIT_TRIGGER_VALUE; i < CV10_KIT_INPUT_COUNT; i++) {
+				d->base.inputs[i].active = report_fresh && d->samples[i].active;
+				d->base.inputs[i].timestamp = d->samples[i].timestamp;
+				d->base.inputs[i].value = d->samples[i].value;
+			}
 		}
 	}
 	os_thread_helper_unlock(&d->worker);
@@ -707,9 +634,7 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 	update_report_with_poses(d, timestamp, pose_ns, values, NULL, NULL, 0);
 }
 
-// The HID poller can outlive the HMD during teardown. Only copy the camera-local ring
-// observation here; converting it to world space happens under the controller lock in
-// resolve_ring_locked() so we never touch a destroyed head device from this thread.
+// The poller can outlive the HMD during teardown. Only copy the local observation here.
 static void
 kit_ring_sample(struct cv10_controller *d, int64_t sample_ns, const float *values)
 {
@@ -722,6 +647,33 @@ kit_ring_sample(struct cv10_controller *d, int64_t sample_ns, const float *value
 	os_thread_helper_unlock(&d->worker);
 }
 
+// Called under the controller lock during an active pose query. Resolve once at exposure time.
+static bool
+kit_reference_tracked(struct cv10_controller *d, const struct xrt_space_relation *head)
+{
+	// A measured grip in cinema mode only needs a tracked rotation about the fixed eye point.
+	if (cv10_fixed_view(d->head))
+		return (head->relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT) &&
+		       (head->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
+	return (head->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+}
+
+static void
+resolve_ring_locked(struct cv10_controller *d)
+{
+	int64_t ns = d->ring_local_ns;
+	if (ns <= d->ring_ns || !report_is_fresh(ns)) return;
+	struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
+	if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, ns, &head) != XRT_SUCCESS ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) return;
+	math_quat_rotate_vec3(&head.pose.orientation, &d->ring_local, &d->ring_position);
+	math_vec3_accum(&head.pose.position, &d->ring_position);
+	d->ring_world_tracked = kit_reference_tracked(d, &head);
+	d->ring_ns = ns;
+}
+
+
 static void
 kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 {
@@ -729,14 +681,13 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 	if (clear_exception(env) || !cls) return;
 	jmethodID read = (*env)->GetStaticMethodID(env, cls, "readHand", "(Z[F[J)J");
 	if (!read) return;
-	// 0..9: quat, tracked flag, Simple select/menu, position. 10..15: trigger, grip,
-	// stick X/Y, button mask, touch mask (see Cv10KitTrackingService.readHand).
+	// 0..9: quat, tracked/type flag, Simple select/menu, position or epoch/height.
+	// 10..16: trigger, grip, stick X/Y, stick click, Home, confirm. 17..19: optical ring.
 	jfloatArray buffer = (*env)->NewFloatArray(env, CV10_KIT_REPORT_FLOATS);
 	if (!buffer) return;
-	// pose_time[0] = hand report time; pose_time[1] = optical ring exposure time (0 = none).
 	jlongArray pose_time = (*env)->NewLongArray(env, 2);
-	if (!pose_time) return;
 	int64_t last_ring = 0;
+	if (!pose_time) return;
 	while (os_thread_helper_is_running(&d->worker)) {
 		int64_t java_timestamp = (*env)->CallStaticLongMethod(env, cls, read, (jboolean)d->right, buffer, pose_time);
 		if (clear_exception(env)) break;
@@ -748,7 +699,7 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 		int64_t timestamp = java_timestamp > 0 ? os_monotonic_get_ns() : 0;
 		if (timestamp > 0) {
 			float values[CV10_KIT_REPORT_FLOATS];
-			jlong times[2] = {0, 0};
+			jlong times[2];
 			(*env)->GetFloatArrayRegion(env, buffer, 0, CV10_KIT_REPORT_FLOATS, values);
 			if (clear_exception(env)) break;
 			(*env)->GetLongArrayRegion(env, pose_time, 0, 2, times);
@@ -756,8 +707,8 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 			int64_t native_pose_ns = report_is_fresh((int64_t)times[0]) ? (int64_t)times[0] : timestamp;
 			update_report(d, timestamp, native_pose_ns, values);
 			if (times[1] > last_ring) {
-				kit_ring_sample(d, (int64_t)times[1], values);
-				last_ring = (int64_t)times[1];
+				kit_ring_sample(d, times[1], values);
+				last_ring = times[1];
 			}
 		} else {
 			update_report(d, 0, 0, NULL);
@@ -914,7 +865,7 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_AIM].timestamp = d->pose_ns;
 	xdev->inputs[CV10_MODEL].active = (d->kit || d->phone) ? tracked : fresh;
 	xdev->inputs[CV10_MODEL].timestamp = d->pose_ns;
-	if (!d->kit) {
+	{
 		const unsigned end = xdev->input_count;
 		for (unsigned i = CV10_PAD_CLICK; i < end; ++i) {
 			const struct xrt_input *value = &d->samples[i];
@@ -927,9 +878,6 @@ controller_update_inputs(struct xrt_device *xdev)
 		xdev->inputs[CV10_PHONE_ALVR_GRIP].active = tracked;
 		xdev->inputs[CV10_PHONE_ALVR_GRIP].timestamp = d->pose_ns;
 	}
-	if (d->kit) {
-		kit_update_inputs_locked(d, fresh);
-	}
 	os_thread_helper_unlock(&d->worker);
 	return XRT_SUCCESS;
 }
@@ -938,51 +886,19 @@ static void
 kit_apply_component(const struct xrt_pose *device, bool right, float x, float y, float z, float pitch,
                     struct xrt_pose *out);
 
-// A ring fix is only trustworthy for position tracking while the head it was resolved
-// against is itself position-tracked. (The upstream branch also accepts a tracked rotation
-// in cinema/fixed-view mode; this build has no cinema flag, so head position tracking is the
-// equivalent criterion.)
-static bool
-kit_reference_tracked(const struct xrt_space_relation *head)
-{
-	return (head->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
-}
-
-// Resolve the camera-local LED ring into the head-anchored room frame. Called under the
-// controller lock during an active pose query, so the head device is guaranteed alive.
-static void
-resolve_ring_locked(struct cv10_controller *d)
-{
-	int64_t ns = d->ring_local_ns;
-	if (ns <= d->ring_ns || !report_is_fresh(ns) || d->head == NULL) return;
-	struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
-	if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, ns, &head) != XRT_SUCCESS ||
-	    !(head.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) ||
-	    !(head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) return;
-	math_quat_rotate_vec3(&head.pose.orientation, &d->ring_local, &d->ring_position);
-	math_vec3_accum(&head.pose.position, &d->ring_position);
-	d->ring_world_tracked = kit_reference_tracked(&head);
-	d->ring_ns = ns;
-}
-
-// Keep IMU aiming independent of optical acquisition and loss. The wrist estimate and the
-// optical ring target disagree by tens of cm; the transitions below (ring-frame conversion,
-// snap, gap freeze and reacquisition ease) are what stop the controller jumping or "moving
-// by itself" when the ring is briefly lost or a head turn shifts the camera-relative fit.
+// Keep IMU aiming independent of optical acquisition and loss.
 static void
 place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_relation *out)
 {
-	struct xrt_device *head = d->head;
-	struct xrt_space_relation head_rel = XRT_SPACE_RELATION_ZERO;
-	if (head == NULL ||
-	    xrt_device_get_tracked_pose(head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head_rel) != XRT_SUCCESS ||
-	    !(head_rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT)) {
+	struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
+	if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head) != XRT_SUCCESS ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT)) {
 		out->relation_flags = 0;
 		return;
 	}
 	const struct xrt_vec3 up = {0, 1, 0}, forward = {0, 0, -1};
 	struct xrt_vec3 gaze;
-	math_quat_rotate_vec3(&head_rel.pose.orientation, &forward, &gaze);
+	math_quat_rotate_vec3(&head.pose.orientation, &forward, &gaze);
 	if (d->capture_heading) {
 		math_quat_from_angle_vector(atan2f(-gaze.x, -gaze.z), &up, &d->pointer_heading);
 		d->capture_heading = false;
@@ -994,19 +910,20 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 	struct xrt_vec3 wrist, arm;
 	math_quat_rotate_vec3(&d->pointer_heading, &shoulder, &wrist);
 	math_quat_rotate_vec3(&out->pose.orientation, &reach, &arm);
-	out->pose.position = head_rel.pose.position;
+	out->pose.position = head.pose.position;
 	math_vec3_accum(&wrist, &out->pose.position);
 	math_vec3_accum(&arm, &out->pose.position);
 	const struct xrt_vec3 wrist_pos = out->pose.position;
 	out->relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
 	                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
-	                      (head_rel.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
+	                      (head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
 	int64_t previous_ring_ns = d->ring_ns;
 	resolve_ring_locked(d);
 	if (d->ring_ns != previous_ring_ns && d->ring_ns) {
-		// The optical fit reports the LED-ring origin, while the wrist estimate below is
-		// already in the grip frame. Convert the ring target with the OEM openxr_grip
-		// component so the blend does not swing between two frames (height offset + flicker).
+		// Runtime baseline: the optical fit reports the LED-ring origin, while the
+		// wrist estimate below is already in the grip frame. Convert the ring
+		// target with the official openxr_grip component so the blend does not
+		// swing between two frames (visible as height offset plus flicker).
 		struct xrt_pose ring_pose = {.position = d->ring_position, .orientation = out->pose.orientation};
 		struct xrt_pose grip_pose;
 		kit_apply_component(&ring_pose, d->right, 0.007f, -0.00182941f, 0.1019482f, 0.3595380f,
@@ -1022,21 +939,21 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 		d->ring_return_from = d->grip_display;
 	}
 	if (d->ring_ns && age >= 0 && age < 360 * U_TIME_1MS_IN_NS) {
-		// Snap to the ring target inside the window; the grip-display smoothing and
-		// ring-return ease below handle transitions. Age-scaled partial blending
-		// oscillated with the irregular optical cadence (flicker).
+		// Snap to the ring target inside the window; the grip-display smoothing
+		// and ring-return ease below handle transitions. Age-scaled partial
+		// blending oscillated with the irregular optical cadence (flicker).
 		const float blend = 1.0f;
 		struct xrt_vec3 *pos = &out->pose.position;
 		pos->x += blend * (d->ring_position.x - pos->x);
 		pos->y += blend * (d->ring_position.y - pos->y);
 		pos->z += blend * (d->ring_position.z - pos->z);
-		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked && kit_reference_tracked(&head_rel))
+		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked && kit_reference_tracked(d, &head))
 			out->relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
 	} else if (d->ring_ns && d->grip_display_ns && age >= 360 * U_TIME_1MS_IN_NS) {
-		// Optical gap: hold the last fused grip instead of swinging to the wrist estimate
-		// (the two targets disagree by tens of cm, which read as flicker). Velocity
-		// extrapolation amplified fit noise into jumps, so gaps freeze briefly and fade
-		// only after a long loss.
+		// Optical gap: hold the last fused grip instead of swinging to the
+		// wrist estimate (the two targets disagree by tens of cm, which read
+		// as flicker). Velocity extrapolation amplified fit noise into jumps,
+		// so gaps freeze position briefly and fade only after a long loss.
 		struct xrt_vec3 *pos = &out->pose.position;
 		if (age < 2000 * U_TIME_1MS_IN_NS) {
 			*pos = d->grip_display;
@@ -1076,9 +993,11 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 	}
 	d->grip_display = out->pose.position;
 	d->grip_display_ns = now;
-	// World-up height correction once, after optical/estimated blending.
+	// Apply once, after optical/estimated blending and before deriving the aim origin.
+	// A controller-local or camera-local offset would change direction with pitch.
 	out->pose.position.y += d->kit_height_m;
 }
+
 
 static void
 get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_pose *pose)
@@ -1117,9 +1036,6 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 		out->pose.orientation.w = 1;
 		return;
 	}
-	// IMU pointer: compose the relative orientation with the captured head heading and
-	// synthesize the wrist position. Optical mode (kit_pointer=false) keeps its measured
-	// position from the history and falls through unchanged.
 	if (d->kit_pointer) place_kit_pointer(d, at_ns, out);
 	pose->aim_orientation = out->pose.orientation;
 	pose->aim_angular_velocity = out->angular_velocity;
@@ -1197,9 +1113,7 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		*out = pose.grip;
 		if (!model && !alvr_grip && d->kit && !d->kit_pointer && name == XRT_INPUT_SIMPLE_GRIP_POSE) {
 			// Model space stays at the tracked LED-ring origin; only the grip moves back
-			// into the hand. In pointer mode the wrist estimate is already in the grip
-			// frame (place_kit_pointer), so applying the OEM grip offset again would
-			// shift the controller away from the hand.
+			// into the hand.
 			const struct xrt_pose device = out->pose;
 			kit_apply_component(&device, d->right, 0.007f, -0.00182941f, 0.1019482f, 0.3595380f,
 			                    &out->pose); // openxr_grip: 20.6 deg
@@ -1217,7 +1131,7 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 			if (pose.aim_velocity_valid) out->relation_flags |= XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
 		}
 		if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
-			if (d->kit) {
+			if (d->kit && !d->kit_pointer) {
 				// Aim from the hand, not from the LED-ring tip: the launcher draws the
 				// pointing ray from this pose, and a tip origin plus the PC render model's
 				// -39.4 deg openxr_aim pitch made the ray leave ~10 cm in front of and below
@@ -1229,7 +1143,8 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 				                    0.0f, &out->pose);
 			} else {
 				out->pose.orientation = pose.aim_orientation;
-				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
+				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone,
+				                          d->phone_aims_from_top_edge, d->aim_pitch_degrees);
 			}
 		}
 	} else if (d->kit) {
@@ -1276,10 +1191,11 @@ controller_destroy(struct xrt_device *xdev)
 }
 
 static struct xrt_device *
-controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, bool right, bool phone, bool buttons_only)
+controller_create(bool kit, struct xrt_device *head, bool right, bool phone, bool buttons_only)
 {
-	const bool cf20 = head != NULL && !phone;
-	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_KIT_INPUT_COUNT;
+	struct xrt_tracking_origin *origin = head->tracking_origin;
+	const bool cf20 = !kit && !phone;
+	unsigned input_count = !kit ? CV10_TOTAL_INPUT_COUNT : CV10_KIT_INPUT_COUNT;
 	struct cv10_controller *d =
 	    U_DEVICE_ALLOCATE(struct cv10_controller, origin ? 0 : U_DEVICE_ALLOC_TRACKING_NONE, input_count, 0);
 	if (d == NULL) {
@@ -1288,7 +1204,7 @@ controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, b
 	d->head = head;
 	d->phone = phone;
 	d->buttons_only = buttons_only;
-	d->kit = head == NULL;
+	d->kit = kit;
 	d->timing = !d->kit && !buttons_only && debug_get_log_option_cv10_hand_timing() <= U_LOGGING_DEBUG;
 	d->right = right;
 	struct xrt_device *xdev = &d->base;
@@ -1368,66 +1284,213 @@ controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, b
 	return xdev;
 }
 
+/* Device kinds matching Cv10ControllerRoles.DEVICE_*; -1 stored means automatic. */
+enum
+{
+	CV10_DEV_NONE = 0,
+	CV10_DEV_PHONE = 1,
+	CV10_DEV_CF20 = 2,
+	CV10_DEV_KIT = 3,
+	CV10_DEV_LEGACY = -2, /* desired sentinel: legacy CF20/phone dynamic assignment */
+};
+
+static bool
+query_hand_devices(int stored[2], int effective[2])
+{
+	JavaVM *vm = (JavaVM *)android_globals_get_vm();
+	jobject context = android_globals_get_context();
+	if (!vm || !context) return false;
+	JNIEnv *env = NULL;
+	bool attached = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED;
+	if (attached && (*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return false;
+	bool ok = false;
+	if (env && (*env)->PushLocalFrame(env, 16) == JNI_OK) {
+		jclass cls = cv10_load_java_class(env, context,
+		                                  "org.freedesktop.monado.auxiliary.Cv10ControllerRoles");
+		if (!clear_exception(env) && cls) {
+			jmethodID method = (*env)->GetStaticMethodID(env, cls, "handDeviceSelection",
+			                                             "(Landroid/content/Context;)[I");
+			if (method) {
+				jintArray selection = (*env)->CallStaticObjectMethod(env, cls, method, context);
+				if (!clear_exception(env) && selection) {
+					jint values[4];
+					(*env)->GetIntArrayRegion(env, selection, 0, 4, values);
+					if (!clear_exception(env)) {
+						stored[0] = values[0];
+						stored[1] = values[1];
+						effective[0] = values[2];
+						effective[1] = values[3];
+						ok = true;
+					}
+				}
+			}
+		}
+		(*env)->PopLocalFrame(env, NULL);
+	}
+	if (env) clear_exception(env);
+	if (attached) (*vm)->DetachCurrentThread(vm);
+	return ok;
+}
+
 static xrt_result_t
 controller_roles(struct xrt_system_devices *xsysd, struct xrt_system_roles *out)
 {
-	struct cv10_controller *cf = NULL;
+	struct cv10_controller *anchor = NULL;
 	for (unsigned i = 0; i < xsysd->static_xdev_count; ++i) {
-		if (xsysd->static_xdevs[i]->name == XRT_DEVICE_HUAWEI_CONTROLLER) {
-			cf = (struct cv10_controller *)xsysd->static_xdevs[i];
+		struct cv10_controller *d = (struct cv10_controller *)xsysd->static_xdevs[i];
+		if (xsysd->static_xdevs[i]->update_inputs == controller_update_inputs &&
+		    d->static_get_roles != NULL) {
+			anchor = d;
 			break;
 		}
 	}
-	if (cf == NULL) return XRT_ERROR_DEVICE_CREATION_FAILED;
-	xrt_result_t result = cf->static_get_roles(xsysd, out);
+	if (anchor == NULL) return XRT_ERROR_DEVICE_CREATION_FAILED;
+	xrt_result_t result = anchor->static_get_roles(xsysd, out);
 	if (result != XRT_SUCCESS) return result;
 
-	struct cv10_controller *phone = (struct cv10_controller *)xsysd->static_xdevs[cf->phone_index];
-	// Always take the locks in source order. Workers only take their own lock.
-	os_thread_helper_lock(&cf->worker);
-	os_thread_helper_lock(&phone->worker);
-	bool cf_ready = report_is_fresh(cf->report_ns);
-	bool phone_ready = report_is_fresh(phone->report_ns);
-	bool swap = cf->mode == 2;
-	int32_t left = -1, right = -1;
+	/* Per-hand device picks from the main menu, queried before taking locks
+	 * so a menu change (or a pad swap) applies on the next roles revision. */
+	int stored[2] = {-1, -1}, effective[2] = {0, 0};
+	bool have_selection = query_hand_devices(stored, effective);
+	bool kit_connected = have_selection && cv10_kit_connected();
+	int desired[2];
+	for (int side = 0; side < 2; side++) {
+		if (!have_selection) {
+			desired[side] = CV10_DEV_LEGACY;
+		} else if (stored[side] != -1) {
+			desired[side] = stored[side];
+		} else if (kit_connected) {
+			desired[side] = CV10_DEV_KIT;
+		} else {
+			desired[side] = CV10_DEV_LEGACY;
+		}
+	}
+
+	struct cv10_controller *cf = anchor->has_cf20
+	                                 ? (struct cv10_controller *)xsysd->static_xdevs[anchor->cf20_index]
+	                                 : NULL;
+	struct cv10_controller *phone = anchor->has_phone
+	                                    ? (struct cv10_controller *)xsysd->static_xdevs[anchor->phone_index]
+	                                    : NULL;
+	struct cv10_controller *kit_left = anchor->kit_left_index >= 0
+	                                       ? (struct cv10_controller *)xsysd->static_xdevs[anchor->kit_left_index]
+	                                       : NULL;
+	struct cv10_controller *kit_right = anchor->kit_right_index >= 0
+	                                        ? (struct cv10_controller *)xsysd->static_xdevs[anchor->kit_right_index]
+	                                        : NULL;
+
+	/* Always take the locks in source order. Workers only take their own lock. */
+	struct cv10_controller *locked[4];
+	unsigned locked_count = 0;
+	{
+		struct cv10_controller *candidates[4] = {cf, phone, kit_left, kit_right};
+		int32_t indices[4] = {anchor->has_cf20 ? (int32_t)anchor->cf20_index : -1,
+		                      anchor->has_phone ? (int32_t)anchor->phone_index : -1,
+		                      anchor->kit_left_index, anchor->kit_right_index};
+		for (int a = 0; a < 4; a++) {
+			int best = -1;
+			for (int k = 0; k < 4; k++) {
+				if (candidates[k] && (best < 0 || indices[k] < indices[best])) best = k;
+			}
+			if (best < 0) break;
+			os_thread_helper_lock(&candidates[best]->worker);
+			locked[locked_count++] = candidates[best];
+			candidates[best] = NULL;
+		}
+	}
+
+	bool cf_ready = cf && report_is_fresh(cf->report_ns);
+	bool phone_ready = phone && report_is_fresh(phone->report_ns);
+	bool kit_left_ready = kit_left && report_is_fresh(kit_left->report_ns);
+	bool kit_right_ready = kit_right && report_is_fresh(kit_right->report_ns);
+	bool swap = cf && cf->mode == 2;
+
+	/* Legacy dynamic assignment (CF20 + phone only), preserved verbatim for
+	 * automatic hands and as the fallback when a wanted device is absent. */
+	int32_t legacy_left = -1, legacy_right = -1;
 	if (cf_ready) {
-		if (swap) left = (int32_t)cf->cf20_index;
-		else right = (int32_t)cf->cf20_index;
+		if (swap) legacy_left = (int32_t)anchor->cf20_index;
+		else legacy_right = (int32_t)anchor->cf20_index;
 	}
 	if (phone_ready) {
-		if (right < 0) right = (int32_t)cf->phone_index;
-		else left = (int32_t)cf->phone_index;
+		if (legacy_right < 0) legacy_right = (int32_t)anchor->phone_index;
+		else legacy_left = (int32_t)anchor->phone_index;
 	}
-	if (left < 0 && phone_ready && phone->secondary_requested) left = cf->secondary_index;
-	if (left != cf->roles.left || right != cf->roles.right) {
-		cf->roles.generation_id++;
-		cf->roles.left = left;
-		cf->roles.right = right;
-		bool cf_right = !swap;
-		bool phone_right = right == (int32_t)cf->phone_index;
-		if (cf->right != cf_right) {
-			cf->right = cf_right;
-			clear_pose_history_locked(cf);
+
+	int32_t picked[2] = {-1, -1};
+	for (int side = 0; side < 2; side++) {
+		int32_t kit_side = side == 0 ? (kit_left_ready ? anchor->kit_left_index : -1)
+		                             : (kit_right_ready ? anchor->kit_right_index : -1);
+		int32_t candidate = -1;
+		if (desired[side] == CV10_DEV_LEGACY) {
+			candidate = side == 0 ? legacy_left : legacy_right;
+		} else if (desired[side] == CV10_DEV_PHONE) {
+			candidate = phone_ready ? (int32_t)anchor->phone_index : -1;
+		} else if (desired[side] == CV10_DEV_CF20) {
+			candidate = cf_ready ? (int32_t)anchor->cf20_index : -1;
+		} else if (desired[side] == CV10_DEV_KIT) {
+			candidate = kit_side;
 		}
-		if (phone_ready && phone->right != phone_right) {
-			phone->right = phone_right;
-			clear_pose_history_locked(phone);
+		if (candidate >= 0 && (candidate == picked[0] || candidate == picked[1])) candidate = -1;
+		if (candidate < 0 && desired[side] != CV10_DEV_NONE) {
+			int32_t fallbacks[4] = {side == 0 ? legacy_left : legacy_right, kit_side,
+			                        phone_ready ? (int32_t)anchor->phone_index : -1,
+			                        cf_ready ? (int32_t)anchor->cf20_index : -1};
+			for (int f = 0; f < 4; f++) {
+				int32_t c = fallbacks[f];
+				if (c >= 0 && c != picked[0] && c != picked[1]) {
+					candidate = c;
+					break;
+				}
+			}
+		}
+		picked[side] = candidate;
+	}
+	int32_t left = picked[0], right = picked[1];
+
+	if (left < 0 && phone && phone_ready && phone->secondary_requested) {
+		left = anchor->secondary_index;
+	}
+	if (left != anchor->roles.left || right != anchor->roles.right) {
+		anchor->roles.generation_id++;
+		anchor->roles.left = left;
+		anchor->roles.right = right;
+		if (cf) {
+			/* Kit devices keep the physical side they were created with;
+			 * CF20/phone flip to the hand they now serve. */
+			bool cf_right = right == (int32_t)anchor->cf20_index;
+			if (left == (int32_t)anchor->cf20_index) cf_right = false;
+			if (right != (int32_t)anchor->cf20_index && left != (int32_t)anchor->cf20_index) {
+				cf_right = !swap;
+			}
+			if (cf->right != cf_right) {
+				cf->right = cf_right;
+				clear_pose_history_locked(cf);
+			}
+		}
+		if (phone && phone_ready) {
+			bool phone_right = anchor->has_phone && right == (int32_t)anchor->phone_index;
+			if (phone->right != phone_right) {
+				phone->right = phone_right;
+				clear_pose_history_locked(phone);
+			}
 		}
 	}
 	out->left = left;
 	out->right = right;
-	out->generation_id = cf->roles.generation_id;
-	os_thread_helper_unlock(&phone->worker);
-	os_thread_helper_unlock(&cf->worker);
+	out->generation_id = anchor->roles.generation_id;
+	while (locked_count > 0) {
+		os_thread_helper_unlock(&locked[--locked_count]->worker);
+	}
 	return XRT_SUCCESS;
 }
 
 void
 cv10_install_controller_roles(struct xrt_system_devices *xsysd)
 {
-	struct cv10_controller *cf = NULL, *phone = NULL;
+	struct cv10_controller *cf = NULL, *phone = NULL, *kit_left = NULL, *kit_right = NULL;
 	unsigned cf_index = 0, phone_index = 0;
-	int32_t secondary_index = -1;
+	int32_t kit_left_index = -1, kit_right_index = -1, secondary_index = -1;
 	for (unsigned i = 0; i < xsysd->static_xdev_count; ++i) {
 		struct xrt_device *xdev = xsysd->static_xdevs[i];
 		if (xdev->update_inputs != controller_update_inputs) continue;
@@ -1440,40 +1503,46 @@ cv10_install_controller_roles(struct xrt_system_devices *xsysd)
 		} else if (d->phone) {
 			phone = d;
 			phone_index = i;
+		} else if (d->kit) {
+			if (d->right) {
+				kit_right = d;
+				kit_right_index = (int32_t)i;
+			} else {
+				kit_left = d;
+				kit_left_index = (int32_t)i;
+			}
 		}
 	}
-	if (cf == NULL || phone == NULL) return;
-	cf->roles = (struct xrt_system_roles)XRT_SYSTEM_ROLES_INIT;
-	cf->roles.generation_id = 1;
-	cf->cf20_index = cf_index;
-	cf->phone_index = phone_index;
-	cf->secondary_index = secondary_index;
-	cf->static_get_roles = xsysd->get_roles;
+	struct cv10_controller *anchor = cf ? cf : phone ? phone : kit_left ? kit_left : kit_right;
+	if (anchor == NULL) return;
+	anchor->roles = (struct xrt_system_roles)XRT_SYSTEM_ROLES_INIT;
+	anchor->roles.generation_id = 1;
+	anchor->has_cf20 = cf != NULL;
+	anchor->cf20_index = cf_index;
+	anchor->has_phone = phone != NULL;
+	anchor->phone_index = phone_index;
+	anchor->kit_left_index = kit_left_index;
+	anchor->kit_right_index = kit_right_index;
+	anchor->secondary_index = secondary_index;
+	anchor->static_get_roles = xsysd->get_roles;
 	xsysd->get_roles = controller_roles;
 }
 
 struct xrt_device *
 cv10_controller_create(struct xrt_device *head, bool phone)
 {
-	return controller_create(head->tracking_origin, head, !phone, phone, false);
+	return controller_create(false, head, !phone, phone, false);
 }
 
 struct xrt_device *
-cv10_kit_controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, bool right)
+cv10_kit_controller_create(struct xrt_device *head, bool right)
 {
-	// Keep head=NULL in controller_create() so the kit flag and kit input layout are
-	// preserved; only attach the head pointer afterwards so the IMU pointer can anchor
-	// its heading to the live head pose (place_kit_pointer).
-	struct xrt_device *xdev = controller_create(origin, NULL, right, false, false);
-	if (xdev != NULL && head != NULL) {
-		((struct cv10_controller *)xdev)->head = head;
-	}
-	return xdev;
+	return controller_create(true, head, right, false, false);
 }
 
 
 struct xrt_device *
 cv10_phone_buttons_create(struct xrt_device *head)
 {
-	return controller_create(head->tracking_origin, head, false, true, true);
+	return controller_create(false, head, false, true, true);
 }

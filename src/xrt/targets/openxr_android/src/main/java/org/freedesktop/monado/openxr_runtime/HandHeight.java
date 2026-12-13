@@ -18,6 +18,8 @@ final class HandHeight {
     static void load(Context context) {
         PlaneSetup.init(context);
         cm = clamp(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, 0));
+        ParallaxRuntimePose.trimQuarters = clamp(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getInt("screen_roll_quarters",0));
     }
 
     private static int clamp(int value) {
@@ -46,7 +48,7 @@ final class HandHeight {
         Runnable refresh = () -> {
             int current = cm;
             String label = current == 0 ? "0 厘米" : (current < 0 ? "下调 " : "上调 ") + Math.abs(current) + " 厘米";
-            value.setText("手柄高度校准　" + label);
+            value.setText("手动高度微调　" + label);
             for (int i = 0; i < steps.length; i++) {
                 int target = steps[i] == 0 ? 0 : current + steps[i];
                 row.getChildAt(i).setEnabled(target != current && Math.abs(target) <= LIMIT);
@@ -64,6 +66,39 @@ final class HandHeight {
             row.addView(button, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         }
         refresh.run();
-        PlaneSetup.addButton(content);
+        PlaneSetup.addButtons(content);
+        addRollControls(content);
+    }
+
+    private static void addRollControls(LinearLayout content) {
+        Context context=content.getContext();
+        TextView status=new TextView(context);
+        status.setTextSize(18);
+        content.addView(status);
+        TextView help=new TextView(context);
+        help.setText("仅空间模式使用此微调。自动调平后画面仍有一侧偏低时，点对应的抬高按钮，每次 0.25°。");
+        content.addView(help);
+        LinearLayout row=new LinearLayout(context);
+        content.addView(row,LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);
+        Runnable refresh=()->{
+            int n=ParallaxRuntimePose.trimQuarters;
+            status.setText(String.format(java.util.Locale.ROOT,"画面水平微调　%s%.2f°",
+                    n==0 ? "" : n>0 ? "左侧抬高 " : "右侧抬高 ",Math.abs(n)*.25));
+            row.getChildAt(0).setEnabled(n<20);
+            row.getChildAt(1).setEnabled(n!=0);
+            row.getChildAt(2).setEnabled(n> -20);
+        };
+        for (int step:new int[]{1,0,-1}) {
+            Button b=new Button(context);
+            b.setText(step>0 ? "抬高左侧" : step<0 ? "抬高右侧" : "微调归零");
+            b.setOnClickListener(v->{
+                int n=step==0 ? 0 : clamp(ParallaxRuntimePose.trimQuarters+step);
+                ParallaxRuntimePose.trimQuarters=n;
+                context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putInt("screen_roll_quarters",n).apply();
+                refresh.run();
+            });
+            row.addView(b,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+        }
+        refresh.run();
     }
 }

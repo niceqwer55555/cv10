@@ -70,8 +70,6 @@ final class HandPointer {
         }
         Rotation relative = sensor.multiply(neutral.inverse()).normalized();
         // Filter only the displayed ray. Keep integration, bias and recenter independent.
-        // A still controller's gyro noise otherwise feeds straight into the published yaw and
-        // reads as the controller slowly turning/moving by itself.
         if (displayed != null && speed2 < .25 * .25) {
             double motion = Math.min(1, displayed.errorDegrees(relative) / .45);
             double weight = 1 - Math.exp(-dt / .052) * (1 - motion * motion);

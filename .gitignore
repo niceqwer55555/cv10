@@ -78,6 +78,12 @@ src/xrt/drivers/arduino/device/*.bin
 .gradle/
 /local.properties
 .idea/*
+# .idea/caches
+# .idea/libraries
+# .idea/modules.xml
+# .idea/workspace.xml
+# .idea/navEditor.xml
+# .idea/assetWizardSettings.xml
 .externalNativeBuild
 .cxx
 .settings
@@ -88,8 +94,8 @@ src/xrt/drivers/arduino/device/*.bin
 # Ignore Sourcetrail things
 *.srctrlbm
 *.srctrldb
-*.srctrprj
-.idea/*
+*.srctrlprj
+
 # Ignore clangd things
 .cache/
 
@@ -103,11 +109,11 @@ vk_layer_settings.txt
 .python-version
 
 # Ignore Nix files
-result/
-.direnv/
+/result
+/.direnv/
 
 # Ignore direnv file (if you need this, create it yourself)
-.envrc
+/.envrc
 
 # Kotlin
 .kotlin
@@ -115,17 +121,3 @@ result/
 # Generated release assets are distributed on GitHub Releases.
 /apk/v*/**
 !/apk/v*/SHA256SUMS.txt
-
-# ---- HUAWEI CV10 EVO guide additions ----
-/.research/
-/华为VR/
-/resources/
-/docs/reference/RT9471-DS9471D-04.pdf
-
-# Local agent workspace: logs, screenshots, pulled APKs/SOs, build scratch.
-# Multi-GB and machine-specific — never commit.
-/.workbuddy/
-
-# Real-device capture sessions (Y8 frames + logcat) written by
-# tools/cv10-capture/capture.ps1. Keep them local/CI artifacts, not source.
-/captures/

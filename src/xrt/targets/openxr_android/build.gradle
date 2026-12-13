@@ -166,9 +166,10 @@ def getVersionString = { ->
 // This has potential compatibility issues and should only be used if you're consuming another
 // library that exposes a C++ interface.
 project.ext.stl = "c++_static"
-if (project.hasProperty("sharedStl") && project.getProperty("sharedStl")) {
+def cv10SnpeSdk = project.findProperty('cv10SnpeSdk')
+if ((project.hasProperty("sharedStl") && project.getProperty("sharedStl")) || cv10SnpeSdk) {
     project.ext.stl = "c++_shared"
-    println "Using SHARED C++ standard library"
+    println "Using SHARED C++ standard library for CV10 HiAI/SNPE compatibility"
 }
 
 def cv10ApplicationId = 'org.cv10.monado'
@@ -176,23 +177,13 @@ def cv10LauncherPreview = project.findProperty('cv10LauncherPreview') == 'true'
 def cv10PocketXrLegacyPreview = project.findProperty('cv10PocketXrLegacyPreview') == 'true'
 def cv10KitSdkAssets = project.findProperty('cv10KitSdkAssets')
 def bundledKitAssets = layout.buildDirectory.dir('generated/cv10-kit-sdk-assets')
-// Bundle the OEM hand tracker by default. It is optional on hosts without an NPU, but leaving
-// it out has a side effect that reads as a bug: Cv10KitHands.configured() then returns false,
-// the hands worker is never created, and every reinstall needs a manual "import SDK" pass
-// through the home screen before the controllers come back with gesture support. The bytes in
-// vendor/cv10-kit-sdk are exactly the ones Cv10KitHands verifies at import time, and
-// Cv10KitAssets falls back to the APK copy, so shipping them removes that step entirely.
-// -PnoCv10KitSdkAssets=true builds the slim APK again (blob detector only).
-if (cv10KitSdkAssets == null && project.findProperty('noCv10KitSdkAssets') != 'true') {
-    def vendorKitSdk = rootProject.file('vendor/cv10-kit-sdk')
-    if (new File(vendorKitSdk, 'hand-config.bin').isFile()) cv10KitSdkAssets = 'vendor'
-}
 if (cv10KitSdkAssets) {
     def sdkAssets = rootProject.file(cv10KitSdkAssets)
     def requiredAssets = ['libarvr_slam.so', 'hand-config.bin', 'SDmmm1_fp16_480_640.om', 'libc++_shared.so',
-                          'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so',
-                          'libVR6Dof.so', 'blob_detector.tflite']
+                          'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so', 'libVR6Dof.so',
+                          'blob_detector.tflite']
         .collect { "cv10-kit-sdk/${it}".toString() }
+    if (cv10SnpeSdk) requiredAssets.add('cv10-kit-sdk/SDmmm1_fp16_480_640_htp.dlc')
     def missingAssets = requiredAssets.findAll { !new File(sdkAssets, it).isFile() }
     if (missingAssets) {
         throw new GradleException("Incomplete CV10 kit assets: ${missingAssets.join(', ')}")
@@ -203,20 +194,6 @@ if (cv10KitSdkAssets) {
         into bundledKitAssets
     }
     preBuild.dependsOn(copyCv10KitAssets)
-} else {
-    // The software blob detector feeds camera blobs into the PnP solver for real 6DoF. Without
-    // this model the detector silently disables itself and both hands fall back to IMU-only
-    // dead reckoning, which drifts. Bundle the 97 KB model in every build.
-    def kitModelRoot = rootProject.file('vendor')
-    if (new File(kitModelRoot, 'cv10-kit-sdk/blob_detector.tflite').isFile()) {
-        def copyCv10BlobDetector = tasks.register('copyCv10BlobDetector', Sync) {
-            from(kitModelRoot) {
-                include 'cv10-kit-sdk/blob_detector.tflite'
-            }
-            into bundledKitAssets
-        }
-        preBuild.dependsOn(copyCv10BlobDetector)
-    }
 }
 
 android {
@@ -224,19 +201,11 @@ android {
     buildToolsVersion = buildToolsVersion
 
     ndkVersion "${ndk_version}"
-    // Always expose the generated kit-asset directory: the blob model above is copied there on
-    // ordinary builds, while -Pcv10KitSdkAssets stages the full OEM SDK for NPU-capable hosts.
-    sourceSets.main.assets.srcDir(bundledKitAssets)
+    if (cv10KitSdkAssets) {
+        sourceSets.main.assets.srcDir(bundledKitAssets)
+    }
 
     def cv10Abi = project.findProperty('cv10Abi')
-    // The recovered 6DoF kit and CF20 interaction models ship in vendor/cv10-models. Embed them
-    // by default when present so every build exposes the real controller render models instead
-    // of leaving apps on their placeholder; an explicit -P property still overrides the path.
-    def vendorModels = rootProject.file('vendor/cv10-models')
-    def cv10ControllerModelFile = project.findProperty('cv10ControllerModel') ?
-        rootProject.file(project.property('cv10ControllerModel')) : new File(vendorModels, 'cf20.glb')
-    def cv10KitModelDir = project.findProperty('cv10KitControllerModelDir') ?
-        rootProject.file(project.property('cv10KitControllerModelDir')) : vendorModels
     defaultConfig {
         applicationId cv10ApplicationId
         ndk {
@@ -249,8 +218,8 @@ android {
         minSdkVersion project.sharedMinSdk
         targetSdkVersion project.sharedTargetSdk
 
-        versionCode = 217
-        versionName = '0.1.4-rc.114'
+        versionCode = 117
+        versionName = '0.1.4-rc.14'
 
         println versionName
         println versionCode
@@ -264,23 +233,21 @@ android {
                 arguments "-DEigen3_DIR=${project.eigenCMakeDir}",
                     "-DANDROID_PLATFORM=${project.sharedMinSdk}",
                     "-DANDROID_STL=${project.stl}",
-                    // Parallax consumes OpenCV only from the Java layer via the AAR's Java API.
-                    // The AAR's Prefab makes find_package(OpenCV CONFIG) succeed, which would
-                    // auto-enable XRT_HAVE_OPENCV and compile native aux_tracking OpenCV wrappers
-                    // without the C++ include path. Keep the native side OpenCV-free.
-                    "-DXRT_HAVE_OPENCV=OFF",
                     "-DANDROID_ARM_NEON=TRUE",
-                    "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (cv10ControllerModelFile.exists() ?
-                        cv10ControllerModelFile.absolutePath.replace('\\', '/') : ''),
-                    "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (cv10KitModelDir.exists() ?
-                        cv10KitModelDir.absolutePath.replace('\\', '/') : '')
+                    "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
+                        rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
+                    "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (project.findProperty('cv10KitControllerModelDir') ?
+                        rootProject.file(project.property('cv10KitControllerModelDir')).absolutePath.replace('\\', '/') : '')
+
+                if (cv10SnpeSdk) {
+                    cmake.arguments "-DCV10_SNPE_SDK_ROOT=${rootProject.file(cv10SnpeSdk).absolutePath.replace('\\', '/')}"
+                }
 
             }
             if (project.pythonBinary != null) {
                 println "Path to Python 3 explicitly specified: ${project.pythonBinary}"
                 cmake.arguments "-DPYTHON_EXECUTABLE=${project.pythonBinary}"
-                // FindPython3 (CMake >= 3.12) only honours Python3_EXECUTABLE; keep both so the
-                // generated model/extension headers build in either configuration.
+                cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
                 cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
             }
         }
@@ -317,7 +284,8 @@ android {
         flavor.dimension 'deployment'
         flavor.applicationIdSuffix '.in_process'
         flavor.externalNativeBuild.cmake.arguments += "-DXRT_FEATURE_SERVICE=OFF"
-        flavor.externalNativeBuild.cmake.targets "openxr_monado", "cv10-kit-slam"
+        flavor.externalNativeBuild.cmake.targets "openxr_monado", "cv10-kit-slam", "cv10-kit-uvc"
+        if (cv10SnpeSdk) flavor.externalNativeBuild.cmake.targets "cv10-hiai-compat"
         flavor.buildConfigField "boolean", "inProcess", "true"
         flavor.manifestPlaceholders += [cv10PocketXrEnabled: 'false']
         flavor.resValue "string", "app_name", appName
@@ -332,7 +300,8 @@ android {
             '-DXRT_BUILD_CV10_SPATIAL_LAUNCHER=ON',
             "-DXRT_ANDROID_PACKAGE=${cv10ApplicationId}${packageSuffix}",
         ]
-        flavor.externalNativeBuild.cmake.targets "openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam"
+        flavor.externalNativeBuild.cmake.targets "openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam", "cv10-kit-uvc"
+        if (cv10SnpeSdk) flavor.externalNativeBuild.cmake.targets "cv10-hiai-compat"
         flavor.buildConfigField "boolean", "inProcess", "false"
         flavor.manifestPlaceholders += [cv10PocketXrEnabled: cv10PocketXrLegacyPreview.toString()]
         flavor.resValue "string", "app_name", "Monado CV10"
@@ -366,6 +335,11 @@ android {
         }
     }
     namespace 'org.freedesktop.monado.openxr_runtime'
+    sourceSets {
+        main {
+            jniLibs.srcDirs += ['F:/HUAWEI_CV10_EVO/.research/opencv/jniLibs']
+        }
+    }
     lint {
         fatal 'StopShip'
     }
@@ -392,13 +366,15 @@ aboutLibraries {
 }
 
 dependencies {
-    // Parallax stereo 6DoF: SIFT/CLAHE/PnP visual odometry needs the OpenCV Android SDK.
-    implementation "org.opencv:opencv:4.12.0"
+    testImplementation 'junit:junit:4.13.2'
     implementation project(':src:xrt:auxiliary:cardboard')
     implementation project(':src:xrt:auxiliary')
     implementation project(':src:xrt:targets:android_common')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion"
+    // Local OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam).
+    implementation fileTree(dir: 'F:/HUAWEI_CV10_EVO/.research/opencv', include: ['classes.jar'])
+    implementation 'org.tensorflow:tensorflow-lite:2.14.0'
     implementation "androidx.constraintlayout:constraintlayout:$androidxConstraintLayoutVersion"
     implementation "com.google.android.material:material:$materialVersion"
 
@@ -407,8 +383,6 @@ dependencies {
     implementation "com.mikepenz:aboutlibraries:${latestAboutLibsRelease}"
     implementation "androidx.cardview:cardview:$androidxCardViewVersion"
     implementation "androidx.recyclerview:recyclerview:$androidxRecyclerViewVersion"
-    // Optional diagnostic LED-blob detector (diagnostic only, never feeds hand pose).
-    implementation 'org.tensorflow:tensorflow-lite:2.14.0'
     outOfProcessImplementation 'org.khronos.openxr:openxr_loader_for_android:1.1.65'
 
 
@@ -419,7 +393,7 @@ dependencies {
 }
 
 // Automatically add IPC dependency to all out-of-process flavors
-android.productFlavors.configureEach { flavor ->
+project.extensions.getByName('android').productFlavors.configureEach { flavor ->
     if (flavor.name.startsWith("outOfProcess")) {
         dependencies.add("${flavor.name}Implementation", project(':src:xrt:ipc'))
     }

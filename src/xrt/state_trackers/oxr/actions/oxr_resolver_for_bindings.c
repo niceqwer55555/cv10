@@ -227,18 +227,6 @@ find_matching_dpad(const struct oxr_dpad_entry *dpad_entry,
 	return false;
 }
 
-static bool
-binding_point_path_ends_with(const struct oxr_binding_point *binding_point, const char *suffix)
-{
-	if (binding_point == NULL || binding_point->templ == NULL || binding_point->templ->path == NULL) {
-		return false;
-	}
-	const char *path = binding_point->templ->path;
-	const size_t path_len = strlen(path);
-	const size_t suffix_len = strlen(suffix);
-	return path_len >= suffix_len && strcmp(path + path_len - suffix_len, suffix) == 0;
-}
-
 static void
 append_resolved_input(struct oxr_logger *log,
                       struct oxr_sink_logger *slog,
@@ -269,46 +257,40 @@ append_resolved_input(struct oxr_logger *log,
 
 	enum xrt_input_name target_name = source_input;
 	enum xrt_input_name target_dpad_activate = source_dpad_activate;
-	// The 6DoF kit hands are XRT_DEVICE_SIMPLE_CONTROLLER and only expose the
-	// Simple grip/aim poses, but ALVR suggests the oculus/touch profile whose
-	// binding points are TOUCH_*_POSE. Without mapping those to the native
-	// Simple poses, oxr_io_cache_find_input() misses, all pose bindings are
-	// rejected with INPUT NOT IN CACHE, action is_active() stays false and
-	// SteamVR draws grey controllers. 3DoF CV10 phone/CF20 already had this map.
-	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER ||
-	    dev->name == XRT_DEVICE_SIMPLE_CONTROLLER) {
+	// Kit controllers keep the Simple device name but expose the full Touch
+	// input set with aim/grip routed to the native SIMPLE poses. Without this
+	// mapping an Oculus Touch suggested binding resolves to TOUCH_GRIP_POSE,
+	// which the kit device does not expose -> "Pose action bound to nothing".
+	const bool cv10_kit = dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
+	    strstr(dev->str, "Huawei CV10 6DoF") != NULL;
+	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER || cv10_kit ||
+	    dev->name == XRT_DEVICE_CV10_KIT) {
 		if (source_input == XRT_INPUT_TOUCH_AIM_POSE) target_name = XRT_INPUT_SIMPLE_AIM_POSE;
 		if (source_input == XRT_INPUT_TOUCH_GRIP_POSE) target_name = XRT_INPUT_SIMPLE_GRIP_POSE;
 	}
-	if (log->inst != NULL && log->inst->quirks.alvr_cv10_phone_grip &&
-	    dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
-	    oxr_io_cache_find_input(io_cache, dev, XRT_INPUT_TOUCH_A_CLICK) == NULL) {
-		// The 6DoF kit only exposes Simple select/menu digital inputs, while ALVR's
-		// suggested Touch profile binds A/B/X/Y/menu/system. Map those clicks onto the
-		// two physical buttons so SteamVR actions become active instead of missing.
-		// Current kit builds expose the whole Touch input set (trigger/grip/stick/buttons),
-		// so this fallback only applies to older devices that really have Simple only.
+	// Map only the kit. Each side exposes one primary and one Back/secondary button.
+	if (dev->name == XRT_DEVICE_CV10_KIT) {
 		switch (source_input) {
-		case XRT_INPUT_TOUCH_A_CLICK:
-		case XRT_INPUT_TOUCH_X_CLICK:
-		case XRT_INPUT_TOUCH_THUMBSTICK_CLICK:
-			target_name = XRT_INPUT_SIMPLE_SELECT_CLICK;
+		case XRT_INPUT_GENERIC_GRIP_POSE:
+		case XRT_INPUT_GENERIC_GRIP_SURFACE_POSE: target_name = XRT_INPUT_SIMPLE_GRIP_POSE; break;
+		case XRT_INPUT_GENERIC_AIM_POSE: target_name = XRT_INPUT_SIMPLE_AIM_POSE; break;
+		case XRT_INPUT_GENERIC_TRIGGER_VALUE: target_name = XRT_INPUT_TOUCH_TRIGGER_VALUE; break;
+		case XRT_INPUT_GENERIC_SQUEEZE_VALUE: target_name = XRT_INPUT_TOUCH_SQUEEZE_VALUE; break;
+		case XRT_INPUT_GENERIC_THUMBSTICK: target_name = XRT_INPUT_TOUCH_THUMBSTICK; break;
+		case XRT_INPUT_GENERIC_THUMBSTICK_CLICK: target_name = XRT_INPUT_TOUCH_THUMBSTICK_CLICK; break;
+		case XRT_INPUT_GENERIC_PRIMARY_CLICK:
+			target_name = oxr_io_cache_find_input(io_cache, dev, XRT_INPUT_TOUCH_X_CLICK)
+			                  ? XRT_INPUT_TOUCH_X_CLICK : XRT_INPUT_TOUCH_A_CLICK;
 			break;
+		case XRT_INPUT_GENERIC_SECONDARY_CLICK:
 		case XRT_INPUT_TOUCH_B_CLICK:
-		case XRT_INPUT_TOUCH_Y_CLICK:
-		case XRT_INPUT_TOUCH_MENU_CLICK:
-		case XRT_INPUT_TOUCH_SYSTEM_CLICK:
-			target_name = XRT_INPUT_SIMPLE_MENU_CLICK;
-			break;
+		case XRT_INPUT_TOUCH_Y_CLICK: target_name = XRT_INPUT_SIMPLE_MENU_CLICK; break;
 		default: break;
 		}
 	}
-	// The ALVR phone grip uses a different pose than the launcher's Simple grip: ALVR
-	// renders the Quest 2 model and needs its tip pitch inverted. Match the binding path
-	// instead of the action name, which ALVR has changed between releases.
 	if (log->inst != NULL && log->inst->quirks.alvr_cv10_phone_grip &&
 	    dev->name == XRT_DEVICE_CV10_PHONE && source_input == XRT_INPUT_TOUCH_GRIP_POSE &&
-	    binding_point_path_ends_with(binding_point, "/input/grip/pose")) {
+	    (strcmp(action_name, "left_grip_pose") == 0 || strcmp(action_name, "right_grip_pose") == 0)) {
 		target_name = XRT_INPUT_CV10_PHONE_ALVR_GRIP_POSE;
 	}
 

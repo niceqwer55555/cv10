@@ -23,6 +23,7 @@ import android.view.Surface;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.freedesktop.monado.auxiliary.Cv10AudioRouting;
@@ -46,6 +47,8 @@ public class MonadoImpl extends IMonado.Stub {
 
     private static final String TAG = "MonadoImpl";
     private static final int PRIMARY_SESSION_BUSY = -1;
+
+    public static native void fillCv10CalibrationPreview(int[] offsets, ByteBuffer vertices);
 
     static {
         // Load the shared library with the native parts of this class
@@ -90,6 +93,9 @@ public class MonadoImpl extends IMonado.Stub {
         cv10Optics.registerOnSharedPreferenceChangeListener(cv10OpticsListener);
         nativeSetCv10IpdMm(Cv10IpdSettings.readOverride(cv10Optics));
         updateRenderSettings(cv10Optics);
+        // Resume runtime log recording if it was left on (e.g. to reproduce
+        // a black screen on this system); no-op when the pref is off.
+        org.freedesktop.monado.auxiliary.Cv10RuntimeLog.startIfEnabled(this.context);
         nativeStartServer(this.context);
     }
 
@@ -137,9 +143,20 @@ public class MonadoImpl extends IMonado.Stub {
     @Override
     public ICv10PhonePad connectWithPhonePad(ParcelFileDescriptor fd, IBinder clientLife) throws RemoteException {
         connectClient(fd, clientLife);
-        if (!org.freedesktop.monado.auxiliary.Cv10ControllerRoles.enabled(context)) return null;
-        int pid = Binder.getCallingPid();
-        return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> nativePrimarySession(pid));
+        return connectPhonePad(clientLife);
+    }
+
+    @Override
+    public ICv10PhonePad connectPhonePad(IBinder clientLife) throws RemoteException {
+        // Even with the phone assigned to neither hand a connection is
+        // returned: the overlay attaches in its closed form (buttons hidden)
+        // so long-press can switch the phone back in. Host activation and
+        // input forwarding are gated on phonePadAvailable() instead.
+        // Standard OpenXR Loader clients manage their own activity lifecycle. Their
+        // runtime is loaded in-process, so the IPC server cannot always identify
+        // them as the focused legacy client; the per-process connection is scoped
+        // to the caller and activate/hide follows that activity's resume/pause.
+        return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> true);
     }
 
     private static native boolean nativePrimarySession(int pid);

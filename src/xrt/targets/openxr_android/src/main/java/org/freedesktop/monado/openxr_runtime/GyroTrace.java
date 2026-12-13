@@ -5,7 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.function.Consumer;
 
-/** Samples the predictor at 90 Hz and compares it with the next visual observation. */
+/** Sample at 90 Hz for diagnostics and twice that rate for the display. */
 final class GyroTrace {
     private static final long PERIOD_NS = 1_000_000_000L / 90;
     private static final long RESET_NS = 20_000_000L;
@@ -33,7 +33,7 @@ final class GyroTrace {
         if (nextTime == 0 || time - nextTime > RESET_NS || nextTime - time > RESET_NS) nextTime = time;
         if (time < nextTime) return;
         var sample = pose.sample(nextTime);
-        nextTime += PERIOD_NS;
+        nextTime += runtime == null ? PERIOD_NS : PERIOD_NS / 2;
         if (runtime != null) {
             runtime.accept(sample);
             return;

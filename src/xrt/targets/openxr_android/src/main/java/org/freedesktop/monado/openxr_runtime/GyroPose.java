@@ -67,7 +67,11 @@ final class GyroPose {
         private double dot(Rotation b) { return x * b.x + y * b.y + z * b.z + w * b.w; }
     }
 
-    record LocatorPose(double x, double y, double z, Rotation rotation) {}
+    record LocatorPose(double x, double y, double z, Rotation rotation, Rotation gyro) {
+        LocatorPose(double x, double y, double z, Rotation rotation) {
+            this(x,y,z,rotation,rotation);
+        }
+    }
     record Sample(long time, long visualTime, double x, double y, double z, Rotation rotation, LocatorPose locator) {}
     record Comparison(double gyroErrorDegrees, double holdErrorDegrees) {}
 
@@ -81,6 +85,7 @@ final class GyroPose {
     private int count;
     private long lastTime;
     private double lastX, lastY, lastZ;
+    private double biasX, biasY, biasZ;
     private Rotation integrated = Rotation.IDENTITY;
     private Rotation visualRotation;
     private Rotation lastMeasuredRotation;
@@ -120,8 +125,8 @@ final class GyroPose {
             integrated = Rotation.IDENTITY;
         } else {
             double halfDt = dt * 0.5e-9;
-            integrated = integrated.multiply(Rotation.fromVector((x + lastX) * halfDt,
-                    (y + lastY) * halfDt, (z + lastZ) * halfDt)).normalized();
+            integrated = integrated.multiply(Rotation.fromVector((x + lastX - 2*biasX) * halfDt,
+                    (y + lastY - 2*biasY) * halfDt, (z + lastZ - 2*biasZ) * halfDt)).normalized();
         }
         if (count == HISTORY) {
             start = slot(1);
@@ -145,7 +150,10 @@ final class GyroPose {
         Rotation gyro = at(timestamp);
         if (gyro == null) return null;
         Rotation measured = Rotation.fromVector(rotationVector[0], rotationVector[1], rotationVector[2]);
-        Sample prior = sample(timestamp);
+        // A short visual outage need not reset the gyro alignment. This prediction
+        // is only for correcting a new frame, never for publishing stale tracking.
+        Sample prior = smoothVisual && background != null && timestamp - visualTime <= 1_000_000_000L
+                && anchorGyro != null ? predict(timestamp, gyro) : sample(timestamp);
         Comparison comparison = prior == null ? null : new Comparison(prior.rotation().errorDegrees(measured),
                 lastMeasuredRotation.errorDegrees(measured));
         if (smoothVisual && prior != null) {
@@ -154,11 +162,23 @@ final class GyroPose {
             if (background != null) {
                 // Sparse, nearly planar scenes can trade rotation for translation in PnP.
                 // Let the gyro carry head turns. Correct drift slowly using the visual residual.
-                double gain = -Math.expm1(-(timestamp - visualTime) / 850_000_000.0);
-                double limit = .15 / Math.max(.001, comparison.gyroErrorDegrees());
+                double elapsed = Math.min(timestamp - visualTime, 80_000_000L);
+                double gain = -Math.expm1(-elapsed / 680_000_000.0);
+                double maxCorrection = timestamp - visualTime > MAX_VISUAL_AGE_NS ? .035 : .15;
+                double limit = maxCorrection / Math.max(.001, comparison.gyroErrorDegrees());
                 Rotation fused = prior.rotation().interpolate(measured, Math.min(gain, limit));
                 double[] refined = solveCenter(background, fused, position);
                 if (refined == null) return null;
+                // Integrate persistent, small local visual errors as gyro bias.
+                // A fixed per-frame angle cap alone cannot cancel drift at low camera rates.
+                if (timestamp - visualTime < 150_000_000L && comparison.gyroErrorDegrees() < 3 &&
+                        anchorGyro.inverse().errorDegrees(gyro) < 2) {
+                    Rotation error = measured.inverse().multiply(prior.rotation());
+                    double k = Math.copySign(2 * .65 * elapsed * 1e-9, error.w());
+                    biasX = clampBias(biasX + k*error.x());
+                    biasY = clampBias(biasY + k*error.y());
+                    biasZ = clampBias(biasZ + k*error.z());
+                }
                 position = refined;
                 visualRotation = fused;
             } else {
@@ -181,6 +201,10 @@ final class GyroPose {
         imuY = cameraToImu[4] * px + cameraToImu[5] * py + cameraToImu[6] * pz + lever.y() - rotatedLever.y();
         imuZ = cameraToImu[8] * px + cameraToImu[9] * py + cameraToImu[10] * pz + lever.z() - rotatedLever.z();
         return comparison;
+    }
+
+    private static double clampBias(double value) {
+        return Math.max(-.035, Math.min(.035, value));
     }
 
     // Each inlier is (world X,Y,Z, normalized u,v). Rotate into camera axes.
@@ -229,9 +253,13 @@ final class GyroPose {
         if (anchorGyro == null || time < visualTime || time - visualTime > MAX_VISUAL_AGE_NS) return null;
         Rotation gyro = at(time);
         if (gyro == null) return null;
+        return predict(time, gyro);
+    }
+
+    private Sample predict(long time, Rotation gyro) {
         Rotation camera = visualRotation.multiply(anchorGyro.multiply(gyro)).normalized();
         return new Sample(time, visualTime, px, py, pz, camera,
-                new LocatorPose(imuX, imuY, imuZ, locatorRotation(camera)));
+                new LocatorPose(imuX, imuY, imuZ, locatorRotation(camera), locatorRotation(gyro)));
     }
 
     private Rotation locatorRotation(Rotation camera) {

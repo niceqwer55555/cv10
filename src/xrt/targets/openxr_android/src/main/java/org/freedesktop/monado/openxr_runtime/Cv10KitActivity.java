@@ -54,17 +54,16 @@ public final class Cv10KitActivity extends Activity {
     private TextView trackingStatus;
     private String permissionAction;
     private UsbDevice waitingForUsb;
-    private enum HidAction { SAMPLE, CALIBRATION, HEAD_SLAM, OPENXR, OPENXR_KIT, PARALLAX, PARALLAX_OPTICAL }
+    private enum HidAction { SAMPLE, CALIBRATION, HEAD_SLAM, OPENXR, OPENXR_KIT }
     private HidAction requestedHid;
-    // Parallax stereo head tracking is started head-only with these actions.
-    private boolean parallaxOptical;
+    private boolean useOptical;
+    private boolean cinema;
+    private TextView kitStatusLine;
+    private Runnable kitRefresh;
     private Thread hidWorker;
     private Cv10KitCamera camera;
     private int cameraFrames, metadataFrames;
     private Cv10KitReport.StereoFrame firstStereo;
-    // Continuous stereo burst for offline dual-camera analysis (capped to bound memory).
-    private static final int STEREO_BURST_MAX = 20;
-    private final java.util.ArrayList<Cv10KitReport.StereoFrame> stereoBurst = new java.util.ArrayList<>();
     private long firstImageTimestampNs, firstCallbackNs;
     private Thread cameraSave;
     private Thread slamWorker;
@@ -114,6 +113,25 @@ public final class Cv10KitActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         setContentView(scroll);
+        if (Cv10KitTrackingService.available(this)) {
+            addButton(content, "观影模式 · 固定视点 3DoF + 双手柄光学 6DoF", () -> startParallax(true, true));
+            addButton(content, "空间模式 · 头显与双手柄 6DoF", () -> startParallax(true, false));
+            addButton(content, "启用 Parallax 头显定位 + 双手柄指向（3DoF 模拟位置）", () -> startParallax(false, false));
+            addButton(content, "原厂 SDK 实验 · OpenXR 双手与头显定位",
+                    () -> requestHid(HidAction.OPENXR_KIT));
+            addButton(content, "停止 OpenXR 定位",
+                    () -> stopService(new Intent(this, Cv10KitTrackingService.class)));
+            addOutput(content).setText("切换模式前请退出 VR 应用，点击「停止 OpenXR 定位」。观影模式只跟踪头部转动，空间模式还跟踪平移。\n让两只灯环同时进入视野，失跟时自动估算位置。面向前方，手柄水平前指，按住各自的摇杆约 1 秒回正。扳机选择。");
+            trackingStatus = addOutput(content);
+            kitStatusLine = addOutput(content);
+            kitRefresh = () -> {
+                if (kitStatusLine != null) kitStatusLine.setText(kitStatusText());
+                main.postDelayed(kitRefresh, 500);
+            };
+            main.postDelayed(kitRefresh, 500);
+            addButton(content, "Controller assignment \u00b7 adjust", this::showAssignmentDialog);
+            HandHeight.addControls(content);
+        }
         addButton(content, "Refresh USB and camera devices · 刷新 USB 与相机", this::refresh);
         inventory = addOutput(content);
         addButton(content, "Sample locator HID · 采样定位器 HID", () -> requestHid(HidAction.SAMPLE));
@@ -132,23 +150,6 @@ public final class Cv10KitActivity extends Activity {
                 () -> selectSlamFile(IMPORT_HAND_CONFIG));
         addButton(content, "Replay both 6DoF controllers · 离线回放左右 6DoF 手柄", this::replayHands);
         slamStatus = addOutput(content);
-        if (Cv10KitTrackingService.available(this)) {
-            addButton(content, "启用 Parallax 双目 6DoF（头显 + 手柄指向）", () -> startParallax(false));
-            addButton(content, "启用 Parallax 双目 6DoF（双手柄光学定位·实验）", () -> startParallax(true));
-            addButton(content, "Hand height calibration · 手柄高度校准", () -> {
-                LinearLayout panel = new LinearLayout(this);
-                panel.setOrientation(LinearLayout.VERTICAL);
-                HandHeight.addControls(panel);
-                new android.app.AlertDialog.Builder(this).setTitle("手柄高度校准").setView(panel)
-                        .setNegativeButton("关闭", null).show();
-            });
-            addButton(content, "Start OpenXR head tracking · 启用 OpenXR 头显定位", () -> requestHid(HidAction.OPENXR));
-            addButton(content, "Start OpenXR 6DoF kit · 启用 OpenXR 双手与头显定位",
-                    () -> requestHid(HidAction.OPENXR_KIT));
-            addButton(content, "Stop OpenXR head tracking · 停止 OpenXR 头显定位",
-                    () -> stopService(new Intent(this, Cv10KitTrackingService.class)));
-            trackingStatus = addOutput(content);
-        }
         if (Cv10KitSlam.available(this)) slamStatus.setText("Huawei SLAM module available · 原厂 SLAM 模块已就绪");
         refresh();
     }
@@ -207,15 +208,125 @@ public final class Cv10KitActivity extends Activity {
         inventory.setText(details);
     }
 
-    private void startParallax(boolean optical) {
-        if (hidWorker != null || waitingForUsb != null) return;
-        parallaxOptical = optical;
-        requestHid(optical ? HidAction.PARALLAX_OPTICAL : HidAction.PARALLAX);
+    private void startParallax(boolean optical, boolean fixedView) {
+        if (waitingForUsb != null || hidWorker != null) return;
+        useOptical = optical;
+        cinema = fixedView;
+        requestHid(HidAction.OPENXR);
+    }
+    private String kitStatusText() {
+        String state = "6DoF Kit";
+        try {
+            state += Cv10KitTrackingService.busy() ? " \u00b7 Tracking" : " \u00b7 Stopped";
+        } catch (Throwable ignored) {
+        }
+        return state + "\n" + kitAssignmentText();
+    }
+
+    private String kitAssignmentText() {
+        try {
+            Class<?> roles = Class.forName(
+                    "org.freedesktop.monado.auxiliary.Cv10ControllerRoles");
+            java.lang.reflect.Method mode = roles.getDeclaredMethod("mode", Context.class);
+            mode.setAccessible(true);
+            java.lang.reflect.Method phoneRight =
+                    roles.getDeclaredMethod("phoneIsRight", Context.class);
+            phoneRight.setAccessible(true);
+            Object target = null;
+            try {
+                mode.invoke(null, this);
+            } catch (Throwable notStatic) {
+                java.lang.reflect.Constructor<?> ctor = roles.getDeclaredConstructor();
+                ctor.setAccessible(true);
+                target = ctor.newInstance();
+            }
+            int value = (Integer) mode.invoke(target, this);
+            boolean right = (Boolean) phoneRight.invoke(target, this);
+            return "Controller assignment \u00b7 mode=" + value + " \u00b7 phone="
+                    + (right ? "right" : "left");
+        } catch (Throwable failure) {
+            android.util.Log.w("Cv10Kit", "assignment read failed", failure);
+            return "Controller assignment \u00b7 unavailable";
+        }
+    }
+    private void showAssignmentDialog() {
+        final int[] mode = {0};
+        final boolean[] phoneRight = {false};
+        try {
+            mode[0] = modeValue();
+            phoneRight[0] = phoneRightValue();
+        } catch (Throwable ignored) {
+        }
+        android.widget.Button modeButton = new android.widget.Button(this);
+        android.widget.Button sideButton = new android.widget.Button(this);
+        Runnable labels = () -> {
+            modeButton.setText("Mode: " + mode[0]);
+            sideButton.setText("Phone: " + (phoneRight[0] ? "right" : "left"));
+        };
+        labels.run();
+        modeButton.setOnClickListener(v -> { mode[0] = (mode[0] + 1) % 4; labels.run(); });
+        sideButton.setOnClickListener(v -> { phoneRight[0] = !phoneRight[0]; labels.run(); });
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+        box.addView(modeButton);
+        box.addView(sideButton);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Controller assignment")
+                .setView(box)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    saveAssignment(phoneRight[0], mode[0]);
+                    if (kitStatusLine != null) kitStatusLine.setText(kitStatusText());
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private Class<?> rolesClass() throws Exception {
+        return Class.forName("org.freedesktop.monado.auxiliary.Cv10ControllerRoles");
+    }
+
+    private Object invokeRoles(java.lang.reflect.Method method, Object... args) throws Exception {
+        try {
+            return method.invoke(null, args);
+        } catch (NullPointerException | IllegalArgumentException notStatic) {
+            java.lang.reflect.Constructor<?> ctor =
+                    method.getDeclaringClass().getDeclaredConstructor();
+            ctor.setAccessible(true);
+            return method.invoke(ctor.newInstance(), args);
+        }
+    }
+
+    private int modeValue() throws Exception {
+        java.lang.reflect.Method mode = rolesClass().getDeclaredMethod("mode", Context.class);
+        mode.setAccessible(true);
+        return (Integer) invokeRoles(mode, this);
+    }
+
+    private boolean phoneRightValue() throws Exception {
+        java.lang.reflect.Method phoneRight =
+                rolesClass().getDeclaredMethod("phoneIsRight", Context.class);
+        phoneRight.setAccessible(true);
+        return (Boolean) invokeRoles(phoneRight, this);
+    }
+
+    private void saveAssignment(boolean phoneRight, int mode) {
+        try {
+            java.lang.reflect.Method save = rolesClass().getDeclaredMethod(
+                    "save", Context.class, boolean.class, int.class);
+            save.setAccessible(true);
+            invokeRoles(save, this, phoneRight, mode);
+        } catch (Throwable failure) {
+            android.util.Log.w("Cv10Kit", "assignment save failed", failure);
+        }
     }
 
     private void requestHid(HidAction operation) {
         if (hidWorker != null || waitingForUsb != null) return;
         if (Cv10KitTrackingService.busy()) {
+            if (operation == HidAction.OPENXR)
+                android.widget.Toast.makeText(this, "请先退出 VR 应用并停止 OpenXR 定位，再切换模式。", android.widget.Toast.LENGTH_LONG).show();
             hidStatus.setText("OpenXR locator tracking is using the HID interface.");
             return;
         }
@@ -223,16 +334,13 @@ public final class Cv10KitActivity extends Activity {
             hidStatus.setText("Import the Huawei hand tracking SDK and replay configuration first.");
             return;
         }
-        boolean parallax = operation == HidAction.PARALLAX || operation == HidAction.PARALLAX_OPTICAL;
         if (operation == HidAction.HEAD_SLAM || operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT) {
             if (camera != null || cameraSave != null || slamWorker != null) return;
-            if (!Cv10KitSlam.available(this)) {
+            if (operation != HidAction.OPENXR && !Cv10KitSlam.available(this)) {
                 hidStatus.setText("Import the original ARM64 libarvr_slam.so first.");
                 return;
             }
         }
-        // Parallax head tracking is pure Java/OpenCV and does not need libarvr_slam.so.
-        if (parallax && (camera != null || cameraSave != null || slamWorker != null)) return;
         UsbDevice kit = findKit();
         if (kit == null) {
             refresh();
@@ -244,7 +352,7 @@ public final class Cv10KitActivity extends Activity {
             hasVideo |= kit.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO;
         }
         if ((operation == HidAction.HEAD_SLAM || operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT ||
-                parallax || hasVideo && Build.VERSION.SDK_INT >= 28) &&
+                hasVideo && Build.VERSION.SDK_INT >= 28) &&
                 checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.CAMERA}, USB_CAMERA_PERMISSION);
             return;
@@ -267,15 +375,14 @@ public final class Cv10KitActivity extends Activity {
 
     private void beginHid(UsbDevice device, HidAction operation) {
         if (hidWorker != null) return;
-        if (operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT ||
-                operation == HidAction.PARALLAX || operation == HidAction.PARALLAX_OPTICAL) {
-            boolean parallaxMode = operation == HidAction.PARALLAX || operation == HidAction.PARALLAX_OPTICAL;
+        if (operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT) {
             try {
                 startForegroundService(new Intent(this, Cv10KitTrackingService.class)
                         .putExtra(UsbManager.EXTRA_DEVICE, device)
-                        .putExtra(Cv10KitTrackingService.EXTRA_HANDS, operation == HidAction.OPENXR_KIT)
                         .putExtra(Cv10KitTrackingService.EXTRA_OPTICAL,
-                                parallaxMode && (operation == HidAction.PARALLAX_OPTICAL || parallaxOptical)));
+                                operation == HidAction.OPENXR_KIT || useOptical && operation == HidAction.OPENXR)
+                        .putExtra(Cv10KitTrackingService.EXTRA_CINEMA, cinema && operation == HidAction.OPENXR)
+                        .putExtra(Cv10KitTrackingService.EXTRA_HANDS, operation == HidAction.OPENXR_KIT));
                 hidStatus.setText("");
             } catch (RuntimeException failure) {
                 hidStatus.setText("Could not start OpenXR locator tracking: " + failure.getMessage());
@@ -545,21 +652,15 @@ public final class Cv10KitActivity extends Activity {
             if (stereo == null) return;
             headSample.frame.set(stereo);
             decoded = stereo.frame;
-        } else {
-            // Pure camera-sampling mode: collect a continuous stereo burst for offline analysis.
+        } else if (firstStereo == null) {
             long callbackNs = SystemClock.elapsedRealtimeNanos();
-            Cv10KitReport.StereoFrame stereo =
-                    Cv10KitReport.stereo(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
-            if (stereo == null) return;
-            synchronized (stereoBurst) {
-                if (stereoBurst.size() < STEREO_BURST_MAX) stereoBurst.add(stereo);
-            }
-            if (firstStereo == null) {
-                firstStereo = stereo;
-                firstImageTimestampNs = frame.getTimestamp();
-                firstCallbackNs = callbackNs;
-            }
-            decoded = stereo.frame;
+            firstStereo = Cv10KitReport.stereo(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
+            if (firstStereo == null) return;
+            firstImageTimestampNs = frame.getTimestamp();
+            firstCallbackNs = callbackNs;
+            decoded = firstStereo.frame;
+        } else {
+            decoded = Cv10KitReport.frame(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
         }
         if (decoded != null) {
             metadataFrames++;
@@ -573,24 +674,16 @@ public final class Cv10KitActivity extends Activity {
 
     private void finishCameraSample() {
         Cv10KitReport.StereoFrame sample = firstStereo;
-        java.util.List<Cv10KitReport.StereoFrame> burst;
-        synchronized (stereoBurst) {
-            burst = new java.util.ArrayList<>(stereoBurst);
-            stereoBurst.clear();
-        }
         closeCamera();
         cameraStatus.setText(cameraStatus.getText() + "\nY8 frames " + cameraFrames +
-                " · frames with metadata " + metadataFrames + " · burst " + burst.size());
-        if (sample == null && burst.isEmpty()) return;
+                " · frames with metadata " + metadataFrames);
+        if (sample == null) return;
         long sensorNs = firstImageTimestampNs;
         long callbackNs = firstCallbackNs;
         cameraSave = new Thread(() -> {
             String result;
             try {
-                // Prefer the multi-frame burst; fall back to a single frame if empty.
-                File saved = burst.size() > 1 ? saveStereoBurst(burst, sensorNs, callbackNs)
-                        : saveStereo(sample, sensorNs, callbackNs);
-                result = "\n" + saved.getAbsolutePath() + " (" + Math.max(1, burst.size()) + " frames)";
+                result = "\n" + saveStereo(sample, sensorNs, callbackNs).getAbsolutePath();
             } catch (IOException | RuntimeException failure) {
                 result = "\nCould not save stereo images: " + failure.getMessage();
             }
@@ -601,54 +694,6 @@ public final class Cv10KitActivity extends Activity {
             });
         }, "CV10 stereo sample");
         cameraSave.start();
-    }
-
-    /** Save a continuous burst of stereo frames as one zip with per-frame metadata and SHA-256. */
-    private File saveStereoBurst(java.util.List<Cv10KitReport.StereoFrame> frames,
-                                 long firstImageTimestampNs, long firstCallbackNs) throws IOException {
-        File directory = getExternalFilesDir("kit-stereo");
-        if (directory == null) directory = getFilesDir();
-        File file = new File(directory, "stereo-burst-" + System.currentTimeMillis() + ".zip");
-        StringBuilder manifest = new StringBuilder();
-        manifest.append("format=Y8-burst\nframes=").append(frames.size())
-                .append("\nwidth=").append(Cv10KitReport.CAMERA_WIDTH)
-                .append("\nheight=").append(Cv10KitReport.CAMERA_HEIGHT).append('\n');
-        StringBuilder sums = new StringBuilder();
-        ByteArrayOutputStream archive = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(archive)) {
-            for (int i = 0; i < frames.size(); i++) {
-                Cv10KitReport.StereoFrame stereo = frames.get(i);
-                Cv10KitReport.Frame f = stereo.frame;
-                String base = String.format(Locale.ROOT, "f%03d-", i);
-                byte[] c0 = stereo.camera0, c1 = stereo.camera1;
-                zipEntry(zip, base + "camera0.y8", c0);
-                zipEntry(zip, base + "camera1.y8", c1);
-                sums.append(sha256Hex(c0)).append("  ").append(base).append("camera0.y8\n");
-                sums.append(sha256Hex(c1)).append("  ").append(base).append("camera1.y8\n");
-                String meta = String.format(Locale.ROOT,
-                        "frame=%d device_ns=%d exposure_us=%d marker=%d image_ts_ns=%d callback_ns=%d\n",
-                        f.frameNumber, f.deviceNs, f.exposureUs, f.frameMarker,
-                        i == 0 ? firstImageTimestampNs : 0L, i == 0 ? firstCallbackNs : 0L);
-                zipEntry(zip, base + "frame.txt", meta.getBytes(StandardCharsets.UTF_8));
-                manifest.append(base).append("frame_number=").append(f.frameNumber)
-                        .append(" device_ns=").append(f.deviceNs).append('\n');
-            }
-            zipEntry(zip, "manifest.txt", manifest.toString().getBytes(StandardCharsets.UTF_8));
-            zipEntry(zip, "SHA256SUMS", sums.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        writeArchive(file, archive);
-        return file;
-    }
-
-    private static String sha256Hex(byte[] data) {
-        try {
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(data);
-            StringBuilder sb = new StringBuilder(digest.length * 2);
-            for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-            return sb.toString();
-        } catch (java.security.NoSuchAlgorithmException e) {
-            return "UNAVAILABLE";
-        }
     }
 
     private File saveStereo(Cv10KitReport.StereoFrame stereo, long imageTimestampNs, long callbackNs)

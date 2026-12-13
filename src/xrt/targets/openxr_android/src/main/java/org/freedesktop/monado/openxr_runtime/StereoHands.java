@@ -97,10 +97,19 @@ final class StereoHands {
         }
     }
 
+    private final boolean onPlane;
+    private final double midY;
+
     StereoHands(byte[] locator, byte[] template) throws IOException {
+        this(locator, template, false);
+    }
+
+    StereoHands(byte[] locator, byte[] template, boolean onPlane) throws IOException {
+        this.onPlane = onPlane;
         var cameras=Cv10KitCalibration.locatorCameras(locator);
         first=new Camera(cameras[0]);
         second=new Camera(cameras[1]);
+        midY=(first.origin.y+second.origin.y)*.5;
         if (template.length!=0x1c38) throw new IOException("Missing kit LED geometry");
         var data=ByteBuffer.wrap(template).order(ByteOrder.LITTLE_ENDIAN);
         left=new Model(data,0);
@@ -195,7 +204,7 @@ final class StereoHands {
         }
         double rms=Math.sqrt(total/(2*count));
         if(count<5 || rms>1.7) return;
-        if (!consistent(model, center)) return;
+        if (!onPlane && !consistent(model, center)) return;
         Fit prev=model.best;
         if(prev==null || count>prev.count || (count==prev.count && rms<prev.rms)) {
             model.best=new Fit(center,rotation,count,rms,usedA,usedB);
@@ -218,7 +227,7 @@ final class StereoHands {
         Vec step = new Vec(normal[0][6], normal[1][6], normal[2][6]);
         Rotation rot = Rotation.fromVector(normal[3][6], normal[4][6], normal[5][6])
                 .multiply(seed.rotation).normalized();
-        if (step.length() > .012 || !worn(rot) || rot.errorDegrees(seed.rotation) > 8) return seed;
+        if (step.length() > .012 || (!onPlane && !worn(rot)) || rot.errorDegrees(seed.rotation) > 8) return seed;
         Vec center = seed.center.plus(step);
         double sum = 0;
         for (int i=0; i<16; i++) {
@@ -242,8 +251,12 @@ final class StereoHands {
         for(Triangle t:model.seeds) {
             if(Math.abs(t.a-a)>eps || Math.abs(t.b-b)>eps || Math.abs(t.c-c)>eps) continue;
             Rotation rot=frame.multiply(t.inverse);
-            if (!worn(rot)) continue;
+            if (!onPlane && !worn(rot)) continue;
             Vec center=mean.minus(t.mean.rotate(rot));
+            // Only the explicit resting calibration has a prescribed X/Y-left, A/B-right
+            // layout. The rings rest at a roll that is not valid for the worn filter.
+            if (onPlane && ((model==left ? midY-center.y : center.y-midY) < .025 ||
+                    center.z < -.65 || center.z > -.15)) continue;
             score(model,center,rot);
         }
     }
@@ -437,6 +450,8 @@ final class StereoHands {
             else if(b.count>a.count || b.rms+0.35<a.rms) a=null;
             else a=b=null;
         }
+        // No previous pose, extrapolation, or partially visible matches in plane calibration.
+        if (onPlane) return new Pair(a==null ? null : refine(left), b==null ? null : refine(right));
         if (a == null) a = follow(left, b, ns, na, nb);
         if (b == null) b = follow(right, a, ns, na, nb);
         // Retain the original seed for follow(), which searches from the triangle rotation.

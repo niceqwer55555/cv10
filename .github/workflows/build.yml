@@ -2,7 +2,7 @@ name: Build Monado CV10
 
 on:
   push:
-    branches: [main]
+    branches: [main, lc700x-rc9-sync]
   workflow_dispatch:
 
 permissions:

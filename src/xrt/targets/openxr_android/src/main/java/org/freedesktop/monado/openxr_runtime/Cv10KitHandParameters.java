@@ -53,13 +53,13 @@ final class Cv10KitHandParameters {
                 putFloats(params, base + 0x1a8 + i * 0x1c, hand.ledPositions[i]);
             }
         }
-        // Some controllers store an all-zero LED block and rely on the factory template.
         for (int i = 0; i < hand.imuToHandle.length; i++) {
             params.putDouble(base + 0x810 + i * Double.BYTES, hand.imuToHandle[i]);
         }
     }
 
     private static boolean hasLedPositions(double[][] positions) {
+        // Some controllers store an all-zero LED block and rely on the factory template.
         for (double[] position : positions) {
             if (position[0] != 0 || position[1] != 0 || position[2] != 0) return true;
         }

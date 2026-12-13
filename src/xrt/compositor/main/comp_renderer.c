@@ -191,8 +191,12 @@ renderer_wait_queue_idle(struct comp_renderer *r)
 	struct vk_bundle *vk = &r->c->base.vk;
 
 	vk_queue_lock(vk->main_queue);
-	vk->vkQueueWaitIdle(vk->main_queue->queue);
+	VkResult ret = vk->vkQueueWaitIdle(vk->main_queue->queue);
 	vk_queue_unlock(vk->main_queue);
+	if (ret == VK_SUCCESS) {
+		// A successful queue idle also completes the last render submission's fence.
+		r->fenced_buffer = -1;
+	}
 }
 
 static void
@@ -286,11 +290,9 @@ calc_scanout_compensation_ns(struct comp_renderer *r)
 		return 0;
 	}
 
+	struct xrt_device_compositor_mode mode = {.frame_interval_ns = r->c->frame_interval_ns};
 	struct xrt_device_compositor_info device_compositor_info = {0};
-	xrt_result_t xret = xrt_device_get_compositor_info( //
-	    xdev,                                           //
-	    &r->c->xdev_compositor_mode,                    //
-	    &device_compositor_info);                       //
+	xrt_result_t xret = xrt_device_get_compositor_info(xdev, &mode, &device_compositor_info);
 
 	if (xret != XRT_SUCCESS) {
 		COMP_WARN(r->c, "xrt_device_get_compositor_info failed, assuming 0 scanout time");
@@ -1137,13 +1139,16 @@ comp_renderer_draw(struct comp_renderer *r)
 
 	comp_target_flush(ct);
 
-	comp_target_update_timings(ct);
+	if (!c->is_cv10) {
+		comp_target_update_timings(ct);
+	}
 
 	if (r->acquired_buffer < 0) {
 		// Ensures that renderings are created.
 		renderer_acquire_swapchain_image(r);
 	}
 
+	// CV10 reads feedback once here, after a potentially blocking image acquire and before pose sampling.
 	comp_target_update_timings(ct);
 
 	// Hardcoded for now.

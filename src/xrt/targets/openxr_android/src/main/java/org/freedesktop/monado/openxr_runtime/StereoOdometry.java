@@ -227,7 +227,12 @@ final class StereoOdometry implements AutoCloseable {
     }
 
     private static void verifyCamera(ByteBuffer data, int offset) throws IOException {
-        if (data.getInt(offset + 0x60) != 2 || data.getInt(offset + 0x64) != 2) {
+        int undistortion = data.getInt(offset + 0x60);
+        int distortion = data.getInt(offset + 0x64);
+        boolean model2 = undistortion == 2 && distortion == 2;
+        // Par-CG012 units on X4000 report mode 1 with the same coefficient layout.
+        boolean model1 = undistortion == 1 && distortion == 1;
+        if (!model2 && !model1) {
             throw new IOException("双目算法目前需要 CV10 的相机模型 2。");
         }
     }
