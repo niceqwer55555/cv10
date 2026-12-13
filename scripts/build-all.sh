@@ -92,6 +92,10 @@ GRADLE_COMMON=(
     "-PpythonBinary=$(command -v python3)"
     "-PeigenCMakeDir=$EIGEN_DIR"
     "-Pcv10LauncherPreview=true"
+    # Parallax stereo 6DoF pulls in the OpenCV Android AAR, whose Prefab CMake target
+    # (opencv_java4) is built against the shared C++ runtime. c++_static fails configuration
+    # with [CXX1212] "static STL but library requires shared STL", so opt in to c++_shared.
+    "-PsharedStl=true"
 )
 
 UNSIGNED="src/xrt/targets/openxr_android/build/outputs/apk/outOfProcess/release/openxr_android-outOfProcess-release-unsigned.apk"

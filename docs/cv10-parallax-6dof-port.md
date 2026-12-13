@@ -46,3 +46,10 @@
 4. 手柄偏高/偏低时用「手柄高度校准」微调；双手柄光学实验模式需灯环同时入镜且相距约 15 cm
 
 注意：视差头显位姿依赖定位器的长曝光双目流与出厂标定，参考失效时会进入 head-fallback（保留最后位置、撤掉位置跟踪标志）。这是纯软件方案，不依赖原厂 `libarvr_slam.so` 或 NPU。
+
+## CI 构建修复记录
+
+- 首次推送（commit `5ec1ab8`，run 49074211555）`build-android` 失败：
+  `[CXX1212] User is using a static STL but library requires a shared STL [//OpenCV/opencv_java4]`。
+  原因：OpenCV 4.12 AAR 的 Prefab CMake 目标 `opencv_java4` 使用共享 C++ 运行时，而项目默认 `c++_static`。
+- 修复：`scripts/build-all.sh` 的 Gradle 公共参数增加 `-PsharedStl=true`，切到 `c++_shared`。该开关为项目预留，用于"消费暴露 C++ 接口的库"的场景；原厂 `libarvr_slam.so` 本就依赖 `libc++_shared.so`（已在打包资产清单中），故共享 STL 与原厂库一致。
