@@ -6,10 +6,11 @@ import org.freedesktop.monado.openxr_runtime.GyroPose.Rotation;
 final class HandPointer {
     record Sample(Rotation orientation, int epoch) {}
     private final double lateral;
-    private Rotation sensor, neutral;
+    private Rotation sensor, neutral, displayed;
     private long last, heldSince;
     private int epoch;
     private double bx, by, bz, still;
+    private double lastUpX, lastUpY, lastUpZ;
     private boolean centered;
 
     HandPointer(boolean right) {
@@ -22,11 +23,12 @@ final class HandPointer {
                 (hand.buttons & Cv10KitReport.Hand.STICK_CLICK) != 0);
     }
 
-    Sample step(long time, double ax, double ay, double az, double gx, double gy, double gz, boolean pressed) {
+    synchronized Sample step(long time, double ax, double ay, double az, double gx, double gy, double gz, boolean pressed) {
         double dt = (time - last) * 1e-9;
         last = time;
         double g = Math.sqrt(ax * ax + ay * ay + az * az);
         boolean gravity = g > 8.7 && g < 10.9;
+        if (gravity) { lastUpX = ax / g; lastUpY = ay / g; lastUpZ = az / g; }
         if (sensor == null || dt <= 0 || dt > 0.1) {
             heldSince = 0;
             centered = false;
@@ -66,7 +68,25 @@ final class HandPointer {
             center(ax / g, ay / g, az / g);
             centered = true;
         }
-        return new Sample(sensor.multiply(neutral.inverse()).normalized(), epoch);
+        Rotation relative = sensor.multiply(neutral.inverse()).normalized();
+        // Filter only the displayed ray. Keep integration, bias and recenter independent.
+        // A still controller's gyro noise otherwise feeds straight into the published yaw and
+        // reads as the controller slowly turning/moving by itself.
+        if (displayed != null && speed2 < .25 * .25) {
+            double motion = Math.min(1, displayed.errorDegrees(relative) / .45);
+            double weight = 1 - Math.exp(-dt / .052) * (1 - motion * motion);
+            displayed = displayed.interpolate(relative, weight);
+        } else {
+            displayed = relative;
+        }
+        return new Sample(displayed, epoch);
+    }
+
+    /** Recenter on the latest gravity observation (HOME long-press path). */
+    synchronized void recenter() {
+        if (sensor == null || neutral == null) return;
+        if (lastUpX == 0 && lastUpY == 0 && lastUpZ == 0) return;
+        center(lastUpX, lastUpY, lastUpZ);
     }
 
     private void center(double x, double y, double z) {
@@ -82,6 +102,7 @@ final class HandPointer {
         neutral = Rotation.fromBasis(new double[] {
                 a, b, c, 0, x, y, z, 0, b*z-c*y, c*x-a*z, a*y-b*x, 0}).normalized();
         sensor = neutral;
+        displayed = null;
         epoch = (epoch + 1) & 0xffff;
     }
 }

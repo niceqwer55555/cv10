@@ -230,6 +230,13 @@ struct cv10_controller
 	int64_t ring_ns;
 	struct xrt_vec3 ring_position;
 	bool ring_world_tracked;
+	// Last fused grip pose and its wall-clock time. The optical fit and the wrist estimate
+	// disagree by tens of cm; freezing this grip across an optical gap (instead of snapping to
+	// the wrist) is what stops the controller jumping/“moving by itself” when the ring is
+	// briefly lost or a head turn shifts the camera-relative fit. ring_return_* eases the
+	// reacquired grip back from the frozen position.
+	int64_t grip_display_ns, ring_return_ns;
+	struct xrt_vec3 grip_display, ring_return_from;
 };
 
 static bool
@@ -257,6 +264,7 @@ clear_pose_history_locked(struct cv10_controller *d)
 	if (d->phone_grip_history) m_relation_history_clear(d->phone_grip_history);
 	d->pose_ns = 0;
 	d->ring_local_ns = d->ring_ns = 0;
+	d->grip_display_ns = d->ring_return_ns = 0;
 	d->arm = (struct cv10_arm_model){0};
 	d->cf20_pose = (struct cv10_cf20_pose_filter){0};
 	cv10_cf20_pose_cache_clear(&d->grip_cache);
@@ -587,9 +595,6 @@ update_report_with_poses(struct cv10_controller *d,
 			clear_pose_history_locked(d);
 			d->report_ns = 0;
 			d->kit_pointer = pointer;
-			// A fresh (or newly recentered) pointer must capture the head heading so the
-			// relative IMU orientation is anchored to the real world yaw.
-			if (pointer) d->capture_heading = true;
 			d->fixed_position = fixed_position;
 			d->cf20_yaw = yaw;
 			d->link_epoch = link_epoch;
@@ -630,6 +635,13 @@ update_report_with_poses(struct cv10_controller *d,
 			                          XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 			                          XRT_SPACE_RELATION_POSITION_VALID_BIT;
 			if (pointer) {
+				// A fresh (or newly recentered) pointer must capture the head heading so the
+				// relative IMU orientation is anchored to the real world yaw. Do this on the
+				// first pose after a reset (pose_ns==0), when the head pose is about to be
+				// sampled in place_kit_pointer(), rather than in reset_pose() where the head
+				// pose may still be stale. This also keeps a still hand from being re-anchored
+				// on every report, which read as the controller drifting by itself.
+				if (d->pose_ns == 0) d->capture_heading = true;
 				// The relative IMU orientation is valid, but the wrist position is not in
 				// this report: slots 7..9 carry epoch/height, not a world position. Clear the
 				// position validity so place_kit_pointer() can estimate it from the head at
@@ -922,6 +934,20 @@ controller_update_inputs(struct xrt_device *xdev)
 	return XRT_SUCCESS;
 }
 
+static void
+kit_apply_component(const struct xrt_pose *device, bool right, float x, float y, float z, float pitch,
+                    struct xrt_pose *out);
+
+// A ring fix is only trustworthy for position tracking while the head it was resolved
+// against is itself position-tracked. (The upstream branch also accepts a tracked rotation
+// in cinema/fixed-view mode; this build has no cinema flag, so head position tracking is the
+// equivalent criterion.)
+static bool
+kit_reference_tracked(const struct xrt_space_relation *head)
+{
+	return (head->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+}
+
 // Resolve the camera-local LED ring into the head-anchored room frame. Called under the
 // controller lock during an active pose query, so the head device is guaranteed alive.
 static void
@@ -935,14 +961,14 @@ resolve_ring_locked(struct cv10_controller *d)
 	    !(head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) return;
 	math_quat_rotate_vec3(&head.pose.orientation, &d->ring_local, &d->ring_position);
 	math_vec3_accum(&head.pose.position, &d->ring_position);
-	d->ring_world_tracked = (head.relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+	d->ring_world_tracked = kit_reference_tracked(&head);
 	d->ring_ns = ns;
 }
 
-// Anchor the IMU pointer orientation to the head and estimate a wrist position. This is the
-// piece that stops the controller drifting: the Java HandPointer reports only an orientation
-// relative to its recentered neutral frame, so without the captured head heading the pointing
-// direction is arbitrary and does not follow the user when they turn their head.
+// Keep IMU aiming independent of optical acquisition and loss. The wrist estimate and the
+// optical ring target disagree by tens of cm; the transitions below (ring-frame conversion,
+// snap, gap freeze and reacquisition ease) are what stop the controller jumping or "moving
+// by itself" when the ring is briefly lost or a head turn shifts the camera-relative fit.
 static void
 place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_relation *out)
 {
@@ -963,7 +989,6 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 	}
 	struct xrt_quat relative = out->pose.orientation;
 	math_quat_rotate(&d->pointer_heading, &relative, &out->pose.orientation);
-	// Shoulder offset and forward reach in the captured heading frame.
 	const struct xrt_vec3 shoulder = {d->right ? 0.19f : -0.19f, -0.18f, -0.21f};
 	const struct xrt_vec3 reach = {0, 0, -0.24f};
 	struct xrt_vec3 wrist, arm;
@@ -972,23 +997,85 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 	out->pose.position = head_rel.pose.position;
 	math_vec3_accum(&wrist, &out->pose.position);
 	math_vec3_accum(&arm, &out->pose.position);
+	const struct xrt_vec3 wrist_pos = out->pose.position;
 	out->relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
 	                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 	                      (head_rel.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
+	int64_t previous_ring_ns = d->ring_ns;
 	resolve_ring_locked(d);
-	// Blend toward the last optical ring fix while it is fresh, then ease to the wrist.
-	const int64_t age = os_monotonic_get_ns() - d->ring_ns;
+	if (d->ring_ns != previous_ring_ns && d->ring_ns) {
+		// The optical fit reports the LED-ring origin, while the wrist estimate below is
+		// already in the grip frame. Convert the ring target with the OEM openxr_grip
+		// component so the blend does not swing between two frames (height offset + flicker).
+		struct xrt_pose ring_pose = {.position = d->ring_position, .orientation = out->pose.orientation};
+		struct xrt_pose grip_pose;
+		kit_apply_component(&ring_pose, d->right, 0.007f, -0.00182941f, 0.1019482f, 0.3595380f,
+		                    &grip_pose);
+		d->ring_position = grip_pose.position;
+	}
+	// Tracking expires at 130 ms. Hold the last grip for 50 ms more before easing to the wrist.
+	const int64_t now = os_monotonic_get_ns();
+	const int64_t age = now - d->ring_ns;
+	if (d->ring_ns != previous_ring_ns && now - previous_ring_ns > 180 * U_TIME_1MS_IN_NS &&
+	    d->grip_display_ns && now - d->grip_display_ns < 100 * U_TIME_1MS_IN_NS) {
+		d->ring_return_ns = now;
+		d->ring_return_from = d->grip_display;
+	}
 	if (d->ring_ns && age >= 0 && age < 360 * U_TIME_1MS_IN_NS) {
-		const float t = fminf(1.0f, (360.0f - age * 1e-6f) / 180.0f);
-		const float blend = t * t * (3.0f - 2.0f * t);
+		// Snap to the ring target inside the window; the grip-display smoothing and
+		// ring-return ease below handle transitions. Age-scaled partial blending
+		// oscillated with the irregular optical cadence (flicker).
+		const float blend = 1.0f;
 		struct xrt_vec3 *pos = &out->pose.position;
 		pos->x += blend * (d->ring_position.x - pos->x);
 		pos->y += blend * (d->ring_position.y - pos->y);
 		pos->z += blend * (d->ring_position.z - pos->z);
-		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked &&
-		    (head_rel.relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT))
+		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked && kit_reference_tracked(&head_rel))
 			out->relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+	} else if (d->ring_ns && d->grip_display_ns && age >= 360 * U_TIME_1MS_IN_NS) {
+		// Optical gap: hold the last fused grip instead of swinging to the wrist estimate
+		// (the two targets disagree by tens of cm, which read as flicker). Velocity
+		// extrapolation amplified fit noise into jumps, so gaps freeze briefly and fade
+		// only after a long loss.
+		struct xrt_vec3 *pos = &out->pose.position;
+		if (age < 2000 * U_TIME_1MS_IN_NS) {
+			*pos = d->grip_display;
+		} else {
+			float t = fminf(1.0f, ((float)age * 1e-6f - 2000.0f) / 600.0f);
+			float blend = t * t * (3.0f - 2.0f * t);
+			pos->x = d->grip_display.x + blend * (wrist_pos.x - d->grip_display.x);
+			pos->y = d->grip_display.y + blend * (wrist_pos.y - d->grip_display.y);
+			pos->z = d->grip_display.z + blend * (wrist_pos.z - d->grip_display.z);
+		}
 	}
+	// A grip that had faded to the estimated wrist must also ease back on reacquisition.
+	// Use wall time, not poll count: aim and grip may be queried in either order.
+	if (d->ring_return_ns && now - d->ring_return_ns < 180 * U_TIME_1MS_IN_NS) {
+		float t = (now - d->ring_return_ns) / (180.0f * U_TIME_1MS_IN_NS);
+		float remain = 1.0f - t * t * (3.0f - 2.0f * t);
+		struct xrt_vec3 *p = &out->pose.position;
+		p->x += remain * (d->ring_return_from.x - p->x);
+		p->y += remain * (d->ring_return_from.y - p->y);
+		p->z += remain * (d->ring_return_from.z - p->z);
+	} else if (d->ring_return_ns) {
+		d->ring_return_ns = 0;
+	} else if (d->ring_ns && age >= 0 && age < 130 * U_TIME_1MS_IN_NS &&
+	           d->grip_display_ns && now - d->grip_display_ns < 60 * U_TIME_1MS_IN_NS) {
+		// Suppress short world-space jumps when a head turn moves the
+		// camera-relative ring fit. Follow deliberate reach without a slow tail.
+		struct xrt_vec3 *p = &out->pose.position;
+		float x = p->x - d->grip_display.x;
+		float y = p->y - d->grip_display.y;
+		float z = p->z - d->grip_display.z;
+		float motion = fminf(1.0f, (x*x + y*y + z*z) / (0.018f * 0.018f));
+		float tau = 0.040f - 0.035f * motion;
+		float remaining = expf(-(now - d->grip_display_ns) * 1e-9f / tau);
+		p->x -= remaining * x;
+		p->y -= remaining * y;
+		p->z -= remaining * z;
+	}
+	d->grip_display = out->pose.position;
+	d->grip_display_ns = now;
 	// World-up height correction once, after optical/estimated blending.
 	out->pose.position.y += d->kit_height_m;
 }
@@ -1108,9 +1195,11 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		struct cv10_hand_pose pose = {.grip = *out, .aim_orientation = {0, 0, 0, 1}};
 		get_hand_pose_locked(d, at_ns, &pose);
 		*out = pose.grip;
-		if (!model && !alvr_grip && d->kit && name == XRT_INPUT_SIMPLE_GRIP_POSE) {
+		if (!model && !alvr_grip && d->kit && !d->kit_pointer && name == XRT_INPUT_SIMPLE_GRIP_POSE) {
 			// Model space stays at the tracked LED-ring origin; only the grip moves back
-			// into the hand.
+			// into the hand. In pointer mode the wrist estimate is already in the grip
+			// frame (place_kit_pointer), so applying the OEM grip offset again would
+			// shift the controller away from the hand.
 			const struct xrt_pose device = out->pose;
 			kit_apply_component(&device, d->right, 0.007f, -0.00182941f, 0.1019482f, 0.3595380f,
 			                    &out->pose); // openxr_grip: 20.6 deg
