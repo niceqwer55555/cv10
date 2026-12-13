@@ -387,6 +387,8 @@ aboutLibraries {
 }
 
 dependencies {
+    // Parallax stereo 6DoF: SIFT/CLAHE/PnP visual odometry needs the OpenCV Android SDK.
+    implementation "org.opencv:opencv:4.12.0"
     implementation project(':src:xrt:auxiliary:cardboard')
     implementation project(':src:xrt:auxiliary')
     implementation project(':src:xrt:targets:android_common')

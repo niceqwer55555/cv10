@@ -54,8 +54,10 @@ public final class Cv10KitActivity extends Activity {
     private TextView trackingStatus;
     private String permissionAction;
     private UsbDevice waitingForUsb;
-    private enum HidAction { SAMPLE, CALIBRATION, HEAD_SLAM, OPENXR, OPENXR_KIT }
+    private enum HidAction { SAMPLE, CALIBRATION, HEAD_SLAM, OPENXR, OPENXR_KIT, PARALLAX, PARALLAX_OPTICAL }
     private HidAction requestedHid;
+    // Parallax stereo head tracking is started head-only with these actions.
+    private boolean parallaxOptical;
     private Thread hidWorker;
     private Cv10KitCamera camera;
     private int cameraFrames, metadataFrames;
@@ -131,6 +133,15 @@ public final class Cv10KitActivity extends Activity {
         addButton(content, "Replay both 6DoF controllers · 离线回放左右 6DoF 手柄", this::replayHands);
         slamStatus = addOutput(content);
         if (Cv10KitTrackingService.available(this)) {
+            addButton(content, "启用 Parallax 双目 6DoF（头显 + 手柄指向）", () -> startParallax(false));
+            addButton(content, "启用 Parallax 双目 6DoF（双手柄光学定位·实验）", () -> startParallax(true));
+            addButton(content, "Hand height calibration · 手柄高度校准", () -> {
+                LinearLayout panel = new LinearLayout(this);
+                panel.setOrientation(LinearLayout.VERTICAL);
+                HandHeight.addControls(panel);
+                new android.app.AlertDialog.Builder(this).setTitle("手柄高度校准").setView(panel)
+                        .setNegativeButton("关闭", null).show();
+            });
             addButton(content, "Start OpenXR head tracking · 启用 OpenXR 头显定位", () -> requestHid(HidAction.OPENXR));
             addButton(content, "Start OpenXR 6DoF kit · 启用 OpenXR 双手与头显定位",
                     () -> requestHid(HidAction.OPENXR_KIT));
@@ -196,6 +207,12 @@ public final class Cv10KitActivity extends Activity {
         inventory.setText(details);
     }
 
+    private void startParallax(boolean optical) {
+        if (hidWorker != null || waitingForUsb != null) return;
+        parallaxOptical = optical;
+        requestHid(optical ? HidAction.PARALLAX_OPTICAL : HidAction.PARALLAX);
+    }
+
     private void requestHid(HidAction operation) {
         if (hidWorker != null || waitingForUsb != null) return;
         if (Cv10KitTrackingService.busy()) {
@@ -206,6 +223,7 @@ public final class Cv10KitActivity extends Activity {
             hidStatus.setText("Import the Huawei hand tracking SDK and replay configuration first.");
             return;
         }
+        boolean parallax = operation == HidAction.PARALLAX || operation == HidAction.PARALLAX_OPTICAL;
         if (operation == HidAction.HEAD_SLAM || operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT) {
             if (camera != null || cameraSave != null || slamWorker != null) return;
             if (!Cv10KitSlam.available(this)) {
@@ -213,6 +231,8 @@ public final class Cv10KitActivity extends Activity {
                 return;
             }
         }
+        // Parallax head tracking is pure Java/OpenCV and does not need libarvr_slam.so.
+        if (parallax && (camera != null || cameraSave != null || slamWorker != null)) return;
         UsbDevice kit = findKit();
         if (kit == null) {
             refresh();
@@ -224,7 +244,7 @@ public final class Cv10KitActivity extends Activity {
             hasVideo |= kit.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO;
         }
         if ((operation == HidAction.HEAD_SLAM || operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT ||
-                hasVideo && Build.VERSION.SDK_INT >= 28) &&
+                parallax || hasVideo && Build.VERSION.SDK_INT >= 28) &&
                 checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.CAMERA}, USB_CAMERA_PERMISSION);
             return;
@@ -247,11 +267,15 @@ public final class Cv10KitActivity extends Activity {
 
     private void beginHid(UsbDevice device, HidAction operation) {
         if (hidWorker != null) return;
-        if (operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT) {
+        if (operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT ||
+                operation == HidAction.PARALLAX || operation == HidAction.PARALLAX_OPTICAL) {
+            boolean parallaxMode = operation == HidAction.PARALLAX || operation == HidAction.PARALLAX_OPTICAL;
             try {
                 startForegroundService(new Intent(this, Cv10KitTrackingService.class)
                         .putExtra(UsbManager.EXTRA_DEVICE, device)
-                        .putExtra(Cv10KitTrackingService.EXTRA_HANDS, operation == HidAction.OPENXR_KIT));
+                        .putExtra(Cv10KitTrackingService.EXTRA_HANDS, operation == HidAction.OPENXR_KIT)
+                        .putExtra(Cv10KitTrackingService.EXTRA_OPTICAL,
+                                parallaxMode && (operation == HidAction.PARALLAX_OPTICAL || parallaxOptical)));
                 hidStatus.setText("");
             } catch (RuntimeException failure) {
                 hidStatus.setText("Could not start OpenXR locator tracking: " + failure.getMessage());

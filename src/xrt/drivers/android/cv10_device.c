@@ -29,6 +29,11 @@ struct cv10_device
 	struct m_imu_3dof fusion;
 	struct os_thread_helper kit_worker;
 	struct m_relation_history *kit_history;
+	// Protected by kit_worker: retain the last optical position and the IMU-to-optical
+	// rotation across a visual gap, so the head does not snap to the origin when the
+	// stereo reference is momentarily lost.
+	struct xrt_vec3 kit_fallback_position;
+	struct xrt_quat kit_fallback_rotation;
 	bool use_kit;
 	_Atomic float eye_height;
 	_Atomic int wear_state;
@@ -75,8 +80,8 @@ cv10_load_java_class(JNIEnv *env, jobject context, const char *class_name)
 	return (jclass)(*env)->CallObjectMethod(env, loader, load, name);
 }
 
-bool
-cv10_kit_mode(const char *method_name)
+static bool
+cv10_kit_query(const char *method_name, bool with_context)
 {
 	JavaVM *vm = (JavaVM *)android_globals_get_vm();
 	jobject context = android_globals_get_context();
@@ -88,8 +93,13 @@ cv10_kit_mode(const char *method_name)
 	if (env && (*env)->PushLocalFrame(env, 16) == JNI_OK) {
 		jclass cls = cv10_load_java_class(env, context, CV10_KIT_TRACKING_SERVICE);
 		if (!jni_error(env) && cls) {
-			jmethodID method = (*env)->GetStaticMethodID(env, cls, method_name, "()Z");
-			if (method) requested = (*env)->CallStaticBooleanMethod(env, cls, method);
+			const char *signature = with_context ? "(Landroid/content/Context;)Z" : "()Z";
+			jmethodID method = (*env)->GetStaticMethodID(env, cls, method_name, signature);
+			if (method) {
+				requested = with_context
+				                ? (*env)->CallStaticBooleanMethod(env, cls, method, context)
+				                : (*env)->CallStaticBooleanMethod(env, cls, method);
+			}
 			if (jni_error(env)) requested = false;
 		}
 		(*env)->PopLocalFrame(env, NULL);
@@ -97,6 +107,18 @@ cv10_kit_mode(const char *method_name)
 	if (env) jni_error(env);
 	if (attached) (*vm)->DetachCurrentThread(vm);
 	return requested;
+}
+
+bool
+cv10_kit_mode(const char *method_name)
+{
+	return cv10_kit_query(method_name, false);
+}
+
+bool
+cv10_kit_connected(void)
+{
+	return cv10_kit_query("kitConnected", true);
 }
 
 bool
@@ -166,6 +188,16 @@ cv10_kit_worker(void *ptr)
 	if (jni_error(env) || !cls) goto done;
 	jmethodID read = (*env)->GetStaticMethodID(env, cls, "readPose", "([F)J");
 	if (jni_error(env) || !read) goto done;
+	// Seed the fallback eye height from Java (matches the CV10 3DoF presentation path).
+	jmethodID read_height = (*env)->GetStaticMethodID(env, cls, "fallbackEyeHeight", "()F");
+	if (!jni_error(env) && read_height) {
+		float height = (*env)->CallStaticFloatMethod(env, cls, read_height);
+		if (!jni_error(env) && height >= 0.50f && height <= 2.50f) {
+			os_thread_helper_lock(&d->kit_worker);
+			d->kit_fallback_position.y = height;
+			os_thread_helper_unlock(&d->kit_worker);
+		}
+	}
 	// The tracking service places the controllers with the head orientation the app is
 	// rendered with. Without head SLAM that relation only exists here, in the USB-IMU
 	// history, so forward every new sample to it.
@@ -201,6 +233,20 @@ cv10_kit_worker(void *ptr)
 			                          XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 			                          XRT_SPACE_RELATION_POSITION_VALID_BIT |
 			                          XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+			// Remember the last optical pose and the IMU->optical rotation. During a gap we
+			// restore the position and re-apply this rotation to the live IMU orientation.
+			struct xrt_space_relation imu;
+			enum m_relation_history_result imu_result = m_relation_history_get(d->history, time_ns, &imu);
+			os_thread_helper_lock(&d->kit_worker);
+			d->kit_fallback_position = relation.pose.position;
+			if (imu_result == M_RELATION_HISTORY_RESULT_EXACT ||
+			    imu_result == M_RELATION_HISTORY_RESULT_INTERPOLATED) {
+				struct xrt_quat inverse_imu;
+				math_quat_invert(&imu.pose.orientation, &inverse_imu);
+				math_quat_rotate(&relation.pose.orientation, &inverse_imu,
+				                 &d->kit_fallback_rotation);
+			}
+			os_thread_helper_unlock(&d->kit_worker);
 			m_relation_history_push(d->kit_history, &relation, time_ns);
 			previous = time_ns;
 		} else if (time_ns == 0 && previous != 0) {
@@ -345,7 +391,20 @@ cv10_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns, stru
 	int64_t query = at_ns > latest + 50000000 ? latest + 50000000 : at_ns;
 	if (m_relation_history_get(d->history, query, out) != M_RELATION_HISTORY_RESULT_INVALID) {
 		if (d->kit_history) {
-			out->relation_flags &= ~XRT_SPACE_RELATION_POSITION_VALID_BIT;
+			// The stereo reference can lapse for a few frames. Keep the last optical
+			// position valid and align the live IMU rotation to it instead of dropping the
+			// head to the tracking origin (which made the world appear to sink/green-screen).
+			struct xrt_quat rotation;
+			os_thread_helper_lock(&d->kit_worker);
+			out->pose.position = d->kit_fallback_position;
+			rotation = d->kit_fallback_rotation;
+			os_thread_helper_unlock(&d->kit_worker);
+			struct xrt_quat orientation = out->pose.orientation;
+			struct xrt_vec3 angular_velocity = out->angular_velocity;
+			math_quat_rotate(&rotation, &orientation, &out->pose.orientation);
+			math_quat_rotate_vec3(&rotation, &angular_velocity, &out->angular_velocity);
+			out->relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT;
+			out->relation_flags &= ~XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
 		} else {
 			float eye_height = atomic_load_explicit(&d->eye_height, memory_order_relaxed);
 			// Cv10SimulationSettings.headSample returns negative height for a fixed head origin.
@@ -447,6 +506,8 @@ cv10_device_create(void)
 	// The simulated pose already has floor-relative height, so there is no nominal origin lift.
 	u_tracking_origin_init(xdev->tracking_origin, XRT_TRACKING_TYPE_OTHER, "Huawei CV10 IMU");
 	atomic_init(&d->eye_height, CV10_DEFAULT_EYE_HEIGHT_M);
+	d->kit_fallback_position = (struct xrt_vec3){0, CV10_DEFAULT_EYE_HEIGHT_M, 0};
+	d->kit_fallback_rotation = (struct xrt_quat){0, 0, 0, 1};
 	// Prefer 6DoF whenever a complete locator kit is available (auto-started
 	// by the capability probe), or when the user already started the service.
 	// Otherwise stay on the USB-IMU 3DoF path.

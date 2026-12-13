@@ -155,7 +155,15 @@ final class Cv10KitReport {
 
         HmdPose toHmd() {
             if (!valid()) return null;
-            // Factory alignment from TransSlamCoord2Hmd. Apply the rotated lever arm in SLAM space first.
+            return hmdFromLocator(x, y, z, qx, qy, qz, qw);
+        }
+
+        /**
+         * Factory alignment from TransSlamCoord2Hmd. Shared with the Parallax stereo odometry
+         * path, which produces locator-frame poses and needs the identical HMD conversion.
+         */
+        static HmdPose hmdFromLocator(float x, float y, float z, float qx, float qy, float qz, float qw) {
+            // Apply the rotated lever arm in SLAM space first.
             float[] aligned = multiply(qx, qy, qz, qw, 0.211309f, 0.211309f, 0.0468461f, 0.953154f);
             float ax = aligned[0], ay = aligned[1], az = aligned[2], aw = aligned[3];
             float[] lever = multiply(ax, ay, az, aw, -0.059f, -0.029f, 0.018f, 0);
@@ -248,6 +256,15 @@ final class Cv10KitReport {
     static StereoFrame stereo(ByteBuffer plane, int rowStride, int pixelStride) {
         Frame metadata = frame(plane, rowStride, pixelStride);
         return metadata == null ? null : new StereoFrame(metadata, plane, rowStride);
+    }
+
+    // Parallax stereo tracking: contiguous 1280-wide frames with no metadata marker.
+    // The long-exposure head SLAM frames carry frameMarker == 0; short-exposure hand
+    // LED frames carry a nonzero marker and are routed to the optical hand pipeline.
+    static StereoFrame trackingFrame(ByteBuffer plane) {
+        Frame metadata = frame(plane, FRAME_WIDTH, 1);
+        return metadata == null || metadata.frameMarker != 0
+                ? null : new StereoFrame(metadata, plane, FRAME_WIDTH);
     }
 
     private static int u8(ByteBuffer buffer, int at) {

@@ -1,0 +1,48 @@
+# CV10 Parallax 双目 6DoF 移植说明
+
+把 [6dof-hw](https://github.com/niceqwer55555/6dof-hw) 在 Lenovo Y700 + CV10 原厂定位模组上验证过的视差 6DoF 算法移植进本仓库的 Monado OpenXR runtime。目标：让头显在真机上输出真实平移（原厂 `Cv10KitSlam.readPose()` 在该组合上恒返回 -1，导致头显固定在地面原点），并保留手柄的 IMU/光学定位与输入。
+
+## 移植内容
+
+### Java 算法层（新增 13 个类）
+- 头显视觉里程计：`StereoOdometry`（SIFT/CLAHE/RANSAC/PnP/关键帧）、`GyroPose`、`GyroTrace`、`ParallaxRuntimePose`、`PlaneCalibration`、`ParallaxVisualProbe`
+- 手柄：`StereoHands`（LED 灯环双目三角化）、`OpticalHands`（最新帧滤波）、`HandPointer`（独立的stick回正 IMU 指向）、`HandHeight`
+- 采集/组帧：`LocatorVideo`（USB Bulk UVC 长/短曝光双目流）、`FrameAssembly`
+
+### 接入层（修改）
+- `build.gradle`：新增 `org.opencv:opencv:4.12.0` 依赖（算法使用 OpenCV 的 SIFT/CLAHE/PnP）
+- `Cv10KitReport`：新增 `trackingFrame()`（导航元数据帧标记的长曝光帧）
+- `Cv10KitHandParameters`：全零 LED 位置回退到出厂模板（Y700 实机 EEPROM 的 16 颗 LED 全零）
+- `Cv10KitTrackingService`：
+  - `readPose()` 优先消费 `ParallaxRuntimePose`（视差 SLAM），无 parallax 时回退原厂链路
+  - `runParallax()` 独立分支：独占定位器 USB UVC + HID，跑 `ParallaxVisualProbe.runRuntime`
+  - `readHand()` 在 parallax 模式下用 `HandPointer` 朝向 + `OpticalHands` 灯环位置；沿用 cv10 现有 16-float native 布局
+  - `fallbackEyeHeight()` / `kitConnected()` / `handsRequested()` 适配 parallax
+  - 开关：`debug.cv10.parallax=0` 可关闭（默认开启）
+- `Cv10KitActivity`：新增「启用 Parallax 双目 6DoF」两个入口（3DoF 手柄指向 / 双手柄光学实验）与手柄高度校准面板
+- native `cv10_device.c/.h`：手工应用 Y700 的 head-fallback 补丁——视觉参考短暂丢失时保留最后光学位置并用 IMU 旋转对齐，避免头显掉到原点导致世界"下沉/绿屏"
+
+### 未移植（有意为之）
+- **native hand-inputs 补丁的 20-float 手柄布局**：cv10 已深度演进出更完整的 16-float 输入链路（扳机/握把/摇杆/触摸 + 磁力计/VIO/光学融合）。直接替换会破坏既有修复，因此 parallax 手柄输出映射到现有布局，不改 native controller。
+- `ParallaxHeadProbe` / `ParallaxHandCapture` 等探针 UI：属于独立调试 App，不影响 runtime。
+- `Cv10KitCalibration/SlamParameters` 的 undistortionMode：cv10 版本更稳健（超时/重试、双枚举值），保留原样。
+
+## 验证
+
+- 算法层用 OpenCV 4.12 `classes.jar` + Android stub 编译通过（62 class）
+- 接入层 + runtime 全目录编译通过（180 class，0 error），并修复了一处 `systemProperty` 两参数调用错误
+- 复用 6dof-hw 的 4 个算法自测全部通过（数据与 Y700 记录一致）：
+  - `HeadStabilityTest`: 61 moving head poses passed
+  - `OpticalHandsTest`: 30 Hz hold RMS 0.727→0.519 mm, ramp lag 3.629 mm
+  - `HandPointerTest`: Both checks passed
+  - `PlaneCalibrationTest`: passed
+- native 改动所用符号（`math_quat_rotate*`、`m_relation_history_*`）均已确认存在
+
+## 真机使用
+
+1. 在「Huawei 6DoF Kit」套件页点击「启用 Parallax 双目 6DoF（头显 + 手柄指向）」，允许相机/USB 权限
+2. 面向明亮、有纹理的静态场景，等待建立双目参考（约 15 个关键帧）
+3. 手柄水平前指，按住摇杆约 1 秒回正；扣扳机选择
+4. 手柄偏高/偏低时用「手柄高度校准」微调；双手柄光学实验模式需灯环同时入镜且相距约 15 cm
+
+注意：视差头显位姿依赖定位器的长曝光双目流与出厂标定，参考失效时会进入 head-fallback（保留最后位置、撤掉位置跟踪标志）。这是纯软件方案，不依赖原厂 `libarvr_slam.so` 或 NPU。

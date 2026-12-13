@@ -32,6 +32,8 @@ public final class Cv10KitTrackingService extends Service
     private static final String CHANNEL = "cv10_locator_tracking";
     private static final String STOP = "cv10.locator.STOP";
     static final String EXTRA_HANDS = "cv10.locator.EXTRA_HANDS";
+    // Parallax stereo 6DoF: head pose from visual odometry, hands from IMU pointer + optional optics.
+    static final String EXTRA_OPTICAL = "cv10.locator.EXTRA_OPTICAL";
     private static final int NOTIFICATION = 610;
     private static final long STALE_NS = 250_000_000L;
     // Huawei VrPoseState::predictPose / PredictDisplayPose: extrapolate the tracked pose to the
@@ -126,6 +128,8 @@ public final class Cv10KitTrackingService extends Service
     private static volatile String status = "OpenXR locator tracking is stopped.";
     private static volatile TimedPose latest;
     private static volatile boolean trackingHands;
+    // Parallax runtime pose: non-null while the stereo-odometry head path is active.
+    private static volatile ParallaxRuntimePose parallax;
     private static volatile HandInput leftInput, rightInput;
     private static volatile TimedPose leftPose, rightPose;
     // Software-PnP pose (second-level fallback, below a valid SDK pose but above the fixed grip).
@@ -521,6 +525,11 @@ public final class Cv10KitTrackingService extends Service
         // -16 cm was compensating for an inverted camera Y. With the correct vertical the
         // physical offset is small; tune with debug.cv10.hand_y_offset if needed.
         float handYOffset = 0.0f;
+    }
+
+    /** Parallax stereo head tracking is enabled by default (debug.cv10.parallax=0 disables). */
+    private static boolean parallaxEnabled() {
+        return !"0".equals(systemProperty("debug.cv10.parallax"));
     }
 
     /** Reads a system property; empty when unavailable (JVM self-test, no override set). */
@@ -2837,10 +2846,17 @@ public final class Cv10KitTrackingService extends Service
     private static final class HandInput {
         final long arrivalNs;
         final Cv10KitReport.Hand data;
+        // Parallax 3DoF pointer (IMU orientation with optical position in slots 17..19).
+        final HandPointer.Sample pointer;
 
         HandInput(long arrivalNs, Cv10KitReport.Hand data) {
+            this(arrivalNs, data, null);
+        }
+
+        HandInput(long arrivalNs, Cv10KitReport.Hand data, HandPointer.Sample pointer) {
             this.arrivalNs = arrivalNs;
             this.data = data;
+            this.pointer = pointer;
         }
     }
 
@@ -2956,17 +2972,53 @@ public final class Cv10KitTrackingService extends Service
 
     static boolean busy() { return trackingWorker != null; }
 
-    static boolean handsRequested() { return trackingHands && trackingRequested(); }
+    // Parallax head mode also publishes hand poses (IMU pointer + optical ring), so the
+    // hand path must stay live even though trackingHands is false in that mode.
+    static boolean handsRequested() {
+        return (trackingHands || parallax != null) && trackingRequested();
+    }
 
-    static String status() { return status; }
+    static String status() {
+        if (!trackingRequested()) return status;
+        long now = System.nanoTime();
+        return status + (parallax == null ? "" : "\n" + ParallaxVisualProbe.handStatus(now))
+                + "\n定位器 HID：左手 " + (fresh(leftInput, now) ? "收到数据" : "等待数据")
+                + "　右手 " + (fresh(rightInput, now) ? "收到数据" : "等待数据");
+    }
+
+    /** Eye height for the native head fallback while a Parallax pose is active. */
+    static float fallbackEyeHeight() {
+        ParallaxRuntimePose visual = parallax;
+        return visual == null ? ParallaxRuntimePose.DEFAULT_EYE_HEIGHT_M : visual.eyeHeight();
+    }
+
+    /** True when the 12d1:3a09 locator is attached (native prober hook). */
+    static boolean kitConnected(Context context) {
+        UsbManager usb = context.getSystemService(UsbManager.class);
+        if (usb == null) return false;
+        for (UsbDevice device : usb.getDeviceList().values()) {
+            if (device.getVendorId() == Cv10KitReport.VENDOR_ID
+                    && device.getProductId() == Cv10KitReport.PRODUCT_ID) return true;
+        }
+        return false;
+    }
+
+    private static boolean fresh(HandInput sample, long now) {
+        return sample != null && sample.arrivalNs <= now && now - sample.arrivalNs <= 1_000_000_000L;
+    }
 
     private static boolean fresh(TimedPose sample, long now) {
         return sample != null && sample.timeNs <= now && now - sample.timeNs <= STALE_NS;
     }
 
     static long readPose(float[] out) {
+        if (!trackingRequested()) return 0;
+        // Parallax visual odometry is the primary head source: the factory SLAM readPose()
+        // returns -1 on the Y700/CV10 combination, which left the head fixed at the origin.
+        ParallaxRuntimePose visual = parallax;
+        if (visual != null) return visual.read(out, System.nanoTime());
         TimedPose sample = latest;
-        if (!trackingRequested() || !fresh(sample, System.nanoTime())) return 0;
+        if (!fresh(sample, System.nanoTime())) return 0;
         Cv10KitReport.HmdPose pose = sample.pose;
         out[0] = pose.x;
         out[1] = pose.y;
@@ -3997,7 +4049,8 @@ public final class Cv10KitTrackingService extends Service
             if (right) lastHandSeenNsRight = 0L; else lastHandSeenNsLeft = 0L;
             Log.i("CV10_HAND_OFFLINE", (right ? "R" : "L") + " controller offline; hand 3DoF released");
         }
-        if (!requested || !handUsable) return 0;
+        HandPointer.Sample parallaxPointer = parallax != null && input != null ? input.pointer : null;
+        if (!requested || (!handUsable && parallaxPointer == null)) return 0;
         TimedPose sample = right ? rightPose : leftPose;
         boolean tracked = fresh(sample, now);
         String source = tracked ? "SDK" : null;
@@ -4709,7 +4762,100 @@ public final class Cv10KitTrackingService extends Service
             out[8] = tune.invertY ? -outY : outY;
             out[9] = pose.z + (right ? tune.posZRight : tune.posZLeft);
         }
+        // Parallax head mode: use the HandPointer's independent IMU orientation (re-centred by
+        // stick press) and, when the stereo LED tracker has a fresh ring fix, its measured
+        // position. The native kit layout already reads out[0..3]=rotation, out[7..9]=position.
+        if (parallaxPointer != null) {
+            var q = parallaxPointer.orientation();
+            out[0] = (float) q.x();
+            out[1] = (float) q.y();
+            out[2] = (float) q.z();
+            out[3] = (float) q.w();
+            out[4] = 1; // tracked rotation is always available from the IMU pointer
+            poseTimestamp[0] = input.arrivalNs;
+            // Optical ring position from StereoHands (camera-relative); 20-float scratch, then
+            // map into the native 16-float layout at out[7..9].
+            float[] ring = RING_SCRATCH.get();
+            java.util.Arrays.fill(ring, 0f);
+            if (ParallaxVisualProbe.ring(right, now, ring) != 0) {
+                float outY2 = tune.invertY ? -ring[18] : ring[18];
+                out[7] = ring[17] + (right ? tune.posXRight : tune.posXLeft);
+                out[8] = outY2;
+                out[9] = ring[19] + (right ? tune.posZRight : tune.posZLeft);
+            }
+        }
         return input.arrivalNs;
+    }
+
+    private static final ThreadLocal<float[]> RING_SCRATCH =
+            ThreadLocal.withInitial(() -> new float[20]);
+
+    // ---------------------------------------------------------------------------
+    // Parallax stereo 6DoF (ported from 6dof-hw). The head pose comes from visual
+    // odometry + gyroscope; the hands keep the existing cv10 IMU/optical pipeline and
+    // are fed from the same HID stream via runRuntime's input callback.
+    // ---------------------------------------------------------------------------
+
+    /** Feed one HID report into the Parallax hand input slots (pointer + raw data). */
+    private static HandInput parallaxHandInput(byte[] report, boolean right, long arrival,
+            HandInput previous, HandPointer pointer) {
+        Cv10KitReport.Hand current = Cv10KitReport.hand(report, right, arrival);
+        if (current == null || previous != null && current.deviceNs == previous.data.deviceNs
+                && arrival - previous.arrivalNs <= STALE_NS) return previous;
+        HandPointer.Sample sample = pointer == null ? null : pointer.update(current);
+        return new HandInput(arrival, current, sample);
+    }
+
+    /** Factory LED geometry for the optical hand mode; falls back to no template if absent. */
+    private byte[] ledTemplate() {
+        try (var stream = getAssets().open("cv10-kit-sdk/hand-config.bin");
+             var result = new java.io.ByteArrayOutputStream()) {
+            byte[] chunk = new byte[4096];
+            for (int n; (n = stream.read(chunk)) != -1;) result.write(chunk, 0, n);
+            return result.toByteArray();
+        } catch (IOException missing) {
+            Log.w("CV10_PARALLAX", "hand-config.bin not bundled; optical hand mode unavailable");
+            return null;
+        }
+    }
+
+    /**
+     * Run the Parallax visual-odometry head tracker. USB bulk UVC supplies long-exposure
+     * stereo frames; the locator HID supplies the gyro. When {@code optical} is true a
+     * factory LED template enables stereo hand localization from short-exposure frames.
+     */
+    private void runParallax(UsbManager usb, UsbDevice device, boolean optical) {
+        Thread job = Thread.currentThread();
+        try {
+            HandHeight.load(this);
+            status = "Parallax 正在建立双目参考，请面向明亮且有纹理的场景。";
+            var left = new HandPointer(false);
+            var right = new HandPointer(true);
+            byte[] template = optical ? ledTemplate() : null;
+            final byte[] usedTemplate = template;
+            ParallaxVisualProbe.runRuntime(usb, device,
+                    (seconds, frames, clock) -> LocatorVideo.stream(usb, device, frames, clock),
+                    report -> status = report,
+                    parallax,
+                    (report, arrival) -> {
+                        leftInput = parallaxHandInput(report, false, arrival, leftInput, left);
+                        rightInput = parallaxHandInput(report, true, arrival, rightInput, right);
+                    },
+                    usedTemplate);
+        } catch (InterruptedException stopped) {
+            job.interrupt();
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            if (!job.isInterrupted()) status = "Parallax 定位失败：" + failure.getMessage();
+        } finally {
+            parallax = null;
+            ParallaxVisualProbe.handStatus(System.nanoTime());
+            main.post(() -> {
+                if (worker == job) {
+                    worker = null;
+                    stopSelf();
+                }
+            });
+        }
     }
 
     @Override
@@ -4722,6 +4868,7 @@ public final class Cv10KitTrackingService extends Service
             return START_NOT_STICKY;
         }
         boolean handsRequested = intent.getBooleanExtra(EXTRA_HANDS, false);
+        boolean optical = intent.getBooleanExtra(EXTRA_OPTICAL, false);
         // A session can be started head-only (START OPENXR HEAD TRACKING) before the
         // capability probe or the 6DoF KIT button asks for hands. The hand SDK is built
         // once when the worker starts, so a head-only worker can never serve hands.
@@ -4803,7 +4950,19 @@ public final class Cv10KitTrackingService extends Service
             boolean hands = handsRequested;
             trackingHands = hands;
             kit = device;
-            worker = new Thread(() -> runTracking(usb, device, hands), "CV10 locator tracking");
+            // Parallax stereo 6DoF is a head-only mode: it owns the locator USB UVC + HID and
+            // publishes the head through ParallaxRuntimePose. The factory SLAM path is used for
+            // hands mode or when Parallax is explicitly disabled (debug.cv10.parallax=0).
+            boolean useParallax = !hands && parallaxEnabled();
+            final boolean parallaxOptical = optical;
+            if (useParallax) {
+                float eyeHeight = getSharedPreferences("cv10_simulation", MODE_PRIVATE)
+                        .getFloat("height", ParallaxRuntimePose.DEFAULT_EYE_HEIGHT_M);
+                parallax = new ParallaxRuntimePose(eyeHeight, parallaxOptical);
+                worker = new Thread(() -> runParallax(usb, device, parallaxOptical), "CV10 parallax tracking");
+            } else {
+                worker = new Thread(() -> runTracking(usb, device, hands), "CV10 locator tracking");
+            }
             trackingWorker = worker;
             worker.start();
         } catch (IOException | RuntimeException failure) {

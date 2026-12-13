@@ -19,6 +19,9 @@ bool
 cv10_kit_mode(const char *method_name);
 
 bool
+cv10_kit_connected(void);
+
+bool
 cv10_kit_six_dof_capable(void);
 
 int
