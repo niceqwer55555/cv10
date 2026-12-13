@@ -87,9 +87,9 @@ android_prober_autoprobe(struct xrt_auto_prober *xap,
 	U_LOG_I("CV10 controller layout: %d (kitCapable=%d)", layout, kit_capable ? 1 : 0);
 
 	if (layout == CV10_LAYOUT_KIT_PAIR || layout == CV10_LAYOUT_KIT_ONE_PHONE) {
-		struct xrt_device *right = cv10_kit_controller_create(origin, true);
+		struct xrt_device *right = cv10_kit_controller_create(origin, out_xdevs[0], true);
 		if (layout == CV10_LAYOUT_KIT_PAIR) {
-			struct xrt_device *left = cv10_kit_controller_create(origin, false);
+			struct xrt_device *left = cv10_kit_controller_create(origin, out_xdevs[0], false);
 			if (left) out_xdevs[count++] = left;
 			if (left || right) {
 				if (right) out_xdevs[count++] = right;

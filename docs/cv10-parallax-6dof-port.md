@@ -55,3 +55,20 @@
 - 修复：`scripts/build-all.sh` 的 Gradle 公共参数增加 `-PsharedStl=true`，切到 `c++_shared`。该开关为项目预留，用于"消费暴露 C++ 接口的库"的场景；原厂 `libarvr_slam.so` 本就依赖 `libc++_shared.so`（已在打包资产清单中），故共享 STL 与原厂库一致。
 - 第二次构建（run 49075491870）STL 错误消失，但暴露 `t_frame_cv_mat_wrapper.hpp: fatal error: 'opencv2/opencv.hpp' file not found`。原因：AAR 的 Prefab 让 `find_package(OpenCV CONFIG)` 成功，`XRT_HAVE_OPENCV` 被自动置 ON，触发 native `aux_tracking` 编译 OpenCV C++ 包装，但头文件路径未传入。
 - 修复：`build.gradle` 的 CMake 公共参数显式加 `-DXRT_HAVE_OPENCV=OFF`。视差算法只用 OpenCV 的 Java API，native 层保持无 OpenCV，等同加依赖前的状态。
+
+## 手柄漂移修复（第二版）
+
+首版视差移植保留了 cv10 手柄链路，只把 `HandPointer` 的相对朝向写进 `out[0..3]`，真机反馈手柄依然漂移、朝向不准。根因：6dof-hw 的手柄防漂移是 **Java + native 协同**，首版跳过了 native hand-inputs 补丁，导致：
+
+- `HandPointer` 输出的是相对"回正中性帧"的朝向，没有叠加头显水平航向 `pointer_heading`。相对四元数被直接当世界朝向 → 手柄朝向随机、头显转身时手柄不跟随。
+- 没有 native 侧的 shoulder/reach 握持点估算，位置仍靠旧 arm model。
+- 摇杆回正的 epoch 没有传给 native，native 不知道何时重新捕获头显航向。
+
+本次补全（对照 6dof-hw `monado-cv10-hand-inputs.patch` 手工适配到 cv10 深度演进版）：
+
+- `Cv10KitTrackingService.readHand()` parallax 分支输出标准 type-2 布局：`out[4]=2`、`out[7]=epoch`、`out[8]=世界竖直高度修正`、`out[17..19]=相机系灯环位置`，`poseTimestamp[1]=灯环曝光时刻`。
+- `cv10_controller.c`：`CV10_KIT_REPORT_FLOATS` 16→20；新增 `kit_pointer/capture_heading/pointer_heading/ring_*` 字段；识别 `values[4]==2` 为 pointer 模式并撤销位置有效位；新增 `kit_ring_sample()`（轮询线程只存相机系观测）、`resolve_ring_locked()`（查询线程按曝光时刻头显位姿转世界）、`place_kit_pointer()`（回正时捕获头显航向，叠加相对朝向，按肩宽/伸臂估算腕点，融合光学灯环并做高度修正）。
+- `cv10_kit_controller_create()` 接收 head 指针（`create` 内部仍传 NULL 以保留 kit 布局，事后补设 `d->head`）；prober 传入头显设备。
+- 保留 cv10 现有 16 位输入绑定之外的 Touch 扩展（`kit_inputs`）、组件偏移和原厂光学模式，仅新增 pointer 类型分支。
+
+手柄指向现在随头显航向锚定，摇杆回正即重新对齐真实朝向；长时间 IMU 航向漂移通过再次回正消除（与 6dof-hw 一致的交互）。

@@ -4766,23 +4766,37 @@ public final class Cv10KitTrackingService extends Service
         // stick press) and, when the stereo LED tracker has a fresh ring fix, its measured
         // position. The native kit layout already reads out[0..3]=rotation, out[7..9]=position.
         if (parallaxPointer != null) {
+            // 6dof-hw pointer contract (native cv10_controller.c):
+            //   out[0..3] = IMU orientation RELATIVE to the recentered neutral frame,
+            //   out[4]    = 2 (type 2: IMU aiming with an estimated wrist),
+            //   out[7]    = recenter epoch (native re-captures the head heading on change),
+            //   out[8]    = world-up height correction in metres,
+            //   out[17..19] = LED-ring position in the camera frame (optical, optional).
+            // The native side composes pointer_heading (head yaw captured at recenter) with
+            // this relative orientation and estimates the wrist from head + shoulder + reach.
+            // Publishing a bare relative quaternion as a world orientation is what made the
+            // controller drift and point the wrong way when the head turned.
             var q = parallaxPointer.orientation();
             out[0] = (float) q.x();
             out[1] = (float) q.y();
             out[2] = (float) q.z();
             out[3] = (float) q.w();
-            out[4] = 1; // tracked rotation is always available from the IMU pointer
-            poseTimestamp[0] = input.arrivalNs;
-            // Optical ring position from StereoHands (camera-relative); 20-float scratch, then
-            // map into the native 16-float layout at out[7..9].
+            out[4] = 2; // type 2 -> native place_kit_pointer()
+            out[7] = parallaxPointer.epoch();
+            float height = HandHeight.meters() * (tune.invertY ? -1f : 1f);
+            out[8] = Math.abs(height) <= 0.20f ? height : 0f;
+            // Keep the optical ring in camera space; native rotates it by the head pose at
+            // exposure time (see kit_ring_sample/resolve_ring_locked).
             float[] ring = RING_SCRATCH.get();
             java.util.Arrays.fill(ring, 0f);
-            if (ParallaxVisualProbe.ring(right, now, ring) != 0) {
-                float outY2 = tune.invertY ? -ring[18] : ring[18];
-                out[7] = ring[17] + (right ? tune.posXRight : tune.posXLeft);
-                out[8] = outY2;
-                out[9] = ring[19] + (right ? tune.posZRight : tune.posZLeft);
+            long ringNs = ParallaxVisualProbe.ring(right, now, ring);
+            if (ringNs != 0) {
+                out[17] = ring[17];
+                out[18] = tune.invertY ? -ring[18] : ring[18];
+                out[19] = ring[19];
+                if (poseTimestamp.length > 1) poseTimestamp[1] = ringNs;
             }
+            poseTimestamp[0] = input.arrivalNs;
         }
         return input.arrivalNs;
     }

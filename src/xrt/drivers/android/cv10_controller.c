@@ -33,8 +33,9 @@
 #define CV10_AIM_PITCH_REPORT_INDEX 32
 #define CV10_CONTROLLER_REPORT_FLOATS (CV10_AIM_PITCH_REPORT_INDEX + 1)
 // 6DoF kit readHand() extension: 0..9 as before, 10 trigger, 11 grip, 12/13 stick, 14 buttons,
-// 15 touches.
-#define CV10_KIT_REPORT_FLOATS 16
+// 15 touches. Parallax pointer mode (out[4]==2) additionally uses 7=recenter epoch,
+// 8=world-up height correction and 17..19=LED-ring position in the camera frame.
+#define CV10_KIT_REPORT_FLOATS 20
 #define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
 #define CV10_CF20_CLOCK_ALLOWANCE_NS (12 * U_TIME_1MS_IN_NS)
@@ -217,6 +218,18 @@ struct cv10_controller
 	float aim_pitch_degrees;
 	bool kit;
 	bool right;
+	// Parallax IMU pointer (type 2): the Java HandPointer reports an orientation relative
+	// to its recentered neutral frame. The native side captures the head's horizontal
+	// heading on recenter and composes it, then estimates the wrist from head + shoulder.
+	bool kit_pointer;
+	bool capture_heading;
+	struct xrt_quat pointer_heading;
+	float kit_height_m;
+	int64_t ring_local_ns;
+	struct xrt_vec3 ring_local;
+	int64_t ring_ns;
+	struct xrt_vec3 ring_position;
+	bool ring_world_tracked;
 };
 
 static bool
@@ -243,6 +256,7 @@ clear_pose_history_locked(struct cv10_controller *d)
 	m_relation_history_clear(d->history);
 	if (d->phone_grip_history) m_relation_history_clear(d->phone_grip_history);
 	d->pose_ns = 0;
+	d->ring_local_ns = d->ring_ns = 0;
 	d->arm = (struct cv10_arm_model){0};
 	d->cf20_pose = (struct cv10_cf20_pose_filter){0};
 	cv10_cf20_pose_cache_clear(&d->grip_cache);
@@ -557,14 +571,25 @@ update_report_with_poses(struct cv10_controller *d,
 		const float yaw = (!d->kit && !phone) ? values[8] : 0.0f;
 		const bool fixed_position = !d->kit && !phone && values[9] != 0;
 		const uint16_t link_epoch = (!d->kit && !phone) ? (uint16_t)values[13] : 0;
-		const uint16_t home_epoch = !d->kit ? (uint16_t)values[14] : 0;
+		// Kit field 4: 0 unavailable, 1 optical pose, 2 IMU aiming with an estimated wrist.
+		// In pointer reports slot 7 is the recenter epoch and slot 8 the world-up height
+		// correction in metres; in non-pointer kit reports 7..9 remain the world position.
+		const bool pointer = d->kit && values[4] == 2;
+		d->kit_height_m =
+		    pointer && isfinite(values[8]) && fabsf(values[8]) <= 0.20f ? values[8] : 0.0f;
+		const uint16_t home_epoch = pointer ? (uint16_t)values[7] : !d->kit ? (uint16_t)values[14] : 0;
 		const bool moved_origin = fixed_position &&
 		    (d->fixed_origin.x != values[10] || d->fixed_origin.y != values[11] || d->fixed_origin.z != values[12]);
-		const bool reset_pose = d->cf20_yaw != yaw || d->fixed_position != fixed_position || moved_origin ||
+		const bool reset_pose = d->kit_pointer != pointer || d->cf20_yaw != yaw ||
+		                        d->fixed_position != fixed_position || moved_origin ||
 		                        d->link_epoch != link_epoch || d->home_epoch != home_epoch;
 		if (reset_pose) {
 			clear_pose_history_locked(d);
 			d->report_ns = 0;
+			d->kit_pointer = pointer;
+			// A fresh (or newly recentered) pointer must capture the head heading so the
+			// relative IMU orientation is anchored to the real world yaw.
+			if (pointer) d->capture_heading = true;
 			d->fixed_position = fixed_position;
 			d->cf20_yaw = yaw;
 			d->link_epoch = link_epoch;
@@ -604,7 +629,13 @@ update_report_with_poses(struct cv10_controller *d,
 			relation.relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
 			                          XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 			                          XRT_SPACE_RELATION_POSITION_VALID_BIT;
-			if (d->kit) {
+			if (pointer) {
+				// The relative IMU orientation is valid, but the wrist position is not in
+				// this report: slots 7..9 carry epoch/height, not a world position. Clear the
+				// position validity so place_kit_pointer() can estimate it from the head at
+				// query time instead of publishing a bogus position near the origin.
+				relation.relation_flags &= ~XRT_SPACE_RELATION_POSITION_VALID_BIT;
+			} else if (d->kit) {
 				relation.pose.position = (struct xrt_vec3){values[7], values[8], values[9]};
 				relation.relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
 			} else if (phone) {
@@ -664,6 +695,21 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 	update_report_with_poses(d, timestamp, pose_ns, values, NULL, NULL, 0);
 }
 
+// The HID poller can outlive the HMD during teardown. Only copy the camera-local ring
+// observation here; converting it to world space happens under the controller lock in
+// resolve_ring_locked() so we never touch a destroyed head device from this thread.
+static void
+kit_ring_sample(struct cv10_controller *d, int64_t sample_ns, const float *values)
+{
+	if (!report_is_fresh(sample_ns)) return;
+	os_thread_helper_lock(&d->worker);
+	if (d->kit_pointer && sample_ns > d->ring_local_ns) {
+		d->ring_local = (struct xrt_vec3){values[17], values[18], values[19]};
+		d->ring_local_ns = sample_ns;
+	}
+	os_thread_helper_unlock(&d->worker);
+}
+
 static void
 kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 {
@@ -675,8 +721,10 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 	// stick X/Y, button mask, touch mask (see Cv10KitTrackingService.readHand).
 	jfloatArray buffer = (*env)->NewFloatArray(env, CV10_KIT_REPORT_FLOATS);
 	if (!buffer) return;
-	jlongArray pose_time = (*env)->NewLongArray(env, 1);
+	// pose_time[0] = hand report time; pose_time[1] = optical ring exposure time (0 = none).
+	jlongArray pose_time = (*env)->NewLongArray(env, 2);
 	if (!pose_time) return;
+	int64_t last_ring = 0;
 	while (os_thread_helper_is_running(&d->worker)) {
 		int64_t java_timestamp = (*env)->CallStaticLongMethod(env, cls, read, (jboolean)d->right, buffer, pose_time);
 		if (clear_exception(env)) break;
@@ -688,13 +736,17 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 		int64_t timestamp = java_timestamp > 0 ? os_monotonic_get_ns() : 0;
 		if (timestamp > 0) {
 			float values[CV10_KIT_REPORT_FLOATS];
-			jlong pose_ns;
+			jlong times[2] = {0, 0};
 			(*env)->GetFloatArrayRegion(env, buffer, 0, CV10_KIT_REPORT_FLOATS, values);
 			if (clear_exception(env)) break;
-			(*env)->GetLongArrayRegion(env, pose_time, 0, 1, &pose_ns);
+			(*env)->GetLongArrayRegion(env, pose_time, 0, 2, times);
 			if (clear_exception(env)) break;
-			int64_t native_pose_ns = report_is_fresh((int64_t)pose_ns) ? (int64_t)pose_ns : timestamp;
+			int64_t native_pose_ns = report_is_fresh((int64_t)times[0]) ? (int64_t)times[0] : timestamp;
 			update_report(d, timestamp, native_pose_ns, values);
+			if (times[1] > last_ring) {
+				kit_ring_sample(d, (int64_t)times[1], values);
+				last_ring = (int64_t)times[1];
+			}
 		} else {
 			update_report(d, 0, 0, NULL);
 		}
@@ -870,6 +922,77 @@ controller_update_inputs(struct xrt_device *xdev)
 	return XRT_SUCCESS;
 }
 
+// Resolve the camera-local LED ring into the head-anchored room frame. Called under the
+// controller lock during an active pose query, so the head device is guaranteed alive.
+static void
+resolve_ring_locked(struct cv10_controller *d)
+{
+	int64_t ns = d->ring_local_ns;
+	if (ns <= d->ring_ns || !report_is_fresh(ns) || d->head == NULL) return;
+	struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
+	if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, ns, &head) != XRT_SUCCESS ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) return;
+	math_quat_rotate_vec3(&head.pose.orientation, &d->ring_local, &d->ring_position);
+	math_vec3_accum(&head.pose.position, &d->ring_position);
+	d->ring_world_tracked = (head.relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+	d->ring_ns = ns;
+}
+
+// Anchor the IMU pointer orientation to the head and estimate a wrist position. This is the
+// piece that stops the controller drifting: the Java HandPointer reports only an orientation
+// relative to its recentered neutral frame, so without the captured head heading the pointing
+// direction is arbitrary and does not follow the user when they turn their head.
+static void
+place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_relation *out)
+{
+	struct xrt_device *head = d->head;
+	struct xrt_space_relation head_rel = XRT_SPACE_RELATION_ZERO;
+	if (head == NULL ||
+	    xrt_device_get_tracked_pose(head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head_rel) != XRT_SUCCESS ||
+	    !(head_rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT)) {
+		out->relation_flags = 0;
+		return;
+	}
+	const struct xrt_vec3 up = {0, 1, 0}, forward = {0, 0, -1};
+	struct xrt_vec3 gaze;
+	math_quat_rotate_vec3(&head_rel.pose.orientation, &forward, &gaze);
+	if (d->capture_heading) {
+		math_quat_from_angle_vector(atan2f(-gaze.x, -gaze.z), &up, &d->pointer_heading);
+		d->capture_heading = false;
+	}
+	struct xrt_quat relative = out->pose.orientation;
+	math_quat_rotate(&d->pointer_heading, &relative, &out->pose.orientation);
+	// Shoulder offset and forward reach in the captured heading frame.
+	const struct xrt_vec3 shoulder = {d->right ? 0.19f : -0.19f, -0.18f, -0.21f};
+	const struct xrt_vec3 reach = {0, 0, -0.24f};
+	struct xrt_vec3 wrist, arm;
+	math_quat_rotate_vec3(&d->pointer_heading, &shoulder, &wrist);
+	math_quat_rotate_vec3(&out->pose.orientation, &reach, &arm);
+	out->pose.position = head_rel.pose.position;
+	math_vec3_accum(&wrist, &out->pose.position);
+	math_vec3_accum(&arm, &out->pose.position);
+	out->relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
+	                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
+	                      (head_rel.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
+	resolve_ring_locked(d);
+	// Blend toward the last optical ring fix while it is fresh, then ease to the wrist.
+	const int64_t age = os_monotonic_get_ns() - d->ring_ns;
+	if (d->ring_ns && age >= 0 && age < 360 * U_TIME_1MS_IN_NS) {
+		const float t = fminf(1.0f, (360.0f - age * 1e-6f) / 180.0f);
+		const float blend = t * t * (3.0f - 2.0f * t);
+		struct xrt_vec3 *pos = &out->pose.position;
+		pos->x += blend * (d->ring_position.x - pos->x);
+		pos->y += blend * (d->ring_position.y - pos->y);
+		pos->z += blend * (d->ring_position.z - pos->z);
+		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked &&
+		    (head_rel.relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT))
+			out->relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+	}
+	// World-up height correction once, after optical/estimated blending.
+	out->pose.position.y += d->kit_height_m;
+}
+
 static void
 get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_pose *pose)
 {
@@ -907,6 +1030,10 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 		out->pose.orientation.w = 1;
 		return;
 	}
+	// IMU pointer: compose the relative orientation with the captured head heading and
+	// synthesize the wrist position. Optical mode (kit_pointer=false) keeps its measured
+	// position from the history and falls through unchanged.
+	if (d->kit_pointer) place_kit_pointer(d, at_ns, out);
 	pose->aim_orientation = out->pose.orientation;
 	pose->aim_angular_velocity = out->angular_velocity;
 	pose->aim_velocity_valid = (out->relation_flags & XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT) != 0;
@@ -1243,9 +1370,16 @@ cv10_controller_create(struct xrt_device *head, bool phone)
 }
 
 struct xrt_device *
-cv10_kit_controller_create(struct xrt_tracking_origin *origin, bool right)
+cv10_kit_controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, bool right)
 {
-	return controller_create(origin, NULL, right, false, false);
+	// Keep head=NULL in controller_create() so the kit flag and kit input layout are
+	// preserved; only attach the head pointer afterwards so the IMU pointer can anchor
+	// its heading to the live head pose (place_kit_pointer).
+	struct xrt_device *xdev = controller_create(origin, NULL, right, false, false);
+	if (xdev != NULL && head != NULL) {
+		((struct cv10_controller *)xdev)->head = head;
+	}
+	return xdev;
 }
 
 
