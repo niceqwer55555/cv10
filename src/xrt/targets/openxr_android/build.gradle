@@ -264,6 +264,11 @@ android {
                 arguments "-DEigen3_DIR=${project.eigenCMakeDir}",
                     "-DANDROID_PLATFORM=${project.sharedMinSdk}",
                     "-DANDROID_STL=${project.stl}",
+                    // Parallax consumes OpenCV only from the Java layer via the AAR's Java API.
+                    // The AAR's Prefab makes find_package(OpenCV CONFIG) succeed, which would
+                    // auto-enable XRT_HAVE_OPENCV and compile native aux_tracking OpenCV wrappers
+                    // without the C++ include path. Keep the native side OpenCV-free.
+                    "-DXRT_HAVE_OPENCV=OFF",
                     "-DANDROID_ARM_NEON=TRUE",
                     "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (cv10ControllerModelFile.exists() ?
                         cv10ControllerModelFile.absolutePath.replace('\\', '/') : ''),

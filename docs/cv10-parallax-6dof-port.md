@@ -53,3 +53,5 @@
   `[CXX1212] User is using a static STL but library requires a shared STL [//OpenCV/opencv_java4]`。
   原因：OpenCV 4.12 AAR 的 Prefab CMake 目标 `opencv_java4` 使用共享 C++ 运行时，而项目默认 `c++_static`。
 - 修复：`scripts/build-all.sh` 的 Gradle 公共参数增加 `-PsharedStl=true`，切到 `c++_shared`。该开关为项目预留，用于"消费暴露 C++ 接口的库"的场景；原厂 `libarvr_slam.so` 本就依赖 `libc++_shared.so`（已在打包资产清单中），故共享 STL 与原厂库一致。
+- 第二次构建（run 49075491870）STL 错误消失，但暴露 `t_frame_cv_mat_wrapper.hpp: fatal error: 'opencv2/opencv.hpp' file not found`。原因：AAR 的 Prefab 让 `find_package(OpenCV CONFIG)` 成功，`XRT_HAVE_OPENCV` 被自动置 ON，触发 native `aux_tracking` 编译 OpenCV C++ 包装，但头文件路径未传入。
+- 修复：`build.gradle` 的 CMake 公共参数显式加 `-DXRT_HAVE_OPENCV=OFF`。视差算法只用 OpenCV 的 Java API，native 层保持无 OpenCV，等同加依赖前的状态。
