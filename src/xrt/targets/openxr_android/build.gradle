@@ -233,6 +233,11 @@ android {
                 arguments "-DEigen3_DIR=${project.eigenCMakeDir}",
                     "-DANDROID_PLATFORM=${project.sharedMinSdk}",
                     "-DANDROID_STL=${project.stl}",
+                    // OpenCV is consumed only from the Java layer via the AAR's Java API. The
+                    // AAR's Prefab makes find_package(OpenCV CONFIG) succeed, which would
+                    // auto-enable XRT_HAVE_OPENCV and compile native aux_tracking wrappers
+                    // without the C++ include path. Keep the native side OpenCV-free.
+                    "-DXRT_HAVE_OPENCV=OFF",
                     "-DANDROID_ARM_NEON=TRUE",
                     "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
                         rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
@@ -298,6 +303,7 @@ android {
         flavor.externalNativeBuild.cmake.arguments += [
             '-DXRT_FEATURE_SERVICE=ON',
             '-DXRT_BUILD_CV10_SPATIAL_LAUNCHER=ON',
+            '-DXRT_HAVE_OPENCV=OFF',
             "-DXRT_ANDROID_PACKAGE=${cv10ApplicationId}${packageSuffix}",
         ]
         flavor.externalNativeBuild.cmake.targets "openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam", "cv10-kit-uvc"
