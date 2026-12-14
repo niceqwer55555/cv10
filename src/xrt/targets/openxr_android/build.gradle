@@ -335,11 +335,6 @@ android {
         }
     }
     namespace 'org.freedesktop.monado.openxr_runtime'
-    sourceSets {
-        main {
-            jniLibs.srcDirs += ['F:/HUAWEI_CV10_EVO/.research/opencv/jniLibs']
-        }
-    }
     lint {
         fatal 'StopShip'
     }
@@ -372,8 +367,10 @@ dependencies {
     implementation project(':src:xrt:targets:android_common')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion"
-    // Local OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam).
-    implementation fileTree(dir: 'F:/HUAWEI_CV10_EVO/.research/opencv', include: ['classes.jar'])
+    // OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam). The upstream rc9-local
+    // branch used a hardcoded Windows path to a local OpenCV install; use the Maven AAR so the
+    // CI can resolve it. Native side stays OpenCV-free (XRT_HAVE_OPENCV=OFF).
+    implementation "org.opencv:opencv:4.12.0"
     implementation 'org.tensorflow:tensorflow-lite:2.14.0'
     implementation "androidx.constraintlayout:constraintlayout:$androidxConstraintLayoutVersion"
     implementation "com.google.android.material:material:$materialVersion"
