@@ -40,3 +40,16 @@
 「启用 Parallax 头显定位 + 双手柄指向（3DoF 模拟位置）」或「双手柄光学定位」，手柄水平前指、按住摇杆约 1 秒回正。
 
 若此分支真机可用，再决定是否合并回 main。若仍不可用，问题不在手柄算法链路，需要回到真机数据与硬件层面排查。
+
+
+## 分支扶正为 main（2026-12-14）
+
+用户要求把 lc700x 版本扶正为主分支。操作：
+- `lc700x-rc9-sync`（25e3875）快进合并到 `main`（原 7a47153），因是后代关系，无需强推。
+- 旧 main（7a47153）保留为本地备份分支 `main-pre-lc700x`（未推远端，避免多一个受保护分支）。
+- 工作流触发条件从 `[main, lc700x-rc9-sync]` 改回仅 `[main]`（与之前 main 版一致）。
+- 远端临时分支 `lc700x-rc9-sync` 已删除；旧分支的 CI run 49186767085 已取消。
+- 最终 main HEAD = `3772055a24743c1210cc2c99615e4bde083f6159`。
+
+正式交付：CI run `49187588855` 全绿（build-android/build-gamepad/release 均 success），release tag **`cv10-20261214-005104`**（target: main），7 个产物齐全。主 APK HTTP 200、SHA256 与 `SHA256SUMS` 一致（`17b1241e...3c6c3`）；源码快照 `BUILD_INFO.txt` HEAD=`3772055a`，工作流触发为 `[main]`；`classes3.dex` 含 lc700x `HandPointer`（recenter/errorDegrees/interpolate/step）。
+另：同 commit 触发的 `android-guide-pages.yml` publish 任务失败（configure-pages），与编译上传无关。
