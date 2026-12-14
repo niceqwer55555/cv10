@@ -177,6 +177,41 @@ def cv10LauncherPreview = project.findProperty('cv10LauncherPreview') == 'true'
 def cv10PocketXrLegacyPreview = project.findProperty('cv10PocketXrLegacyPreview') == 'true'
 def cv10KitSdkAssets = project.findProperty('cv10KitSdkAssets')
 def bundledKitAssets = layout.buildDirectory.dir('generated/cv10-kit-sdk-assets')
+// Optical hand/controller tracking needs the LED template even when the OEM
+// HandSDK is disabled. Allow bundling just this small asset so static-STL
+// builds stay compatible with ALVR instead of requiring the whole SDK.
+def cv10KitLedTemplate = project.findProperty('cv10KitLedTemplate')
+def bundledLedTemplate = layout.buildDirectory.dir('generated/cv10-kit-led-template')
+if (cv10KitLedTemplate && !cv10KitSdkAssets) {
+    def template = rootProject.file(cv10KitLedTemplate)
+    if (!template.isFile()) {
+        throw new GradleException("Missing CV10 kit LED template: ${template}")
+    }
+    def copyLedTemplate = tasks.register('copyCv10KitLedTemplate', Copy) {
+        from template
+        into new File(bundledLedTemplate.get().asFile, 'cv10-kit-sdk')
+        rename { 'hand-config.bin' }
+    }
+    preBuild.dependsOn(copyLedTemplate)
+}
+// OpenCV's JNI library still depends on the shared C++ runtime even when the
+// runtime itself is statically linked. Ship libc++_shared.so as a standalone
+// library so OpenCVLoader.initLocal() works without reintroducing a DT_NEEDED
+// on libopenxr_monado.so (which would break ALVR's dlopen namespace).
+def cv10OpencvSharedStl = project.findProperty('cv10OpencvSharedStl')
+def bundledOpencvStl = layout.buildDirectory.dir('generated/opencv-shared-stl')
+if (cv10OpencvSharedStl) {
+    def sharedStl = rootProject.file(cv10OpencvSharedStl)
+    if (!sharedStl.isFile()) {
+        throw new GradleException("Missing OpenCV shared STL: ${sharedStl}")
+    }
+    def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
+        from sharedStl
+        into new File(bundledOpencvStl.get().asFile, 'arm64-v8a')
+        rename { 'libc++_shared.so' }
+    }
+    preBuild.dependsOn(copyOpencvStl)
+}
 if (cv10KitSdkAssets) {
     def sdkAssets = rootProject.file(cv10KitSdkAssets)
     def requiredAssets = ['libarvr_slam.so', 'hand-config.bin', 'SDmmm1_fp16_480_640.om', 'libc++_shared.so',
@@ -203,6 +238,12 @@ android {
     ndkVersion "${ndk_version}"
     if (cv10KitSdkAssets) {
         sourceSets.main.assets.srcDir(bundledKitAssets)
+    }
+    if (cv10KitLedTemplate && !cv10KitSdkAssets) {
+        sourceSets.main.assets.srcDir(bundledLedTemplate)
+    }
+    if (cv10OpencvSharedStl) {
+        sourceSets.main.jniLibs.srcDir(bundledOpencvStl)
     }
 
     def cv10Abi = project.findProperty('cv10Abi')

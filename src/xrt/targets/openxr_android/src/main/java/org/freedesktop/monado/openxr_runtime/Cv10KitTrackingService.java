@@ -20,6 +20,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Process;
 import android.util.Log;
 
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** User-started camera access for the runtime's optional locator tracking. */
 public final class Cv10KitTrackingService extends Service implements Cv10KitCamera.Frames {
+    private static final String TAG = "Cv10KitDiag";
     private static final String CHANNEL = "cv10_locator_tracking";
     private static final String STOP = "cv10.locator.STOP";
     static final String EXTRA_OPTICAL = "cv10.locator.EXTRA_OPTICAL";
@@ -173,7 +175,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                 return;
             }
             try {
-                Log.i("CV10_6DOF_PROBE", "autoStart requesting spatial optical worker");
+                Log.i("CV10_6DOF_PROBE", "autoStart requesting spatial optical worker pid="
+                        + Process.myPid() + " optical=" + !kitExcluded + " hands=" + useOemHandSdk);
                 context.startForegroundService(new Intent(context, Cv10KitTrackingService.class)
                         .putExtra(UsbManager.EXTRA_DEVICE, device)
                         .putExtra(EXTRA_OPTICAL, !kitExcluded)
@@ -336,20 +339,54 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     public IBinder onBind(Intent intent) { return null; }
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        Log.i(TAG, "onCreate pid=" + Process.myPid() + " thread=" + Thread.currentThread().getName());
+    }
+
+    /** Diagnostic snapshot: worker is per-instance, trackingWorker is process-wide. */
+    private void logState(String where) {
+        Thread job = trackingWorker;
+        Log.i(TAG, where + " pid=" + Process.myPid()
+                + " worker=" + (worker == null ? "null" : worker.getName() + "/" + worker.getState()
+                        + "/alive=" + worker.isAlive())
+                + " trackingWorker=" + (job == null ? "null" : job.getName() + "/" + job.getState()
+                        + "/alive=" + job.isAlive() + "/interrupted=" + job.isInterrupted()));
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        Log.i(TAG, "onStartCommand ENTER startId=" + startId + " flags=" + flags
+                + " action=" + (intent == null ? "null-intent" : String.valueOf(intent.getAction())));
+        logState("onStartCommand entry");
         if (intent == null || STOP.equals(intent.getAction())) {
+            Log.i(TAG, "onStartCommand EXIT stop branch (null/STOP) startId=" + startId);
             stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (worker != null) return START_NOT_STICKY;
+        if (worker != null) {
+            logState("onStartCommand EXIT existing-worker branch");
+            return START_NOT_STICKY;
+        }
+        Log.i(TAG, "onStartCommand before HandHeight.load");
         HandHeight.load(this);
+        Log.i(TAG, "onStartCommand after HandHeight.load");
         try {
+            Log.i(TAG, "onStartCommand before showNotification");
             showNotification();
-            if (trackingWorker != null) throw new IOException("Wait for the previous locator session to close.");
+            Log.i(TAG, "onStartCommand after showNotification (foreground active)");
+            if (trackingWorker != null) {
+                logState("onStartCommand EXIT stale-trackingWorker branch");
+                throw new IOException("Wait for the previous locator session to close.");
+            }
             UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
             UsbManager usb = getSystemService(UsbManager.class);
             if (device == null || usb == null || device.getVendorId() != Cv10KitReport.VENDOR_ID ||
                     device.getProductId() != Cv10KitReport.PRODUCT_ID || !usb.hasPermission(device)) {
+                Log.i(TAG, "onStartCommand USB rejection: device=" + (device == null ? "null"
+                        : device.getVendorId() + ":" + device.getProductId())
+                        + " usb=" + (usb == null ? "null" : "ok")
+                        + " permission=" + (device != null && usb != null && usb.hasPermission(device)));
                 throw new IOException("Android USB permission is required for the locator.");
             }
             status = "Starting OpenXR locator tracking…";
@@ -362,9 +399,13 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             parallax = (!hands || optical) ? new ParallaxRuntimePose(eyeHeight, optical, cinema) : null;
             worker = new Thread(() -> runTracking(usb, device, hands, optical), "CV10 locator tracking");
             trackingWorker = worker;
+            Log.i(TAG, "onStartCommand starting worker hands=" + hands + " optical=" + optical
+                    + " cinema=" + cinema);
             worker.start();
-        } catch (IOException | RuntimeException failure) {
+            logState("onStartCommand after worker.start");
+        } catch (IOException | RuntimeException | LinkageError failure) {
             status = "OpenXR locator tracking failed: " + failure.getMessage();
+            Log.e(TAG, "onStartCommand FAILURE startId=" + startId + " status=" + status, failure);
             stopSelf(startId);
         }
         return START_NOT_STICKY;
@@ -392,6 +433,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
 
     private void runTracking(UsbManager usb, UsbDevice device, boolean useHands, boolean optical) {
         Thread job = Thread.currentThread();
+        Log.i(TAG, "runTracking ENTER thread=" + job.getName() + " pid=" + Process.myPid()
+                + " useHands=" + useHands + " optical=" + optical);
         try {
             if (!useHands || optical) {
                 var visual = parallax;
@@ -405,6 +448,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                 ParallaxVisualProbe.runRuntime(usb, device,
                         (seconds, frames, clock) -> LocatorVideo.stream(usb, device, frames, clock),
                         report -> status = report, visual, (report, arrival) -> {
+                            logHandReports(report, arrival);
                             leftInput = handInput(report, false, arrival, leftInput, left);
                             rightInput = handInput(report, true, arrival, rightInput, right);
                         }, optical ? ledTemplate() : null, this, useHands);
@@ -412,10 +456,13 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             }
             runHuaweiTracking(job, usb, device, useHands);
         } catch (InterruptedException stopped) {
+            Log.i(TAG, "runTracking interrupted");
             job.interrupt();
         } catch (IOException | RuntimeException | LinkageError failure) {
+            Log.e(TAG, "runTracking FAILURE status=" + status, failure);
             if (!job.isInterrupted()) status = "OpenXR locator tracking failed: " + failure.getMessage();
         } finally {
+            Log.i(TAG, "runTracking FINALLY clearing worker");
             parallax = null;
             liveLeftPointer = null;
             liveRightPointer = null;
@@ -537,6 +584,18 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         }
     }
 
+    private static long lastHidLogNs;
+
+    /** Throttled snapshot of both controller HID reports (diagnostic). */
+    private static void logHandReports(byte[] report, long arrival) {
+        if (arrival - lastHidLogNs < 2_000_000_000L) return;
+        lastHidLogNs = arrival;
+        Cv10KitReport.Hand left = Cv10KitReport.hand(report, false);
+        Cv10KitReport.Hand right = Cv10KitReport.hand(report, true);
+        Log.i(TAG, "hid left=" + (left == null ? "none" : left.deviceNs + "/b" + left.buttons)
+                + " right=" + (right == null ? "none" : right.deviceNs + "/b" + right.buttons));
+    }
+
     private static HandInput updateHand(Cv10KitHands hands, byte[] report, boolean right, long arrival,
             HandInput previous) throws IOException {
         HandInput sample = handInput(report, right, arrival, previous, null);
@@ -604,6 +663,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
 
     @Override
     public void onDestroy() {
+        Log.i(TAG, "onDestroy pid=" + Process.myPid() + " worker="
+                + (worker == null ? "null" : worker.getName() + "/alive=" + worker.isAlive()));
         latest = null;
         clearHands();
         if (worker != null) {
