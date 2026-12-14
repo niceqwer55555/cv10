@@ -255,6 +255,13 @@ android {
                 cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
                 cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
             }
+            // Optional: use a pre-cloned UVCCamera source for FetchContent so
+            // offline builds do not need network access.
+            if (project.findProperty('cv10UvcSrc')) {
+                def uvcSrc = rootProject.file(project.property('cv10UvcSrc')).absolutePath.replace('\\', '/')
+                println "Using local UVCCamera source: ${uvcSrc}"
+                cmake.arguments "-DFETCHCONTENT_SOURCE_DIR_UVCCAMERA=${uvcSrc}"
+            }
         }
 
         // Be sure to copy over licenses formatted as required.
@@ -376,7 +383,15 @@ dependencies {
     // OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam). The upstream rc9-local
     // branch used a hardcoded Windows path to a local OpenCV install; use the Maven AAR so the
     // CI can resolve it. Native side stays OpenCV-free (XRT_HAVE_OPENCV=OFF).
-    implementation "org.opencv:opencv:4.12.0"
+    // Optional local OpenCV AAR (e.g. a build with the Prefab stripped, needed
+    // to keep libopenxr_monado.so on c++_static). Default stays on Maven.
+    def cv10OpencvAar = project.findProperty('cv10OpencvAar')
+    if (cv10OpencvAar) {
+        println "Using local OpenCV AAR: ${cv10OpencvAar}"
+        implementation files(rootProject.file(cv10OpencvAar).absolutePath)
+    } else {
+        implementation "org.opencv:opencv:4.12.0"
+    }
     implementation 'org.tensorflow:tensorflow-lite:2.14.0'
     implementation "androidx.constraintlayout:constraintlayout:$androidxConstraintLayoutVersion"
     implementation "com.google.android.material:material:$materialVersion"
