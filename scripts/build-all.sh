@@ -87,15 +87,21 @@ align_and_sign() {
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > "$ROOT/local.properties"
 chmod +x "$ROOT/gradlew"
 
+# Keep libopenxr_monado.so on c++_static: with a DT_NEEDED on libc++_shared.so the
+# OpenXR loader's dlopen namespace cannot resolve it and ALVR fails to load the
+# runtime. The stock OpenCV AAR's Prefab target forces c++_shared ([CXX1212]), so
+# use the Prefab-stripped AAR below and ship libc++_shared.so only as a standalone
+# library for OpenCV's JNI layer. The LED template is bundled separately so 6DoF
+# tracking starts even without the full (20 MB) kit SDK.
 GRADLE_COMMON=(
     --no-daemon --max-workers 4
     "-PpythonBinary=$(command -v python3)"
     "-PeigenCMakeDir=$EIGEN_DIR"
     "-Pcv10LauncherPreview=true"
-    # Parallax stereo 6DoF pulls in the OpenCV Android AAR, whose Prefab CMake target
-    # (opencv_java4) is built against the shared C++ runtime. c++_static fails configuration
-    # with [CXX1212] "static STL but library requires shared STL", so opt in to c++_shared.
-    "-PsharedStl=true"
+    "-Pcv10UvcSrc=$ROOT/vendor/UVCCamera"
+    "-Pcv10OpencvAar=$ROOT/vendor/opencv/opencv-4.12.0-noprefab.aar"
+    "-Pcv10OpencvSharedStl=$ROOT/vendor/opencv/libcxx"
+    "-Pcv10KitLedTemplate=$ROOT/vendor/cv10-kit-sdk/hand-config.bin"
 )
 
 UNSIGNED="src/xrt/targets/openxr_android/build/outputs/apk/outOfProcess/release/openxr_android-outOfProcess-release-unsigned.apk"

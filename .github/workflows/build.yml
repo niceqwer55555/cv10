@@ -131,7 +131,7 @@ jobs:
           body: |
             从源码离线构建的 Monado CV10 产物，时间戳 tag `${{ needs.build-android.outputs.tag }}`。
 
-            全部附件均由本仓库源码编译：普通版双 ABI、full 版（内置 `vendor/cv10-kit-sdk` 定位资产与控制器模型）、Khronos Broker 1.0.0、Windows Gamepad 接收端。详见 [BUILD.md](BUILD.md)。
+            全部附件均由本仓库源码编译：普通版双 ABI、full 版（内置 `vendor/cv10-kit-sdk` 定位资产与控制器模型）、Khronos Broker 1.0.0、Windows Gamepad 接收端。所有 APK 的 `libopenxr_monado.so` 均为静态 C++ 标准库构建（无 `DT_NEEDED libc++_shared.so`），与 ALVR 等 OpenXR 客户端兼容。详见 [README.md](README.md) 的静态 STL 构建章节。
 
             `Monado-CV10-<tag>-source.tar.gz` 为对应的完整源码快照（含 `vendor/` 离线资产与模型，附 `BUILD_INFO.txt` 标注 commit），解压后用 `scripts/build-all.sh` 可离线重建全部 Android 产物。
 

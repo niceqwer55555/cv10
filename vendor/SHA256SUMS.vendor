@@ -12,3 +12,6 @@ a105490330baef0c97d8bf031ef94594db52539e713ccdd82799b884a2dfdcc5  cv10-kit-sdk/b
 1ce06965398904ae90fcc1d62c7e665014153e6e81cc2dc0bf34b5c60a70f934  cv10-models/cv10_kit_left.glb
 8487df9334181d85b9a49a40521f3104d34387ec408bacc07cf5d4e69ed06b17  cv10-models/cv10_kit_right.glb
 814b0a72b22d77bd13334f663cf0d42cee79101a3db03afca218d9f66a77e626  cv10-models/phone.glb
+dde0c5be74819f32779a6d8d2b635567ce511421b7bd9b220eac076fb5d8c4a1  opencv/opencv-4.12.0-noprefab.aar
+83269b3124a287fac36b17c9fb64beb398c83dad6677b19ce63cf80d09966fd7  opencv/libcxx/arm64-v8a/libc++_shared.so
+49b35da8db470f462802b526140fd95c4005408b8fb576878158fb890b26310c  opencv/libcxx/armeabi-v7a/libc++_shared.so

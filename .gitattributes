@@ -1,0 +1,4 @@
+# Checksum manifests must stay LF on every platform: sha256sum -c treats a
+# trailing CR as part of the filename and fails on Linux CI.
+vendor/SHA256SUMS.vendor text eol=lf
+*.sh text eol=lf

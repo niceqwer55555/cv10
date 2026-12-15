@@ -261,6 +261,23 @@ Windows 使用 JDK 17、Python 3、Android SDK Platform 35、Build Tools 34.0.0�
 
 本地构建可指定 `-Pcv10KitSdkAssets=D:/path/to/kit-assets`。在该目录的 `cv10-kit-sdk/` 下放置已核对摘要的 `libarvr_slam.so`、`libVR6Dof.so`、`libc++_shared.so`、`libhiai_ir.so`、`libhiai.so`、`libhcl.so`、`libhiai_hcl_model_runtime.so`、`SDmmm1_fp16_480_640.om` 和按套件文档生成的 `hand-config.bin`。运行时在使用定位功能时校验并从 APK 解出所需的资源。
 
+### 静态 STL 构建（ALVR 兼容）与离线依赖
+
+`libopenxr_monado.so` 必须保持 **c++_static**：一旦带上 `DT_NEEDED libc++_shared.so`，OpenXR loader 的 dlopen 命名空间无法解析该依赖，ALVR 等客户端加载运行时会失败。仓库自带的 `scripts/build-all.sh` 与下述本地命令都采用这条路径，两者构建出的运行时一致。
+
+原版 OpenCV AAR 的 Prefab CMake 目标强制 c++_shared（配置时报 `[CXX1212]`），因此静态 STL 构建改用仓库内已去除 Prefab 的 AAR，并把 `libc++_shared.so` 仅作为独立库打包给 OpenCV 的 JNI 层：
+
+```powershell
+.\gradlew.bat "-Pcv10Abi=arm64-v8a" "-Pcv10LauncherPreview=true" `
+  "-Pcv10UvcSrc=D:/path/to/repo/vendor/UVCCamera" `
+  "-Pcv10OpencvAar=D:/path/to/repo/vendor/opencv/opencv-4.12.0-noprefab.aar" `
+  "-Pcv10OpencvSharedStl=D:/path/to/repo/vendor/opencv/libcxx" `
+  "-Pcv10KitLedTemplate=D:/path/to/repo/vendor/cv10-kit-sdk/hand-config.bin" `
+  :src:xrt:targets:openxr_android:assembleOutOfProcessDebug
+```
+
+`-Pcv10OpencvSharedStl` 接收单个 `.so` 文件或含 `<abi>/libc++_shared.so` 子目录的目录（双 ABI 构建用后者）。`-Pcv10KitLedTemplate` 只打包 6DoF 光斑模板 `hand-config.bin`，避免 worker 启动时因缺资产退出；指定 `-Pcv10KitSdkAssets` 时该开关自动让位给完整套件资产。所有 vendor 文件由 `vendor/SHA256SUMS.vendor` 校验，CI 在构建前执行 `sha256sum -c`。
+
 CV10 初始设置沿用 Fold7 的验收配置，虚拟瞳距 71 mm、单眼渲染 2240×2240、开启中心锐化、眼镜亮度 4 档。Pocket XR 预览初始开启宽画布。已有用户设置优先，系统服务和权限按设备在首页授权。
 
 公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格按设备坐标存储：局部 +Z 指向屏幕正面，+Y 指向手机顶边，不做烘焙旋转。竖握时模型顶部朝上、屏幕朝向使用者，屏幕平面与射线平行；平托时顶部顺着射线。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算。

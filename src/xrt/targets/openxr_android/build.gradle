@@ -198,19 +198,30 @@ if (cv10KitLedTemplate && !cv10KitSdkAssets) {
 // runtime itself is statically linked. Ship libc++_shared.so as a standalone
 // library so OpenCVLoader.initLocal() works without reintroducing a DT_NEEDED
 // on libopenxr_monado.so (which would break ALVR's dlopen namespace).
+// Accept either a single .so file (legacy: placed under arm64-v8a) or a
+// directory containing <abi>/libc++_shared.so subfolders (needed for dual-ABI
+// CI builds, since the library is ABI-specific).
 def cv10OpencvSharedStl = project.findProperty('cv10OpencvSharedStl')
 def bundledOpencvStl = layout.buildDirectory.dir('generated/opencv-shared-stl')
 if (cv10OpencvSharedStl) {
     def sharedStl = rootProject.file(cv10OpencvSharedStl)
-    if (!sharedStl.isFile()) {
+    if (sharedStl.isDirectory()) {
+        def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
+            from sharedStl
+            into bundledOpencvStl
+            include '*/libc++_shared.so'
+        }
+        preBuild.dependsOn(copyOpencvStl)
+    } else if (sharedStl.isFile()) {
+        def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
+            from sharedStl
+            into new File(bundledOpencvStl.get().asFile, 'arm64-v8a')
+            rename { 'libc++_shared.so' }
+        }
+        preBuild.dependsOn(copyOpencvStl)
+    } else {
         throw new GradleException("Missing OpenCV shared STL: ${sharedStl}")
     }
-    def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
-        from sharedStl
-        into new File(bundledOpencvStl.get().asFile, 'arm64-v8a')
-        rename { 'libc++_shared.so' }
-    }
-    preBuild.dependsOn(copyOpencvStl)
 }
 if (cv10KitSdkAssets) {
     def sdkAssets = rootProject.file(cv10KitSdkAssets)
