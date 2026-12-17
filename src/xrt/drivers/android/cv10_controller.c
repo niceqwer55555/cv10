@@ -1418,7 +1418,34 @@ controller_roles(struct xrt_system_devices *xsysd, struct xrt_system_roles *out)
 	}
 
 	int32_t picked[2] = {-1, -1};
+
+	/* Phase 1: honour explicit per-hand device pins before any fallback.
+	 * A device pinned to one hand must never be stolen to fill the other
+	 * hand when that hand's own pinned device is offline. Otherwise a
+	 * missing phone pinned to the left lets the right-hand CF20 fall back
+	 * into the left slot and show up as a left controller in the app. */
 	for (int side = 0; side < 2; side++) {
+		if (!have_selection || stored[side] == -1) continue;
+		int32_t kit_side = side == 0 ? (kit_left_ready ? anchor->kit_left_index : -1)
+		                             : (kit_right_ready ? anchor->kit_right_index : -1);
+		int32_t candidate = -1;
+		if (desired[side] == CV10_DEV_PHONE) {
+			candidate = phone_ready ? (int32_t)anchor->phone_index : -1;
+		} else if (desired[side] == CV10_DEV_CF20) {
+			candidate = cf_ready ? (int32_t)anchor->cf20_index : -1;
+		} else if (desired[side] == CV10_DEV_KIT) {
+			candidate = kit_side;
+		}
+		if (candidate >= 0 && candidate != picked[0] && candidate != picked[1]) {
+			picked[side] = candidate;
+		}
+	}
+
+	/* Phase 2: resolve the remaining hands. Automatic/legacy hands and any
+	 * pinned device that is offline may fall back to another ready device,
+	 * but never to one already claimed by an explicit pin in phase 1. */
+	for (int side = 0; side < 2; side++) {
+		if (picked[side] >= 0) continue;
 		int32_t kit_side = side == 0 ? (kit_left_ready ? anchor->kit_left_index : -1)
 		                             : (kit_right_ready ? anchor->kit_right_index : -1);
 		int32_t candidate = -1;
@@ -1455,6 +1482,8 @@ controller_roles(struct xrt_system_devices *xsysd, struct xrt_system_roles *out)
 		left = anchor->secondary_index;
 	}
 	if (left != anchor->roles.left || right != anchor->roles.right) {
+		U_LOG_I("CV10 roles changed: left=%d right=%d (cf20=%d phone=%d)",
+		        left, right, (int)anchor->cf20_index, (int)anchor->phone_index);
 		anchor->roles.generation_id++;
 		anchor->roles.left = left;
 		anchor->roles.right = right;
