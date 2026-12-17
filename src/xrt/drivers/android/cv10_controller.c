@@ -1432,7 +1432,10 @@ controller_roles(struct xrt_system_devices *xsysd, struct xrt_system_roles *out)
 			candidate = kit_side;
 		}
 		if (candidate >= 0 && (candidate == picked[0] || candidate == picked[1])) candidate = -1;
-		if (candidate < 0 && desired[side] != CV10_DEV_NONE) {
+		/* Only the automatic pick may substitute a device. A device pinned to one hand
+		 * must not be promoted into the opposite empty hand when it is absent: that
+		 * silently turned the physical right controller into OpenXR /user/hand/left. */
+		if (candidate < 0 && desired[side] == CV10_DEV_LEGACY) {
 			int32_t fallbacks[4] = {side == 0 ? legacy_left : legacy_right, kit_side,
 			                        phone_ready ? (int32_t)anchor->phone_index : -1,
 			                        cf_ready ? (int32_t)anchor->cf20_index : -1};
