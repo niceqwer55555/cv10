@@ -34,13 +34,14 @@ final class Cv10ControllerLink implements AutoCloseable {
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final String TAG = "Cv10Controller";
     private static final long CONNECT_TIMEOUT_MS = 20000;
-    private static final long DISCOVERY_TIMEOUT_MS = 20000;
+    private static final long DISCOVERY_TIMEOUT_MS = 5000;
     private static final long DISCOVERY_DELAY_MS = 1000;
+    private static final long DISCOVERY_RETRY_MS = 1000;
     private static final long SUBSCRIPTION_DELAY_MS = 500;
     private static final long SUBSCRIPTION_TIMEOUT_MS = 5000;
     private static final long FIRST_INPUT_TIMEOUT_MS = 5000;
     private static final long FIRMWARE_TIMEOUT_MS = 3000;
-    private static final long COOLDOWN_MS = 15000;
+    private static final long COOLDOWN_MS = 3000;
     private static final int FAST_RETRIES = 3;
     private static final int GATT_ERROR_133 = 133;
     static final long PAIR_VERIFICATION_MS = CONNECT_TIMEOUT_MS + DISCOVERY_DELAY_MS + DISCOVERY_TIMEOUT_MS +
@@ -109,6 +110,8 @@ final class Cv10ControllerLink implements AutoCloseable {
     private BluetoothGattCharacteristic input, controlWrite;
     private BluetoothGattDescriptor pending;
     private Runnable phaseTask;
+    private Runnable discoveryRetryTask;
+    private int discoveryAttempts;
     private Phase phase = Phase.IDLE;
     private long phaseStartedMs;
     private int fastRetries;
@@ -219,6 +222,10 @@ final class Cv10ControllerLink implements AutoCloseable {
 
     private void release() {
         cancelPhaseTask();
+        if (discoveryRetryTask != null) {
+            handler.removeCallbacks(discoveryRetryTask);
+            discoveryRetryTask = null;
+        }
         handler.removeCallbacks(versionTimeout);
         BluetoothGatt previous = gatt;
         gatt = null;
@@ -276,11 +283,39 @@ final class Cv10ControllerLink implements AutoCloseable {
     }
 
     private void discover() {
+        discoveryAttempts = 0;
+        issueDiscovery();
+    }
+
+    /**
+     * Android's BluetoothGatt.discoverServices() can be silently dropped when the stack's
+     * GATT connection id is not ready yet: it still returns true, but onServicesDiscovered
+     * never fires ("discoverServices() - No connection for ..."). Instead of idling until the
+     * 20 s watchdog, re-issue discovery a few times on the SAME link — by then connId is ready
+     * and discovery completes in ~12 ms. This avoids tearing down and rebuilding the link.
+     */
+    private void issueDiscovery() {
         enter(Phase.DISCOVER, DISCOVERY_TIMEOUT_MS, () -> retry("Service discovery timed out", 0));
+        boolean started = false;
         try {
-            if (!gatt.discoverServices()) retry("Service discovery failed to start", 0);
+            started = gatt.discoverServices();
         } catch (SecurityException error) {
             waitForBluetooth();
+            return;
+        }
+        discoveryAttempts++;
+        if (!started) {
+            retry("Service discovery failed to start", 0);
+            return;
+        }
+        if (discoveryAttempts < 4) {
+            if (discoveryRetryTask != null) handler.removeCallbacks(discoveryRetryTask);
+            discoveryRetryTask = () -> {
+                if (closed || phase != Phase.DISCOVER) return;
+                Log.i(TAG, "Re-issuing service discovery (attempt " + (discoveryAttempts + 1) + ")");
+                issueDiscovery();
+            };
+            handler.postDelayed(discoveryRetryTask, DISCOVERY_RETRY_MS);
         }
     }
 
