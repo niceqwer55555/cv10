@@ -1,0 +1,482 @@
+xargs: environment is too large for exec
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.12/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :src:xrt:targets:openxr_android
+Using Eigen as specified/detected in project.eigenCMakeDir: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/build/intermediates/eigen-build
+0.1.4-rc.14-rolefix
+118
+Path to Python 3 explicitly specified: C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe
+Using local UVCCamera source: F:/PY/VrGlass/Andriod/cv10/vendor/UVCCamera
+Using local OpenCV AAR: F:/PY/VrGlass/Andriod/cv10/vendor/opencv/opencv-4.12.0-noprefab.aar
+
+> Task :src:xrt:targets:openxr_android:downloadEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:unpackEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:configureEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:copyLicenses UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:preBuild UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:preOutOfProcessDebugBuild UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugNativeDebugMetadata NO-SOURCE
+> Task :src:xrt:auxiliary:preBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:preDebugBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:generateDebugResValues
+> Task :src:xrt:auxiliary:generateDebugResources
+> Task :src:xrt:auxiliary:packageDebugResources
+> Task :src:xrt:auxiliary:parseDebugLocalResources
+> Task :src:xrt:auxiliary:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:ipc:preBuild UP-TO-DATE
+> Task :src:xrt:ipc:preDebugBuild UP-TO-DATE
+> Task :src:xrt:ipc:generateDebugResValues
+> Task :src:xrt:auxiliary:generateDebugRFile
+> Task :src:xrt:ipc:generateDebugResources
+> Task :src:xrt:auxiliary:javaPreCompileDebug
+> Task :src:xrt:ipc:packageDebugResources
+> Task :src:xrt:ipc:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:ipc:parseDebugLocalResources
+> Task :src:xrt:ipc:generateDebugBuildConfig
+> Task :src:xrt:auxiliary:cardboard:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:auxiliary:cardboard:preBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:preDebugBuild UP-TO-DATE
+> Task :src:xrt:ipc:javaPreCompileDebug
+> Task :src:xrt:ipc:generateDebugRFile
+> Task :src:xrt:auxiliary:compileDebugAidl
+> Task :src:xrt:auxiliary:cardboard:dataBindingMergeDependencyArtifactsDebug
+> Task :src:xrt:auxiliary:cardboard:generateDebugResValues
+> Task :src:xrt:auxiliary:cardboard:generateDebugResources
+> Task :src:xrt:ipc:compileDebugAidl
+> Task :src:xrt:auxiliary:cardboard:packageDebugResources
+> Task :src:xrt:auxiliary:cardboard:dataBindingGenBaseClassesDebug
+> Task :src:xrt:auxiliary:cardboard:javaPreCompileDebug
+> Task :src:xrt:auxiliary:cardboard:parseDebugLocalResources
+> Task :src:xrt:targets:android_common:ConvertSvgToXml-ic_feathericons_settings.svg UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml-ic_feathericons_x.svg UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml UP-TO-DATE
+> Task :src:xrt:targets:android_common:preBuild UP-TO-DATE
+> Task :src:xrt:targets:android_common:preDebugBuild UP-TO-DATE
+> Task :src:xrt:targets:android_common:generateDebugResValues
+> Task :src:xrt:targets:android_common:generateDebugResources
+> Task :src:xrt:auxiliary:cardboard:generateDebugRFile
+> Task :src:xrt:targets:android_common:packageDebugResources
+> Task :src:xrt:targets:android_common:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:targets:android_common:parseDebugLocalResources
+> Task :src:xrt:targets:android_common:javaPreCompileDebug
+> Task :src:xrt:targets:openxr_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugBuildConfig
+> Task :src:xrt:targets:android_common:generateDebugRFile
+> Task :src:xrt:auxiliary:compileDebugLibraryResources
+> Task :src:xrt:ipc:compileDebugLibraryResources
+> Task :src:xrt:auxiliary:cardboard:compileDebugLibraryResources
+> Task :src:xrt:targets:android_common:compileDebugLibraryResources
+> Task :src:xrt:ipc:writeDebugAarMetadata
+> Task :src:xrt:auxiliary:writeDebugAarMetadata
+> Task :src:xrt:auxiliary:cardboard:writeDebugAarMetadata
+> Task :src:xrt:targets:android_common:writeDebugAarMetadata
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugResValues
+> Task :src:xrt:targets:openxr_android:collectDependencies UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:checkOutOfProcessDebugAarMetadata
+> Task :src:xrt:auxiliary:compileDebugKotlin
+> Task :src:xrt:auxiliary:cardboard:compileDebugKotlin
+> Task :src:xrt:targets:openxr_android:prepareLibraryDefinitionsOutOfProcessDebug
+
+> Task :src:xrt:auxiliary:compileDebugJavaWithJavac
+注: 某些输入文件使用或覆盖了已过时的 API。
+注: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+
+> Task :src:xrt:auxiliary:cardboard:compileDebugJavaWithJavac
+> Task :src:xrt:auxiliary:transformDebugClassesWithAsm
+> Task :src:xrt:auxiliary:cardboard:bundleLibCompileToJarDebug
+> Task :src:xrt:targets:openxr_android:mapOutOfProcessDebugSourceSetPaths
+> Task :src:xrt:auxiliary:bundleLibCompileToJarDebug
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugResources
+> Task :src:xrt:auxiliary:bundleLibRuntimeToJarDebug
+
+> Task :src:xrt:ipc:kaptGenerateStubsDebugKotlin
+w: Kapt currently doesn't support language version 2.0+. Falling back to 1.9.
+
+> Task :src:xrt:targets:android_common:kaptGenerateStubsDebugKotlin
+w: Kapt currently doesn't support language version 2.0+. Falling back to 1.9.
+
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugResources
+> Task :src:xrt:targets:openxr_android:createOutOfProcessDebugCompatibleScreenManifests
+> Task :src:xrt:auxiliary:extractDeepLinksDebug
+> Task :src:xrt:ipc:extractDeepLinksDebug
+> Task :src:xrt:ipc:processDebugManifest
+> Task :src:xrt:auxiliary:processDebugManifest
+> Task :src:xrt:auxiliary:cardboard:extractDeepLinksDebug
+> Task :src:xrt:targets:android_common:extractDeepLinksDebug
+> Task :src:xrt:auxiliary:cardboard:processDebugManifest
+> Task :src:xrt:targets:openxr_android:extractDeepLinksOutOfProcessDebug
+> Task :src:xrt:targets:android_common:processDebugManifest
+> Task :src:xrt:targets:openxr_android:javaPreCompileOutOfProcessDebug
+
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugMainManifest
+[org.tensorflow:tensorflow-lite:2.14.0] C:\Users\555\.gradle\caches\8.12\transforms\5bcded40ceffceadc1109ab276ec6f8c\transformed\tensorflow-lite-2.14.0\AndroidManifest.xml Warning:
+	Namespace 'org.tensorflow.lite' is used in multiple modules and/or libraries: org.tensorflow:tensorflow-lite:2.14.0, org.tensorflow:tensorflow-lite-api:2.14.0. Please ensure that all modules and libraries have a unique namespace. For more information, See https://developer.android.com/studio/build/configure-app-module#set-namespace
+F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android\src\main\AndroidManifest.xml:62:5-77 Warning:
+	Element uses-permission#android.permission.FOREGROUND_SERVICE at AndroidManifest.xml:62:5-77 duplicated with element declared at AndroidManifest.xml:17:5-77
+
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugManifest
+> Task :src:xrt:auxiliary:mergeDebugShaders
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugManifestForPackage
+> Task :src:xrt:auxiliary:compileDebugShaders NO-SOURCE
+> Task :src:xrt:auxiliary:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:packageDebugAssets
+> Task :src:xrt:ipc:mergeDebugShaders
+> Task :src:xrt:ipc:compileDebugShaders NO-SOURCE
+> Task :src:xrt:ipc:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:ipc:packageDebugAssets
+> Task :src:xrt:auxiliary:cardboard:mergeDebugShaders
+> Task :src:xrt:auxiliary:cardboard:compileDebugShaders NO-SOURCE
+> Task :src:xrt:auxiliary:cardboard:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:packageDebugAssets
+> Task :src:xrt:targets:android_common:mergeDebugShaders
+> Task :src:xrt:targets:android_common:compileDebugShaders NO-SOURCE
+> Task :src:xrt:targets:android_common:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:android_common:packageDebugAssets
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugShaders
+> Task :src:xrt:targets:openxr_android:compileOutOfProcessDebugShaders NO-SOURCE
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugAssets
+> Task :src:xrt:targets:openxr_android:compressOutOfProcessDebugAssets
+> Task :src:xrt:ipc:kaptDebugKotlin
+> Task :src:xrt:targets:android_common:kaptDebugKotlin
+> Task :src:xrt:targets:openxr_android:checkOutOfProcessDebugDuplicateClasses
+
+> Task :src:xrt:ipc:compileDebugKotlin
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/ipc/android/src/main/java/org/freedesktop/monado/ipc/MonadoService.kt:138:9 '@Deprecated(...) fun stopForeground(p0: Boolean): Unit' is deprecated. Deprecated in Java.
+
+> Task :src:xrt:targets:android_common:compileDebugKotlin
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/android_common/src/main/java/org/freedesktop/monado/android_common/DisplayOverOtherAppsStatusFragment.kt:70:13 '@Deprecated(...) fun startActivityForResult(@SuppressLint(...) p0: Intent!, p1: Int): Unit' is deprecated. Deprecated in Java.
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/android_common/src/main/java/org/freedesktop/monado/android_common/DisplayOverOtherAppsStatusFragment.kt:74:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Please add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/android_common/src/main/java/org/freedesktop/monado/android_common/DisplayOverOtherAppsStatusFragment.kt:81:13 '@Deprecated(...) val isRuntimeServiceRunning: Boolean' is deprecated. DEPRECATION.
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/android_common/src/main/java/org/freedesktop/monado/android_common/DisplayOverOtherAppsStatusFragment.kt:95:32 '@Deprecated(...) fun getRunningServices(p0: Int): (MutableList<ActivityManager.RunningServiceInfo!>..List<ActivityManager.RunningServiceInfo!>?)' is deprecated. Deprecated in Java.
+
+> Task :src:xrt:ipc:compileDebugJavaWithJavac
+注: 某些输入文件使用或覆盖了已过时的 API。
+注: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugResources
+> Task :src:xrt:ipc:transformDebugClassesWithAsm
+> Task :src:xrt:targets:android_common:compileDebugJavaWithJavac
+> Task :src:xrt:ipc:bundleLibCompileToJarDebug
+> Task :src:xrt:auxiliary:cardboard:bundleLibRuntimeToDirDebug
+> Task :src:xrt:targets:android_common:transformDebugClassesWithAsm
+> Task :src:xrt:targets:android_common:bundleLibCompileToJarDebug
+> Task :src:xrt:ipc:bundleLibRuntimeToDirDebug
+> Task :src:xrt:auxiliary:bundleLibRuntimeToDirDebug
+> Task :src:xrt:auxiliary:cardboard:bundleLibRuntimeToJarDebug
+> Task :src:xrt:targets:android_common:bundleLibRuntimeToJarDebug
+> Task :src:xrt:ipc:bundleLibRuntimeToJarDebug
+> Task :src:xrt:auxiliary:processDebugJavaRes
+> Task :src:xrt:targets:android_common:bundleLibRuntimeToDirDebug
+> Task :src:xrt:ipc:processDebugJavaRes
+> Task :src:xrt:auxiliary:cardboard:processDebugJavaRes
+> Task :src:xrt:targets:android_common:processDebugJavaRes
+> Task :src:xrt:auxiliary:mergeDebugJniLibFolders
+> Task :src:xrt:auxiliary:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:auxiliary:copyDebugJniLibsProjectOnly
+> Task :src:xrt:targets:openxr_android:mergeLibDexOutOfProcessDebug
+> Task :src:xrt:ipc:mergeDebugJniLibFolders
+> Task :src:xrt:ipc:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:ipc:copyDebugJniLibsProjectOnly
+> Task :src:xrt:auxiliary:cardboard:mergeDebugJniLibFolders
+> Task :src:xrt:auxiliary:cardboard:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:auxiliary:cardboard:copyDebugJniLibsProjectOnly
+> Task :src:xrt:targets:android_common:mergeDebugJniLibFolders
+> Task :src:xrt:targets:android_common:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:targets:android_common:copyDebugJniLibsProjectOnly
+> Task :src:xrt:targets:openxr_android:desugarOutOfProcessDebugFileDependencies
+
+> Task :src:xrt:targets:openxr_android:configureCMakeDebug[arm64-v8a]-2
+[CXX5304] This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+[CXX5304] This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+[CXX5304] Observed package id 'ndk;26.1.10909125' in inconsistent location 'D:\Tools\AndroidSDK\ndk\26.3.11579264' (Expected 'D:\Tools\AndroidSDK\ndk\26.1.10909125')
+[CXX5304] Observed package id 'ndk;26.1.10909125' in inconsistent location 'D:\Tools\AndroidSDK\ndk\26.3.11579264' (Expected 'D:\Tools\AndroidSDK\ndk\26.1.10909125')
+[CXX5304] Already observed package id 'ndk;26.1.10909125' in 'D:\Tools\AndroidSDK\ndk\26.1.10909125'. Skipping duplicate at 'D:\Tools\AndroidSDK\ndk\26.3.11579264'
+[CXX5304] Already observed package id 'ndk;26.1.10909125' in 'D:\Tools\AndroidSDK\ndk\26.1.10909125'. Skipping duplicate at 'D:\Tools\AndroidSDK\ndk\26.3.11579264'
+C/C++: CMake Error at cmake/SPIR-V.cmake:8 (message):
+C/C++:   glslangValidator required - source maintained at
+C/C++:   https://github.com/KhronosGroup/glslang
+C/C++: Call Stack (most recent call first):
+C/C++:   CMakeLists.txt:66 (include)
+
+> Task :src:xrt:targets:openxr_android:configureCMakeDebug[arm64-v8a]-2 FAILED
+
+> Task :src:xrt:targets:openxr_android:kaptGenerateStubsOutOfProcessDebugKotlin
+w: Kapt currently doesn't support language version 2.0+. Falling back to 1.9.
+
+[Incubating] Problems report is available at: file:///F:/PY/VrGlass/Andriod/cv10/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':src:xrt:targets:openxr_android:configureCMakeDebug[arm64-v8a]-2'.
+> [CXX1429] error when building with cmake using F:\PY\VrGlass\Andriod\cv10\CMakeLists.txt: -- The C compiler identification is Clang 17.0.2
+  -- The CXX compiler identification is Clang 17.0.2
+  -- Detecting C compiler ABI info
+  -- Detecting C compiler ABI info - done
+  -- Check for working C compiler: D:/Tools/AndroidSDK/ndk/26.3.11579264/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe - skipped
+  -- Detecting C compile features
+  -- Detecting C compile features - done
+  -- Detecting CXX compiler ABI info
+  -- Detecting CXX compiler ABI info - done
+  -- Check for working CXX compiler: D:/Tools/AndroidSDK/ndk/26.3.11579264/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe - skipped
+  -- Detecting CXX compile features
+  -- Detecting CXX compile features - done
+  -- Configuring incomplete, errors occurred!
+  See also "F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/.cxx/Debug/4x3845q1/arm64-v8a/CMakeFiles/CMakeOutput.log".
+  
+  C++ build system [configure] failed while executing:
+      @echo off
+      "D:\\Tools\\AndroidSDK\\cmake\\3.22.1\\bin\\cmake.exe" ^
+        "-HF:\\PY\\VrGlass\\Andriod\\cv10" ^
+        "-DCMAKE_SYSTEM_NAME=Android" ^
+        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON" ^
+        "-DCMAKE_SYSTEM_VERSION=26" ^
+        "-DANDROID_ABI=arm64-v8a" ^
+        "-DCMAKE_ANDROID_ARCH_ABI=arm64-v8a" ^
+        "-DANDROID_NDK=D:\\Tools\\AndroidSDK\\ndk\\26.3.11579264" ^
+        "-DCMAKE_ANDROID_NDK=D:\\Tools\\AndroidSDK\\ndk\\26.3.11579264" ^
+        "-DCMAKE_TOOLCHAIN_FILE=D:\\Tools\\AndroidSDK\\ndk\\26.3.11579264\\build\\cmake\\android.toolchain.cmake" ^
+        "-DCMAKE_MAKE_PROGRAM=D:\\Tools\\AndroidSDK\\cmake\\3.22.1\\bin\\ninja.exe" ^
+        "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=F:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\build\\intermediates\\cxx\\Debug\\4x3845q1\\obj\\arm64-v8a" ^
+        "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=F:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\build\\intermediates\\cxx\\Debug\\4x3845q1\\obj\\arm64-v8a" ^
+        "-DCMAKE_BUILD_TYPE=Debug" ^
+        "-DCMAKE_FIND_ROOT_PATH=F:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\.cxx\\Debug\\4x3845q1\\prefab\\arm64-v8a\\prefab" ^
+        "-BF:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\.cxx\\Debug\\4x3845q1\\arm64-v8a" ^
+        -GNinja ^
+        "-DEigen3_DIR=F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/build/intermediates/eigen-build" ^
+        "-DANDROID_PLATFORM=26" ^
+        "-DANDROID_STL=c++_static" ^
+        "-DANDROID_ARM_NEON=TRUE" ^
+        "-DPYTHON_EXECUTABLE=C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe" ^
+        "-DPython3_EXECUTABLE=C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe" ^
+        "-DFETCHCONTENT_SOURCE_DIR_UVCCAMERA=F:/PY/VrGlass/Andriod/cv10/vendor/UVCCamera" ^
+        "-DXRT_FEATURE_SERVICE=ON" ^
+        "-DXRT_BUILD_CV10_SPATIAL_LAUNCHER=ON" ^
+        "-DXRT_HAVE_OPENCV=OFF" ^
+        "-DXRT_ANDROID_PACKAGE=org.cv10.monado.out_of_process.launcher_preview"
+    from F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android
+  CMake Error at cmake/SPIR-V.cmake:8 (message):
+    glslangValidator required - source maintained at
+    https://github.com/KhronosGroup/glslang
+  Call Stack (most recent call first):
+    CMakeLists.txt:66 (include) : com.android.ide.common.process.ProcessException: -- The C compiler identification is Clang 17.0.2
+  -- The CXX compiler identification is Clang 17.0.2
+  -- Detecting C compiler ABI info
+  -- Detecting C compiler ABI info - done
+  -- Check for working C compiler: D:/Tools/AndroidSDK/ndk/26.3.11579264/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe - skipped
+  -- Detecting C compile features
+  -- Detecting C compile features - done
+  -- Detecting CXX compiler ABI info
+  -- Detecting CXX compiler ABI info - done
+  -- Check for working CXX compiler: D:/Tools/AndroidSDK/ndk/26.3.11579264/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe - skipped
+  -- Detecting CXX compile features
+  -- Detecting CXX compile features - done
+  -- Configuring incomplete, errors occurred!
+  See also "F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/.cxx/Debug/4x3845q1/arm64-v8a/CMakeFiles/CMakeOutput.log".
+  
+  C++ build system [configure] failed while executing:
+      @echo off
+      "D:\\Tools\\AndroidSDK\\cmake\\3.22.1\\bin\\cmake.exe" ^
+        "-HF:\\PY\\VrGlass\\Andriod\\cv10" ^
+        "-DCMAKE_SYSTEM_NAME=Android" ^
+        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON" ^
+        "-DCMAKE_SYSTEM_VERSION=26" ^
+        "-DANDROID_ABI=arm64-v8a" ^
+        "-DCMAKE_ANDROID_ARCH_ABI=arm64-v8a" ^
+        "-DANDROID_NDK=D:\\Tools\\AndroidSDK\\ndk\\26.3.11579264" ^
+        "-DCMAKE_ANDROID_NDK=D:\\Tools\\AndroidSDK\\ndk\\26.3.11579264" ^
+        "-DCMAKE_TOOLCHAIN_FILE=D:\\Tools\\AndroidSDK\\ndk\\26.3.11579264\\build\\cmake\\android.toolchain.cmake" ^
+        "-DCMAKE_MAKE_PROGRAM=D:\\Tools\\AndroidSDK\\cmake\\3.22.1\\bin\\ninja.exe" ^
+        "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=F:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\build\\intermediates\\cxx\\Debug\\4x3845q1\\obj\\arm64-v8a" ^
+        "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=F:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\build\\intermediates\\cxx\\Debug\\4x3845q1\\obj\\arm64-v8a" ^
+        "-DCMAKE_BUILD_TYPE=Debug" ^
+        "-DCMAKE_FIND_ROOT_PATH=F:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\.cxx\\Debug\\4x3845q1\\prefab\\arm64-v8a\\prefab" ^
+        "-BF:\\PY\\VrGlass\\Andriod\\cv10\\src\\xrt\\targets\\openxr_android\\.cxx\\Debug\\4x3845q1\\arm64-v8a" ^
+        -GNinja ^
+        "-DEigen3_DIR=F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/build/intermediates/eigen-build" ^
+        "-DANDROID_PLATFORM=26" ^
+        "-DANDROID_STL=c++_static" ^
+        "-DANDROID_ARM_NEON=TRUE" ^
+        "-DPYTHON_EXECUTABLE=C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe" ^
+        "-DPython3_EXECUTABLE=C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe" ^
+        "-DFETCHCONTENT_SOURCE_DIR_UVCCAMERA=F:/PY/VrGlass/Andriod/cv10/vendor/UVCCamera" ^
+        "-DXRT_FEATURE_SERVICE=ON" ^
+        "-DXRT_BUILD_CV10_SPATIAL_LAUNCHER=ON" ^
+        "-DXRT_HAVE_OPENCV=OFF" ^
+        "-DXRT_ANDROID_PACKAGE=org.cv10.monado.out_of_process.launcher_preview"
+    from F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android
+  CMake Error at cmake/SPIR-V.cmake:8 (message):
+    glslangValidator required - source maintained at
+    https://github.com/KhronosGroup/glslang
+  Call Stack (most recent call first):
+    CMakeLists.txt:66 (include)
+  	at com.android.build.gradle.internal.cxx.process.ExecuteProcessKt.execute(ExecuteProcess.kt:288)
+  	at com.android.build.gradle.internal.cxx.process.ExecuteProcessKt$executeProcess$1.invoke(ExecuteProcess.kt:108)
+  	at com.android.build.gradle.internal.cxx.process.ExecuteProcessKt$executeProcess$1.invoke(ExecuteProcess.kt:106)
+  	at com.android.build.gradle.internal.cxx.timing.TimingEnvironmentKt.time(TimingEnvironment.kt:32)
+  	at com.android.build.gradle.internal.cxx.process.ExecuteProcessKt.executeProcess(ExecuteProcess.kt:106)
+  	at com.android.build.gradle.internal.cxx.process.ExecuteProcessKt.executeProcess$default(ExecuteProcess.kt:85)
+  	at com.android.build.gradle.tasks.CmakeQueryMetadataGenerator.executeProcess(CmakeFileApiMetadataGenerator.kt:59)
+  	at com.android.build.gradle.tasks.ExternalNativeJsonGenerator$configureOneAbi$1$1$3.invoke(ExternalNativeJsonGenerator.kt:247)
+  	at com.android.build.gradle.tasks.ExternalNativeJsonGenerator$configureOneAbi$1$1$3.invoke(ExternalNativeJsonGenerator.kt:247)
+  	at com.android.build.gradle.internal.cxx.timing.TimingEnvironmentKt.time(TimingEnvironment.kt:32)
+  	at com.android.build.gradle.tasks.ExternalNativeJsonGenerator.configureOneAbi(ExternalNativeJsonGenerator.kt:247)
+  	at com.android.build.gradle.tasks.ExternalNativeJsonGenerator.configure(ExternalNativeJsonGenerator.kt:113)
+  	at com.android.build.gradle.tasks.ExternalNativeBuildJsonTask.doTaskAction(ExternalNativeBuildJsonTask.kt:89)
+  	at com.android.build.gradle.internal.tasks.UnsafeOutputsTask$taskAction$$inlined$recordTaskAction$1.invoke(BaseTask.kt:66)
+  	at com.android.build.gradle.internal.tasks.Blocks.recordSpan(Blocks.java:51)
+  	at com.android.build.gradle.internal.tasks.UnsafeOutputsTask.taskAction(UnsafeOutputsTask.kt:81)
+  	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+  	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+  	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+  	at java.base/java.lang.reflect.Method.invoke(Method.java:569)
+  	at org.gradle.internal.reflect.JavaMethod.invoke(JavaMethod.java:125)
+  	at org.gradle.api.internal.project.taskfactory.StandardTaskAction.doExecute(StandardTaskAction.java:58)
+  	at org.gradle.api.internal.project.taskfactory.StandardTaskAction.execute(StandardTaskAction.java:51)
+  	at org.gradle.api.internal.project.taskfactory.StandardTaskAction.execute(StandardTaskAction.java:29)
+  	at org.gradle.api.internal.tasks.execution.TaskExecution$3.run(TaskExecution.java:244)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$1.execute(DefaultBuildOperationRunner.java:29)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$1.execute(DefaultBuildOperationRunner.java:26)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.run(DefaultBuildOperationRunner.java:47)
+  	at org.gradle.api.internal.tasks.execution.TaskExecution.executeAction(TaskExecution.java:229)
+  	at org.gradle.api.internal.tasks.execution.TaskExecution.executeActions(TaskExecution.java:212)
+  	at org.gradle.api.internal.tasks.execution.TaskExecution.executeWithPreviousOutputFiles(TaskExecution.java:195)
+  	at org.gradle.api.internal.tasks.execution.TaskExecution.execute(TaskExecution.java:162)
+  	at org.gradle.internal.execution.steps.ExecuteStep.executeInternal(ExecuteStep.java:105)
+  	at org.gradle.internal.execution.steps.ExecuteStep.access$000(ExecuteStep.java:44)
+  	at org.gradle.internal.execution.steps.ExecuteStep$1.call(ExecuteStep.java:59)
+  	at org.gradle.internal.execution.steps.ExecuteStep$1.call(ExecuteStep.java:56)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:209)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+  	at org.gradle.internal.execution.steps.ExecuteStep.execute(ExecuteStep.java:56)
+  	at org.gradle.internal.execution.steps.ExecuteStep.execute(ExecuteStep.java:44)
+  	at org.gradle.internal.execution.steps.CancelExecutionStep.execute(CancelExecutionStep.java:42)
+  	at org.gradle.internal.execution.steps.TimeoutStep.executeWithoutTimeout(TimeoutStep.java:75)
+  	at org.gradle.internal.execution.steps.TimeoutStep.execute(TimeoutStep.java:55)
+  	at org.gradle.internal.execution.steps.PreCreateOutputParentsStep.execute(PreCreateOutputParentsStep.java:50)
+  	at org.gradle.internal.execution.steps.PreCreateOutputParentsStep.execute(PreCreateOutputParentsStep.java:28)
+  	at org.gradle.internal.execution.steps.RemovePreviousOutputsStep.execute(RemovePreviousOutputsStep.java:67)
+  	at org.gradle.internal.execution.steps.RemovePreviousOutputsStep.execute(RemovePreviousOutputsStep.java:37)
+  	at org.gradle.internal.execution.steps.BroadcastChangingOutputsStep.execute(BroadcastChangingOutputsStep.java:61)
+  	at org.gradle.internal.execution.steps.BroadcastChangingOutputsStep.execute(BroadcastChangingOutputsStep.java:26)
+  	at org.gradle.internal.execution.steps.CaptureOutputsAfterExecutionStep.execute(CaptureOutputsAfterExecutionStep.java:69)
+  	at org.gradle.internal.execution.steps.CaptureOutputsAfterExecutionStep.execute(CaptureOutputsAfterExecutionStep.java:46)
+  	at org.gradle.internal.execution.steps.ResolveInputChangesStep.execute(ResolveInputChangesStep.java:40)
+  	at org.gradle.internal.execution.steps.ResolveInputChangesStep.execute(ResolveInputChangesStep.java:29)
+  	at org.gradle.internal.execution.steps.BuildCacheStep.executeWithoutCache(BuildCacheStep.java:189)
+  	at org.gradle.internal.execution.steps.BuildCacheStep.lambda$execute$1(BuildCacheStep.java:75)
+  	at org.gradle.internal.Either$Right.fold(Either.java:175)
+  	at org.gradle.internal.execution.caching.CachingState.fold(CachingState.java:62)
+  	at org.gradle.internal.execution.steps.BuildCacheStep.execute(BuildCacheStep.java:73)
+  	at org.gradle.internal.execution.steps.BuildCacheStep.execute(BuildCacheStep.java:48)
+  	at org.gradle.internal.execution.steps.StoreExecutionStateStep.execute(StoreExecutionStateStep.java:46)
+  	at org.gradle.internal.execution.steps.StoreExecutionStateStep.execute(StoreExecutionStateStep.java:35)
+  	at org.gradle.internal.execution.steps.SkipUpToDateStep.executeBecause(SkipUpToDateStep.java:75)
+  	at org.gradle.internal.execution.steps.SkipUpToDateStep.lambda$execute$2(SkipUpToDateStep.java:53)
+  	at java.base/java.util.Optional.orElseGet(Optional.java:364)
+  	at org.gradle.internal.execution.steps.SkipUpToDateStep.execute(SkipUpToDateStep.java:53)
+  	at org.gradle.internal.execution.steps.SkipUpToDateStep.execute(SkipUpToDateStep.java:35)
+  	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsFinishedStep.execute(MarkSnapshottingInputsFinishedStep.java:37)
+  	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsFinishedStep.execute(MarkSnapshottingInputsFinishedStep.java:27)
+  	at org.gradle.internal.execution.steps.ResolveIncrementalCachingStateStep.executeDelegate(ResolveIncrementalCachingStateStep.java:49)
+  	at org.gradle.internal.execution.steps.ResolveIncrementalCachingStateStep.executeDelegate(ResolveIncrementalCachingStateStep.java:27)
+  	at org.gradle.internal.execution.steps.AbstractResolveCachingStateStep.execute(AbstractResolveCachingStateStep.java:71)
+  	at org.gradle.internal.execution.steps.AbstractResolveCachingStateStep.execute(AbstractResolveCachingStateStep.java:39)
+  	at org.gradle.internal.execution.steps.ResolveChangesStep.execute(ResolveChangesStep.java:65)
+  	at org.gradle.internal.execution.steps.ResolveChangesStep.execute(ResolveChangesStep.java:36)
+  	at org.gradle.internal.execution.steps.ValidateStep.execute(ValidateStep.java:107)
+  	at org.gradle.internal.execution.steps.ValidateStep.execute(ValidateStep.java:56)
+  	at org.gradle.internal.execution.steps.AbstractCaptureStateBeforeExecutionStep.execute(AbstractCaptureStateBeforeExecutionStep.java:64)
+  	at org.gradle.internal.execution.steps.AbstractCaptureStateBeforeExecutionStep.execute(AbstractCaptureStateBeforeExecutionStep.java:43)
+  	at org.gradle.internal.execution.steps.AbstractSkipEmptyWorkStep.executeWithNonEmptySources(AbstractSkipEmptyWorkStep.java:125)
+  	at org.gradle.internal.execution.steps.AbstractSkipEmptyWorkStep.execute(AbstractSkipEmptyWorkStep.java:56)
+  	at org.gradle.internal.execution.steps.AbstractSkipEmptyWorkStep.execute(AbstractSkipEmptyWorkStep.java:36)
+  	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsStartedStep.execute(MarkSnapshottingInputsStartedStep.java:38)
+  	at org.gradle.internal.execution.steps.LoadPreviousExecutionStateStep.execute(LoadPreviousExecutionStateStep.java:36)
+  	at org.gradle.internal.execution.steps.LoadPreviousExecutionStateStep.execute(LoadPreviousExecutionStateStep.java:23)
+  	at org.gradle.internal.execution.steps.HandleStaleOutputsStep.execute(HandleStaleOutputsStep.java:75)
+  	at org.gradle.internal.execution.steps.HandleStaleOutputsStep.execute(HandleStaleOutputsStep.java:41)
+  	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.lambda$execute$0(AssignMutableWorkspaceStep.java:35)
+  	at org.gradle.api.internal.tasks.execution.TaskExecution$4.withWorkspace(TaskExecution.java:289)
+  	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.execute(AssignMutableWorkspaceStep.java:31)
+  	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.execute(AssignMutableWorkspaceStep.java:22)
+  	at org.gradle.internal.execution.steps.ChoosePipelineStep.execute(ChoosePipelineStep.java:40)
+  	at org.gradle.internal.execution.steps.ChoosePipelineStep.execute(ChoosePipelineStep.java:23)
+  	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.lambda$execute$2(ExecuteWorkBuildOperationFiringStep.java:67)
+  	at java.base/java.util.Optional.orElseGet(Optional.java:364)
+  	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:67)
+  	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:39)
+  	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:46)
+  	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:34)
+  	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:48)
+  	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:35)
+  	at org.gradle.internal.execution.impl.DefaultExecutionEngine$1.execute(DefaultExecutionEngine.java:61)
+  	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:127)
+  	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.execute(ExecuteActionsTaskExecuter.java:116)
+  	at org.gradle.api.internal.tasks.execution.ProblemsTaskPathTrackingTaskExecuter.execute(ProblemsTaskPathTrackingTaskExecuter.java:40)
+  	at org.gradle.api.internal.tasks.execution.FinalizePropertiesTaskExecuter.execute(FinalizePropertiesTaskExecuter.java:46)
+  	at org.gradle.api.internal.tasks.execution.ResolveTaskExecutionModeExecuter.execute(ResolveTaskExecutionModeExecuter.java:51)
+  	at org.gradle.api.internal.tasks.execution.SkipTaskWithNoActionsExecuter.execute(SkipTaskWithNoActionsExecuter.java:57)
+  	at org.gradle.api.internal.tasks.execution.SkipOnlyIfTaskExecuter.execute(SkipOnlyIfTaskExecuter.java:74)
+  	at org.gradle.api.internal.tasks.execution.CatchExceptionTaskExecuter.execute(CatchExceptionTaskExecuter.java:36)
+  	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.executeTask(EventFiringTaskExecuter.java:77)
+  	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:55)
+  	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:52)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:209)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+  	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+  	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter.execute(EventFiringTaskExecuter.java:52)
+  	at org.gradle.execution.plan.LocalTaskNodeExecutor.execute(LocalTaskNodeExecutor.java:42)
+  	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:331)
+  	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:318)
+  	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.lambda$execute$0(DefaultTaskExecutionGraph.java:314)
+  	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:85)
+  	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:314)
+  	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:303)
+  	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:459)
+  	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:376)
+  	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
+  	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:48)
+  	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+  	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+  	at java.base/java.lang.Thread.run(Thread.java:840)
+  Caused by: com.android.ide.common.process.ProcessException: Error while executing process D:\Tools\AndroidSDK\cmake\3.22.1\bin\cmake.exe with arguments {-HF:\PY\VrGlass\Andriod\cv10 -DCMAKE_SYSTEM_NAME=Android -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_SYSTEM_VERSION=26 -DANDROID_ABI=arm64-v8a -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a -DANDROID_NDK=D:\Tools\AndroidSDK\ndk\26.3.11579264 -DCMAKE_ANDROID_NDK=D:\Tools\AndroidSDK\ndk\26.3.11579264 -DCMAKE_TOOLCHAIN_FILE=D:\Tools\AndroidSDK\ndk\26.3.11579264\build\cmake\android.toolchain.cmake -DCMAKE_MAKE_PROGRAM=D:\Tools\AndroidSDK\cmake\3.22.1\bin\ninja.exe -DCMAKE_LIBRARY_OUTPUT_DIRECTORY=F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android\build\intermediates\cxx\Debug\4x3845q1\obj\arm64-v8a -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android\build\intermediates\cxx\Debug\4x3845q1\obj\arm64-v8a -DCMAKE_BUILD_TYPE=Debug -DCMAKE_FIND_ROOT_PATH=F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android\.cxx\Debug\4x3845q1\prefab\arm64-v8a\prefab -BF:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android\.cxx\Debug\4x3845q1\arm64-v8a -GNinja -DEigen3_DIR=F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/build/intermediates/eigen-build -DANDROID_PLATFORM=26 -DANDROID_STL=c++_static -DANDROID_ARM_NEON=TRUE -DPYTHON_EXECUTABLE=C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe -DPython3_EXECUTABLE=C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe -DFETCHCONTENT_SOURCE_DIR_UVCCAMERA=F:/PY/VrGlass/Andriod/cv10/vendor/UVCCamera -DXRT_FEATURE_SERVICE=ON -DXRT_BUILD_CV10_SPATIAL_LAUNCHER=ON -DXRT_HAVE_OPENCV=OFF -DXRT_ANDROID_PACKAGE=org.cv10.monado.out_of_process.launcher_preview}
+  	at com.android.build.gradle.internal.process.GradleProcessResult.buildProcessException(GradleProcessResult.java:73)
+  	at com.android.build.gradle.internal.process.GradleProcessResult.assertNormalExitValue(GradleProcessResult.java:48)
+  	at com.android.build.gradle.internal.cxx.process.ExecuteProcessKt.execute(ExecuteProcess.kt:277)
+  	... 142 more
+  Caused by: org.gradle.process.internal.ExecException: Process 'command 'D:\Tools\AndroidSDK\cmake\3.22.1\bin\cmake.exe'' finished with non-zero exit value 1
+  	at org.gradle.process.internal.DefaultExecHandle$ExecResultImpl.assertNormalExitValue(DefaultExecHandle.java:442)
+  	at com.android.build.gradle.internal.process.GradleProcessResult.assertNormalExitValue(GradleProcessResult.java:46)
+  	... 143 more
+
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.12/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 2m 11s
+118 actionable tasks: 114 executed, 4 up-to-date

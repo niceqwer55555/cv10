@@ -1109,12 +1109,12 @@ b_space_overseer_recenter_local_pair(struct xrt_space_overseer *xso,
 	/*
 	 * Calculate new offsets for the spaces.
 	 *
-	 * Systems without a driver stage pose (CV10 3DoF: the stage space is an
-	 * overseer-managed null space) have no real floor to stay level with.
-	 * For those, recenter like Meta's lying-down mode: keep the full current
-	 * head orientation, pitch included, instead of projecting the gaze onto
-	 * the floor. The world then tilts to wherever the head is actually
-	 * facing right now. Driver stage systems keep the flat yaw-only reset.
+	 * Long-pressing HOME behaves like Meta's lying-down recenter: the view
+	 * has to end up facing the face, so keep the full current head
+	 * orientation including pitch and roll. For CV10 the stage space is an
+	 * overseer-managed null space, so the same orientation is applied to
+	 * local, local_floor and stage and the world tilts with the head.
+	 * Driver-provided stage systems keep the flat yaw-only reset.
 	 */
 	struct u_space *ustage = u_space(uso->base.semantic.stage);
 	bool flat_recenter = !(ustage != NULL && space_is_offset_compatible(ustage));
@@ -1138,9 +1138,10 @@ b_space_overseer_recenter_local_pair(struct xrt_space_overseer *xso,
 	local_offset.orientation = rel.pose.orientation;
 	local_floor_offset.orientation = rel.pose.orientation;
 
-	// Keep y offset the same.
-	local_offset.position.x = rel.pose.position.x;
-	local_offset.position.z = rel.pose.position.z;
+	// The local space recenters fully onto the eyes (Helmet::resetPosition):
+	// leaving y at the pre-reset value put the screen above the eyes once the
+	// SLAM height had moved. The floor spaces keep their height.
+	local_offset.position = rel.pose.position;
 	local_floor_offset.position.x = rel.pose.position.x;
 	local_floor_offset.position.z = rel.pose.position.z;
 

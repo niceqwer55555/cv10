@@ -199,8 +199,11 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
 
     @Synchronized override fun recenter(client: Any) {
         if (owner !== client) return
+        // Same effect as a long-press Home: reset the laser pose and the
+        // view direction together (swipe-up-hold on the pad touchpad).
         center()
         sharedCenterTime = System.nanoTime()
+        Cv10ControllerLauncherInput.requestViewRecenterNow()
     }
 
     @Synchronized private fun center() {
@@ -221,15 +224,10 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         sharedCenterTime = System.nanoTime()
     }
 
-    /** First sample after activation: keep the phone's current direction instead of snapping forward. */
+    /** First sample after activation: align the laser to the view forward, same as a Home recenter. */
     @Synchronized private fun alignInitial() {
-        val head = Cv10SimulationSettings.head
-        if (head != null && System.nanoTime() - head.ns in 0..500_000_000L && head.hasHeading()) {
-            heading = head.yaw()
-        }
-        orientation.alignInitial()
-        Log.i("Cv10PhoneController", "Initial laser aligned to phone direction heading=" + heading)
-        if (orientation.hasSample) publish()
+        center()
+        Log.i("Cv10PhoneController", "Initial laser aligned forward heading=" + heading)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -279,14 +277,13 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         refreshHand(now)
         val buttons = buttonsAt(now)
         val primary = Action.forHand(buttons, right, true) and Action.BUTTON_MASK
-        // Long-press the virtual pad system button (Home on the right layout,
-        // Menu on the left; a remapped volume key works too): reset the laser
-        // pose and the view direction together, like Quest. Those bits are
-        // withheld while held so a long press can never reach the client as a
-        // short-press Home/Menu: short presses pulse on release, long presses
-        // fire the reset and emit nothing.
+        // Long-press the virtual pad Home button: reset the laser pose and the
+        // view direction together, like Quest. The bit is withheld while held
+        // so a long press can never reach the client as a short-press Home;
+        // short presses pulse on release, long presses fire the reset and
+        // emit nothing. The Menu button keeps its original menu action.
         var primaryOut = primary
-        val systemMask = primary and (Action.HOME or Action.MENU)
+        val systemMask = primary and Action.HOME
         if (systemMask != 0) {
             if (homeSinceNs == 0L) {
                 homeSinceNs = now
@@ -301,7 +298,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
                     Log.i("Cv10PhoneController", "Home long-press: laser and view recenter")
                 }
             }
-            primaryOut = primary and (Action.HOME or Action.MENU).inv()
+            primaryOut = primary and Action.HOME.inv()
         } else {
             if (homeSinceNs != 0L && !homeResetFired) {
                 homePulseUntilNs = now + HOME_PULSE_NS
@@ -311,7 +308,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
             homeResetFired = false
             homeHeldMask = 0
             primaryOut = if (now < homePulseUntilNs) primary or homePulseMask
-                         else primary and (Action.HOME or Action.MENU).inv()
+                         else primary and Action.HOME.inv()
         }
         values[0] = pose.aim.x; values[1] = pose.aim.y; values[2] = pose.aim.z; values[3] = pose.aim.w
         values[4] = 1f
@@ -330,7 +327,13 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
             values[17] = touch?.y ?: 0f
         }
         if (values.size >= 19) values[18] = if (primaryOut and Action.STICK != 0) 1f else 0f
-        if (values.size > 19) values[19] = Cv10ControllerRoles.mode(context).toFloat()
+        // The role mode mirrors the hand the phone serves: SWAPPED puts the
+        // phone on the right, AUTO on the left.
+        if (values.size > 19) values[19] = if (right) {
+            Cv10ControllerRoles.SWAPPED.toFloat()
+        } else {
+            Cv10ControllerRoles.AUTO.toFloat()
+        }
         if (values.size >= 23) {
             values[20] = primaryOut.toFloat()
             values[21] = Action.forHand(buttons, false, false).and(Action.BUTTON_MASK).toFloat()

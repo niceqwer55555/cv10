@@ -93,7 +93,8 @@ tasks.register('configureEigen', Exec) {
 
     def eigenSourceDir = new File(eigenUnpackDir, "eigen-${project.eigenFetchVersion}")
 
-    def cmakePath = "${android.sdkDirectory}/cmake/${project.cmake_version}/bin/cmake"
+    def sdkDir = project.findProperty('sdkDirectory')
+    def cmakePath = sdkDir ? "${sdkDir}/cmake/${project.cmake_version}/bin/cmake" : "cmake"
 
     commandLine cmakePath, eigenSourceDir.absolutePath
 }
@@ -177,56 +178,10 @@ def cv10LauncherPreview = project.findProperty('cv10LauncherPreview') == 'true'
 def cv10PocketXrLegacyPreview = project.findProperty('cv10PocketXrLegacyPreview') == 'true'
 def cv10KitSdkAssets = project.findProperty('cv10KitSdkAssets')
 def bundledKitAssets = layout.buildDirectory.dir('generated/cv10-kit-sdk-assets')
-// Optical hand/controller tracking needs the LED template even when the OEM
-// HandSDK is disabled. Allow bundling just this small asset so static-STL
-// builds stay compatible with ALVR instead of requiring the whole SDK.
-def cv10KitLedTemplate = project.findProperty('cv10KitLedTemplate')
-def bundledLedTemplate = layout.buildDirectory.dir('generated/cv10-kit-led-template')
-if (cv10KitLedTemplate && !cv10KitSdkAssets) {
-    def template = rootProject.file(cv10KitLedTemplate)
-    if (!template.isFile()) {
-        throw new GradleException("Missing CV10 kit LED template: ${template}")
-    }
-    def copyLedTemplate = tasks.register('copyCv10KitLedTemplate', Copy) {
-        from template
-        into new File(bundledLedTemplate.get().asFile, 'cv10-kit-sdk')
-        rename { 'hand-config.bin' }
-    }
-    preBuild.dependsOn(copyLedTemplate)
-}
-// OpenCV's JNI library still depends on the shared C++ runtime even when the
-// runtime itself is statically linked. Ship libc++_shared.so as a standalone
-// library so OpenCVLoader.initLocal() works without reintroducing a DT_NEEDED
-// on libopenxr_monado.so (which would break ALVR's dlopen namespace).
-// Accept either a single .so file (legacy: placed under arm64-v8a) or a
-// directory containing <abi>/libc++_shared.so subfolders (needed for dual-ABI
-// CI builds, since the library is ABI-specific).
-def cv10OpencvSharedStl = project.findProperty('cv10OpencvSharedStl')
-def bundledOpencvStl = layout.buildDirectory.dir('generated/opencv-shared-stl')
-if (cv10OpencvSharedStl) {
-    def sharedStl = rootProject.file(cv10OpencvSharedStl)
-    if (sharedStl.isDirectory()) {
-        def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
-            from sharedStl
-            into bundledOpencvStl
-            include '*/libc++_shared.so'
-        }
-        preBuild.dependsOn(copyOpencvStl)
-    } else if (sharedStl.isFile()) {
-        def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
-            from sharedStl
-            into new File(bundledOpencvStl.get().asFile, 'arm64-v8a')
-            rename { 'libc++_shared.so' }
-        }
-        preBuild.dependsOn(copyOpencvStl)
-    } else {
-        throw new GradleException("Missing OpenCV shared STL: ${sharedStl}")
-    }
-}
 if (cv10KitSdkAssets) {
     def sdkAssets = rootProject.file(cv10KitSdkAssets)
     def requiredAssets = ['libarvr_slam.so', 'hand-config.bin', 'SDmmm1_fp16_480_640.om', 'libc++_shared.so',
-                          'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so', 'libVR6Dof.so',
+                          'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so', 'libVR6Dof.so', 'libctrl3dof.so', 'libcpucl.so',
                           'blob_detector.tflite']
         .collect { "cv10-kit-sdk/${it}".toString() }
     if (cv10SnpeSdk) requiredAssets.add('cv10-kit-sdk/SDmmm1_fp16_480_640_htp.dlc')
@@ -250,12 +205,6 @@ android {
     if (cv10KitSdkAssets) {
         sourceSets.main.assets.srcDir(bundledKitAssets)
     }
-    if (cv10KitLedTemplate && !cv10KitSdkAssets) {
-        sourceSets.main.assets.srcDir(bundledLedTemplate)
-    }
-    if (cv10OpencvSharedStl) {
-        sourceSets.main.jniLibs.srcDir(bundledOpencvStl)
-    }
 
     def cv10Abi = project.findProperty('cv10Abi')
     defaultConfig {
@@ -270,8 +219,8 @@ android {
         minSdkVersion project.sharedMinSdk
         targetSdkVersion project.sharedTargetSdk
 
-        versionCode = 120
-        versionName = '0.1.4-rc.14-btfix2'
+        versionCode = 125
+        versionName = '0.1.4-rc.23'
 
         println versionName
         println versionCode
@@ -285,11 +234,6 @@ android {
                 arguments "-DEigen3_DIR=${project.eigenCMakeDir}",
                     "-DANDROID_PLATFORM=${project.sharedMinSdk}",
                     "-DANDROID_STL=${project.stl}",
-                    // OpenCV is consumed only from the Java layer via the AAR's Java API. The
-                    // AAR's Prefab makes find_package(OpenCV CONFIG) succeed, which would
-                    // auto-enable XRT_HAVE_OPENCV and compile native aux_tracking wrappers
-                    // without the C++ include path. Keep the native side OpenCV-free.
-                    "-DXRT_HAVE_OPENCV=OFF",
                     "-DANDROID_ARM_NEON=TRUE",
                     "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
                         rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
@@ -306,13 +250,6 @@ android {
                 cmake.arguments "-DPYTHON_EXECUTABLE=${project.pythonBinary}"
                 cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
                 cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
-            }
-            // Optional: use a pre-cloned UVCCamera source for FetchContent so
-            // offline builds do not need network access.
-            if (project.findProperty('cv10UvcSrc')) {
-                def uvcSrc = rootProject.file(project.property('cv10UvcSrc')).absolutePath.replace('\\', '/')
-                println "Using local UVCCamera source: ${uvcSrc}"
-                cmake.arguments "-DFETCHCONTENT_SOURCE_DIR_UVCCAMERA=${uvcSrc}"
             }
         }
 
@@ -362,7 +299,6 @@ android {
         flavor.externalNativeBuild.cmake.arguments += [
             '-DXRT_FEATURE_SERVICE=ON',
             '-DXRT_BUILD_CV10_SPATIAL_LAUNCHER=ON',
-            '-DXRT_HAVE_OPENCV=OFF',
             "-DXRT_ANDROID_PACKAGE=${cv10ApplicationId}${packageSuffix}",
         ]
         flavor.externalNativeBuild.cmake.targets "openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam", "cv10-kit-uvc"
@@ -400,6 +336,11 @@ android {
         }
     }
     namespace 'org.freedesktop.monado.openxr_runtime'
+    sourceSets {
+        main {
+            jniLibs.srcDirs += ['F:/HUAWEI_CV10_EVO/.research/opencv/jniLibs']
+        }
+    }
     lint {
         fatal 'StopShip'
     }
@@ -432,18 +373,8 @@ dependencies {
     implementation project(':src:xrt:targets:android_common')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion"
-    // OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam). The upstream rc9-local
-    // branch used a hardcoded Windows path to a local OpenCV install; use the Maven AAR so the
-    // CI can resolve it. Native side stays OpenCV-free (XRT_HAVE_OPENCV=OFF).
-    // Optional local OpenCV AAR (e.g. a build with the Prefab stripped, needed
-    // to keep libopenxr_monado.so on c++_static). Default stays on Maven.
-    def cv10OpencvAar = project.findProperty('cv10OpencvAar')
-    if (cv10OpencvAar) {
-        println "Using local OpenCV AAR: ${cv10OpencvAar}"
-        implementation files(rootProject.file(cv10OpencvAar).absolutePath)
-    } else {
-        implementation "org.opencv:opencv:4.12.0"
-    }
+    // Local OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam).
+    implementation fileTree(dir: 'F:/HUAWEI_CV10_EVO/.research/opencv', include: ['classes.jar'])
     implementation 'org.tensorflow:tensorflow-lite:2.14.0'
     implementation "androidx.constraintlayout:constraintlayout:$androidxConstraintLayoutVersion"
     implementation "com.google.android.material:material:$materialVersion"

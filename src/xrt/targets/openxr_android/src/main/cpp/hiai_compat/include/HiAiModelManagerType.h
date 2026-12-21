@@ -136,7 +136,6 @@ private:
     uint32_t w{0};
 };
 
-class AiTensorLegacy;
 class HIAI_API_EXPORT AiTensor {
 public:
     AiTensor();
@@ -201,7 +200,9 @@ private:
     AIStatus InitWithSize(uint32_t n, uint32_t c, uint32_t h, uint32_t w, uint32_t size);
 
 private:
-    std::shared_ptr<AiTensorLegacy> tensorLegacy_;
+    // libVR6Dof.so allocates __shared_ptr_emplace<AiTensor> with only 0x38 bytes
+    // for this object (0x50 total minus the 0x18 control block). Keep its size
+    // within that budget: extra members overflow the Scudo chunk header.
     void* buffer_{nullptr};
     uint32_t size_{0};
     TensorDimension tensorDimension_;
@@ -220,7 +221,8 @@ public:
     AiModelDescription(const std::string& pmodelName, const int32_t frequency, const int32_t framework,
         const int32_t pmodelType, const int32_t pdeviceType);
     virtual ~AiModelDescription();
-    std::string GetName() const;
+    // The bundled libVR6Dof.so expects the reference-return ABI here.
+    const std::string& GetName() const;
     void* GetModelBuffer() const;
     AIStatus SetModelBuffer(const void* data, uint32_t size);
     int32_t GetFrequency() const;

@@ -1,0 +1,388 @@
+xargs: environment is too large for exec
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.12/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :src:xrt:targets:openxr_android
+Using Eigen as specified/detected in project.eigenCMakeDir: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/build/intermediates/eigen-build
+0.1.4-rc.14-rolefix
+118
+Path to Python 3 explicitly specified: C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe
+Using local UVCCamera source: F:/PY/VrGlass/Andriod/cv10/vendor/UVCCamera
+Using local OpenCV AAR: F:/PY/VrGlass/Andriod/cv10/vendor/opencv/opencv-4.12.0-noprefab.aar
+
+> Task :src:xrt:targets:openxr_android:downloadEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:unpackEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:configureEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:copyLicenses UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:preBuild UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:preOutOfProcessDebugBuild UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugNativeDebugMetadata NO-SOURCE
+> Task :src:xrt:auxiliary:preBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:preDebugBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:auxiliary:generateDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:packageDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:auxiliary:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:auxiliary:compileDebugAidl UP-TO-DATE
+> Task :src:xrt:auxiliary:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:auxiliary:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:auxiliary:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:auxiliary:transformDebugClassesWithAsm UP-TO-DATE
+> Task :src:xrt:auxiliary:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:ipc:preBuild UP-TO-DATE
+> Task :src:xrt:ipc:preDebugBuild UP-TO-DATE
+> Task :src:xrt:ipc:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:ipc:generateDebugResources UP-TO-DATE
+> Task :src:xrt:ipc:packageDebugResources UP-TO-DATE
+> Task :src:xrt:ipc:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:ipc:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:auxiliary:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugAidl UP-TO-DATE
+> Task :src:xrt:ipc:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:ipc:generateDebugBuildConfig UP-TO-DATE
+> Task :src:xrt:ipc:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :src:xrt:ipc:kaptDebugKotlin UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:ipc:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:ipc:transformDebugClassesWithAsm UP-TO-DATE
+> Task :src:xrt:ipc:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:auxiliary:cardboard:preBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:preDebugBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:dataBindingMergeDependencyArtifactsDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:generateDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:packageDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:dataBindingGenBaseClassesDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml-ic_feathericons_settings.svg UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml-ic_feathericons_x.svg UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml UP-TO-DATE
+> Task :src:xrt:targets:android_common:preBuild UP-TO-DATE
+> Task :src:xrt:targets:android_common:preDebugBuild UP-TO-DATE
+> Task :src:xrt:targets:android_common:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:targets:android_common:generateDebugResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:packageDebugResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:targets:android_common:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:targets:android_common:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:android_common:kaptDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:android_common:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:targets:android_common:transformDebugClassesWithAsm UP-TO-DATE
+> Task :src:xrt:targets:android_common:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugBuildConfig UP-TO-DATE
+> Task :src:xrt:auxiliary:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:auxiliary:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:ipc:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:targets:android_common:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:checkOutOfProcessDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugResValues UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:collectDependencies UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:prepareLibraryDefinitionsOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mapOutOfProcessDebugSourceSetPaths UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugResources UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugResources UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:createOutOfProcessDebugCompatibleScreenManifests UP-TO-DATE
+> Task :src:xrt:auxiliary:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:processDebugManifest UP-TO-DATE
+> Task :src:xrt:ipc:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:ipc:processDebugManifest UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:processDebugManifest UP-TO-DATE
+> Task :src:xrt:targets:android_common:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:processDebugManifest UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:extractDeepLinksOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugMainManifest UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugManifest UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugManifestForPackage UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugResources UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:kaptGenerateStubsOutOfProcessDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:kaptOutOfProcessDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:javaPreCompileOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:auxiliary:compileDebugShaders NO-SOURCE
+> Task :src:xrt:auxiliary:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:ipc:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugShaders NO-SOURCE
+> Task :src:xrt:ipc:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:ipc:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugShaders NO-SOURCE
+> Task :src:xrt:auxiliary:cardboard:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:android_common:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugShaders NO-SOURCE
+> Task :src:xrt:targets:android_common:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:android_common:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugShaders UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:compileOutOfProcessDebugShaders NO-SOURCE
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:compressOutOfProcessDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:checkOutOfProcessDebugDuplicateClasses UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:desugarOutOfProcessDebugFileDependencies UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeExtDexOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:ipc:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:ipc:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeLibDexOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:ipc:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:targets:android_common:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:auxiliary:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:auxiliary:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:auxiliary:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :src:xrt:ipc:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:ipc:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:ipc:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:auxiliary:cardboard:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :src:xrt:targets:android_common:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:targets:android_common:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:targets:android_common:copyDebugJniLibsProjectOnly UP-TO-DATE
+
+> Task :src:xrt:targets:openxr_android:configureCMakeDebug[arm64-v8a]-2
+[CXX5304] This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+[CXX5304] This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+[CXX5304] Observed package id 'ndk;26.1.10909125' in inconsistent location 'D:\Tools\AndroidSDK\ndk\26.3.11579264' (Expected 'D:\Tools\AndroidSDK\ndk\26.1.10909125')
+[CXX5304] Observed package id 'ndk;26.1.10909125' in inconsistent location 'D:\Tools\AndroidSDK\ndk\26.3.11579264' (Expected 'D:\Tools\AndroidSDK\ndk\26.1.10909125')
+[CXX5304] Already observed package id 'ndk;26.1.10909125' in 'D:\Tools\AndroidSDK\ndk\26.1.10909125'. Skipping duplicate at 'D:\Tools\AndroidSDK\ndk\26.3.11579264'
+[CXX5304] Already observed package id 'ndk;26.1.10909125' in 'D:\Tools\AndroidSDK\ndk\26.1.10909125'. Skipping duplicate at 'D:\Tools\AndroidSDK\ndk\26.3.11579264'
+
+> Task :src:xrt:targets:openxr_android:compileOutOfProcessDebugKotlin
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10HomeActivity.kt:140:16 'var statusBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10HomeActivity.kt:141:16 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10HomeActivity.kt:727:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Please add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/java/org/freedesktop/monado/openxr_runtime/Cv10HomeActivity.kt:728:101 '@Deprecated(...) @MainThread() @CallSuper() fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+
+> Task :src:xrt:targets:openxr_android:buildCMakeDebug[arm64-v8a][cv10-kit-slam,cv10-kit-uvc,etc]-2
+C/C++: ninja: Entering directory `F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android\.cxx\Debug\4x3845q1\arm64-v8a'
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:129:94: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:         XrRenderModelPropertiesGetInfoEXT property_info{XR_TYPE_RENDER_MODEL_PROPERTIES_GET_INFO_EXT};
+C/C++:                                                                                                     ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:130:81: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:         XrRenderModelPropertiesEXT model_properties{XR_TYPE_RENDER_MODEL_PROPERTIES_EXT};
+C/C++:                                                                                        ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:132:87: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:         XrRenderModelAssetCreateInfoEXT asset_info{XR_TYPE_RENDER_MODEL_ASSET_CREATE_INFO_EXT};
+C/C++:                                                                                              ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:136:85: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:         XrRenderModelAssetDataGetInfoEXT query{XR_TYPE_RENDER_MODEL_ASSET_DATA_GET_INFO_EXT};
+C/C++:                                                                                            ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:137:68: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:         XrRenderModelAssetDataEXT data{XR_TYPE_RENDER_MODEL_ASSET_DATA_EXT};
+C/C++:                                                                           ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:150:87: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:         XrRenderModelSpaceCreateInfoEXT space_info{XR_TYPE_RENDER_MODEL_SPACE_CREATE_INFO_EXT};
+C/C++:                                                                                              ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:173:106: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:         XrInteractionRenderModelIdsEnumerateInfoEXT info{XR_TYPE_INTERACTION_RENDER_MODEL_IDS_ENUMERATE_INFO_EXT};
+C/C++:                                                                                                                 ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:188:78: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrRenderModelCreateInfoEXT create_info{XR_TYPE_RENDER_MODEL_CREATE_INFO_EXT};
+C/C++:                                                                                            ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:192:72: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                     XR_TYPE_INTERACTION_RENDER_MODEL_TOP_LEVEL_USER_PATH_GET_INFO_EXT};
+C/C++:                                                                                      ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_launcher_models.cpp:213:50: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+C/C++:                                                                ^
+C/C++: 10 warnings generated.
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:830:90: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrLoaderInitInfoPropertiesEXT loader_properties{XR_TYPE_LOADER_INIT_INFO_PROPERTIES_EXT};
+C/C++:                                                                                                        ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:833:78: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrLoaderInitInfoAndroidKHR loader_info{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+C/C++:                                                                                            ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:840:87: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrInstanceCreateInfoAndroidKHR android_info{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+C/C++:                                                                                                     ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:859:86: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                                 std::vector<XrExtensionProperties> available(count, {XR_TYPE_EXTENSION_PROPERTIES});
+C/C++:                                                                                                                  ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:879:66: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrInstanceCreateInfo instance_info{XR_TYPE_INSTANCE_CREATE_INFO};
+C/C++:                                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:917:62: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
+C/C++:                                                                            ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:922:54: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSystemGetInfo system_info{XR_TYPE_SYSTEM_GET_INFO};
+C/C++:                                                                    ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1018:93: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrGraphicsRequirementsOpenGLESKHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
+C/C++:                                                                                                           ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1030:93: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrGraphicsBindingOpenGLESAndroidKHR binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
+C/C++:                                                                                                           ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1034:63: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSessionCreateInfo session_info{XR_TYPE_SESSION_CREATE_INFO};
+C/C++:                                                                             ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1039:76: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrReferenceSpaceCreateInfo space_info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+C/C++:                                                                                          ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1095:65: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSwapchainCreateInfo chain_info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+C/C++:                                                                               ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1123:68: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 images.resize(image_count, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+C/C++:                                                                                  ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1132:64: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrActionSetCreateInfo set_info{XR_TYPE_ACTION_SET_CREATE_INFO};
+C/C++:                                                                              ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1147:54: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                         XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
+C/C++:                                                                           ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1167:95: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                         XrInteractionProfileSuggestedBinding bindings{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+C/C++:                                                                                                                    ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1180:70: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                         XrActionSpaceCreateInfo aim_space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+C/C++:                                                                                           ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1186:79: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+C/C++:                                                                                             ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1196:61: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrActionStateGetInfo request{XR_TYPE_ACTION_STATE_GET_INFO};
+C/C++:                                                                           ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1199:59: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrActionStateBoolean button{XR_TYPE_ACTION_STATE_BOOLEAN};
+C/C++:                                                                         ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1212:51: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+C/C++:                                                                 ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1225:51: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                         XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+C/C++:                                                                        ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1315:53: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                         XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+C/C++:                                                                          ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1340:61: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                                 XrSessionBeginInfo begin_info{XR_TYPE_SESSION_BEGIN_INFO};
+C/C++:                                                                                         ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1365:46: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+C/C++:                                                            ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1429:81: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 const XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+C/C++:                                                                                               ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1431:66: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+C/C++:                                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1447:81: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 const XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+C/C++:                                                                                               ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1534:49: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO};
+C/C++:                                                               ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1538:44: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrViewState view_state{XR_TYPE_VIEW_STATE};
+C/C++:                                                          ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1539:34: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrView views[] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+C/C++:                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1539:50: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrView views[] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+C/C++:                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1576:59: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                         projection = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+C/C++:                                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1590:49: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO};
+C/C++:                                                               ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1594:44: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrViewState view_state{XR_TYPE_VIEW_STATE};
+C/C++:                                                          ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1595:34: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrView views[] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+C/C++:                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1595:50: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrView views[] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+C/C++:                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1595:66: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrView views[] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+C/C++:                                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1595:82: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrView views[] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+C/C++:                                                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1616:50: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+C/C++:                                                                ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1684:58: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 const XrFrameWaitInfo wait_info{XR_TYPE_FRAME_WAIT_INFO};
+C/C++:                                                                        ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1685:41: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrFrameState frame{XR_TYPE_FRAME_STATE};
+C/C++:                                                       ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1687:61: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 const XrFrameBeginInfo begin_info{XR_TYPE_FRAME_BEGIN_INFO};
+C/C++:                                                                           ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1690:49: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrFrameEndInfo end_info{XR_TYPE_FRAME_END_INFO};
+C/C++:                                                               ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1694:68: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrCompositionLayerQuad quads[] = {{XR_TYPE_COMPOSITION_LAYER_QUAD}, {XR_TYPE_COMPOSITION_LAYER_QUAD}};
+C/C++:                                                                                  ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1694:102: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrCompositionLayerQuad quads[] = {{XR_TYPE_COMPOSITION_LAYER_QUAD}, {XR_TYPE_COMPOSITION_LAYER_QUAD}};
+C/C++:                                                                                                                    ^
+C/C++: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/src/main/cpp/cv10_spatial_launcher.cpp:1699:79: warning: missing field 'next' initializer [-Wmissing-field-initializers]
+C/C++:                 XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+C/C++:                                                                                             ^
+C/C++: 47 warnings generated.
+
+> Task :src:xrt:targets:openxr_android:compileOutOfProcessDebugJavaWithJavac
+注: 某些输入文件使用或覆盖了已过时的 API。
+注: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugJniLibFolders
+> Task :src:xrt:targets:openxr_android:hiltAggregateDepsOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:hiltJavaCompileOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugNativeLibs
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugJavaRes
+> Task :src:xrt:targets:openxr_android:validateSigningOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:writeOutOfProcessDebugAppMetadata
+> Task :src:xrt:targets:openxr_android:writeOutOfProcessDebugSigningConfigVersions
+> Task :src:xrt:targets:openxr_android:stripOutOfProcessDebugDebugSymbols
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugJavaResource
+> Task :src:xrt:targets:openxr_android:transformOutOfProcessDebugClassesWithAsm
+> Task :src:xrt:targets:openxr_android:dexBuilderOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugGlobalSynthetics
+> Task :src:xrt:targets:openxr_android:mergeProjectDexOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:packageOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:createOutOfProcessDebugApkListingFileRedirect
+> Task :src:xrt:targets:openxr_android:assembleOutOfProcessDebug
+
+[Incubating] Problems report is available at: file:///F:/PY/VrGlass/Andriod/cv10/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.12/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 3m 23s
+139 actionable tasks: 20 executed, 119 up-to-date

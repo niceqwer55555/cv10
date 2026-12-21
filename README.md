@@ -4,7 +4,13 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
-**v0.1.4-rc.14** 发布 ARM64 完整版，内置手机、CF20、原厂 6DoF 左右手模型和定位资源。预览包名为 `org.cv10.monado.out_of_process.launcher_preview`，版本代码为 117，可覆盖同签名的预览版。[ARM64 完整版与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.14) · [安卓连接配置教程](https://rayforloy.github.io/HUAWEI_CV10_EVO/)
+**v0.1.4-rc.17** 发布 ARM64 完整版，内置手机、CF20、原厂 6DoF 左右手模型和定位资源。预览包名为 `org.cv10.monado.out_of_process.launcher_preview`，版本代码为 120，可覆盖同签名的预览版。[ARM64 完整版与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.17) · [安卓连接配置教程](https://rayforloy.github.io/HUAWEI_CV10_EVO/)
+
+rc.17 让 CF20 的初始位姿朝前。CF20 第一次给出可用姿态时，运行时读取当前头显朝向作为基准，射线直接指向用户正在看的方向，与 3D Home 把面板锚定到当前头部朝向、以及长按 Home 重取朝向的做法一致。此前保存过的校准偏航只在头显姿态尚未到达的短时间内兜底，不再顶替实时朝向，因为保存下来的方位属于保存那一刻的头显姿态。3D Home 的射线由 2 mm 加粗到 4 mm，光标光斑直径放大到两倍。6DoF 光学融合路径未改动。
+
+rc.16 修复手机模拟手柄换手时 CF20 手柄不跟随的问题。手机固定到一只手后，CF20 自动移到另一只手，两者不再抢同一只手，也不会被丢弃。角色解析移到统一的编排规则上：固定的设备优先，自动手按编排分配，回退时保证设备不重复占用。6DoF 光学融合路径未改动。
+
+rc.15 修复客户端在挂载动作集后立即查询交互配置时拿到空路径的问题，交互配置改为按需解析并在就绪时推送变化事件。Wolvic 的手柄模型和射线由此恢复。纯 3DoF 套件手柄改用与手机、CF20 相同的手臂模型定位手腕，6DoF 光学路径未改动。3D Home 状态栏显示电量百分比，长按 Home 同时回正手机模拟手柄，手机手柄激活时激光朝向前方。
 
 rc.14 在 Pocket XR 兼容桥接中复用未变化的捕获图像，每帧仍更新姿态并提交图层。合成器减少 Vulkan 呈现时序查询和同步开销，CF20 由蓝牙报告唤醒处理线程，手机手柄减少重复的姿态坐标换算。帧率、延迟和功耗收益仍待同机复测。[静态性能审查与复测条件](history/cv10-static-performance-review.md)
 
@@ -257,26 +263,11 @@ Windows 使用 JDK 17、Python 3、Android SDK Platform 35、Build Tools 34.0.0�
 
 公开 APK 支持在 Monado CV10 首页的「更多选项 → 导入已校准的 CF20 手柄模型」选择本地 GLB。运行时校验文件摘要，保存到应用私有目录。重新打开 OpenXR 应用后，使用真实 CF20 的那只手可以提供模型。未导入时，CF20 的按键、瞄准和握持位姿仍可用。手机触控板启用并产生姿态后，运行时可独立提供随包分发的手机模型。提取步骤和已校准文件的摘要见[模型说明](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-company-handoff/controller/cf20-openxr-model.md)。
 
-自行构建可指定 `-Pcv10ControllerModel=D:/path/to/cf20.glb` 嵌入本地 CF20 模型。CF20 模型以握持点为原点，按键朝上，前端朝 OpenXR 局部 −Z。指定 `-Pcv10KitControllerModelDir=D:/path/to/kit-models` 可嵌入套件的两个握持坐标 GLB，目录中应有 `cv10_kit_left.glb` 和 `cv10_kit_right.glb`。启用双手定位后，两只 6DoF 手柄按各自的跟踪位姿提供模型。
+仓库内的 `assets/models/` 保存这三份渲染模型，`scripts/build-cv10-apks.ps1` 默认把它们嵌入构建产物，3D Home 因此可以直接画出 CF20 手柄和两只 6DoF 套件手柄，不需要用户再手动导入文件。CF20 文件与运行时导入路径接受的校准模型逐字节相同，SHA-256 为 `76e976932c96b7ebc3f844b773e8476dd16777d29e8a5d2a447f332a1a141087`，长度 182180 字节，两条路径给出的模型缓存 ID 一致。套件模型为 `cv10_kit_left.glb`（SHA-256 `1ce06965398904ae90fcc1d62c7e665014153e6e81cc2dc0bf34b5c60a70f934`）与 `cv10_kit_right.glb`（SHA-256 `8487df9334181d85b9a49a40521f3104d34387ec408bacc07cf5d4e69ed06b17`）。需要不含模型的构建时，给脚本加 `-NoEmbeddedModels`。内嵌生效后首页的导入入口仍可使用，导入同一文件得到相同结果；导入校验只接受上述摘要，因此两条路径不会给出不同的模型。
+
+自行构建可指定 `-Pcv10ControllerModel=D:/path/to/cf20.glb` 改用本地 CF20 模型。CF20 模型以握持点为原点，按键朝上，前端朝 OpenXR 局部 −Z。指定 `-Pcv10KitControllerModelDir=D:/path/to/kit-models` 可改用套件的两个握持坐标 GLB，目录中应有 `cv10_kit_left.glb` 和 `cv10_kit_right.glb`。启用双手定位后，两只 6DoF 手柄按各自的跟踪位姿提供模型。
 
 本地构建可指定 `-Pcv10KitSdkAssets=D:/path/to/kit-assets`。在该目录的 `cv10-kit-sdk/` 下放置已核对摘要的 `libarvr_slam.so`、`libVR6Dof.so`、`libc++_shared.so`、`libhiai_ir.so`、`libhiai.so`、`libhcl.so`、`libhiai_hcl_model_runtime.so`、`SDmmm1_fp16_480_640.om` 和按套件文档生成的 `hand-config.bin`。运行时在使用定位功能时校验并从 APK 解出所需的资源。
-
-### 静态 STL 构建（ALVR 兼容）与离线依赖
-
-`libopenxr_monado.so` 必须保持 **c++_static**：一旦带上 `DT_NEEDED libc++_shared.so`，OpenXR loader 的 dlopen 命名空间无法解析该依赖，ALVR 等客户端加载运行时会失败。仓库自带的 `scripts/build-all.sh` 与下述本地命令都采用这条路径，两者构建出的运行时一致。
-
-原版 OpenCV AAR 的 Prefab CMake 目标强制 c++_shared（配置时报 `[CXX1212]`），因此静态 STL 构建改用仓库内已去除 Prefab 的 AAR，并把 `libc++_shared.so` 仅作为独立库打包给 OpenCV 的 JNI 层：
-
-```powershell
-.\gradlew.bat "-Pcv10Abi=arm64-v8a" "-Pcv10LauncherPreview=true" `
-  "-Pcv10UvcSrc=D:/path/to/repo/vendor/UVCCamera" `
-  "-Pcv10OpencvAar=D:/path/to/repo/vendor/opencv/opencv-4.12.0-noprefab.aar" `
-  "-Pcv10OpencvSharedStl=D:/path/to/repo/vendor/opencv/libcxx" `
-  "-Pcv10KitLedTemplate=D:/path/to/repo/vendor/cv10-kit-sdk/hand-config.bin" `
-  :src:xrt:targets:openxr_android:assembleOutOfProcessDebug
-```
-
-`-Pcv10OpencvSharedStl` 接收单个 `.so` 文件或含 `<abi>/libc++_shared.so` 子目录的目录（双 ABI 构建用后者）。`-Pcv10KitLedTemplate` 只打包 6DoF 光斑模板 `hand-config.bin`，避免 worker 启动时因缺资产退出；指定 `-Pcv10KitSdkAssets` 时该开关自动让位给完整套件资产。所有 vendor 文件由 `vendor/SHA256SUMS.vendor` 校验，CI 在构建前执行 `sha256sum -c`。
 
 CV10 初始设置沿用 Fold7 的验收配置，虚拟瞳距 71 mm、单眼渲染 2240×2240、开启中心锐化、眼镜亮度 4 档。Pocket XR 预览初始开启宽画布。已有用户设置优先，系统服务和权限按设备在首页授权。
 

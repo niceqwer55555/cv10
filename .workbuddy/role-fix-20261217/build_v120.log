@@ -1,0 +1,217 @@
+xargs: environment is too large for exec
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.12/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :src:xrt:targets:openxr_android
+Using Eigen as specified/detected in project.eigenCMakeDir: F:/PY/VrGlass/Andriod/cv10/src/xrt/targets/openxr_android/build/intermediates/eigen-build
+0.1.4-rc.14-btfix2
+120
+Path to Python 3 explicitly specified: C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe
+Using local UVCCamera source: F:/PY/VrGlass/Andriod/cv10/vendor/UVCCamera
+Using local OpenCV AAR: F:/PY/VrGlass/Andriod/cv10/vendor/opencv/opencv-4.12.0-noprefab.aar
+
+> Task :src:xrt:targets:openxr_android:downloadEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:unpackEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:configureEigen SKIPPED
+> Task :src:xrt:targets:openxr_android:copyLicenses UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:preBuild UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:preOutOfProcessDebugBuild UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugNativeDebugMetadata NO-SOURCE
+> Task :src:xrt:auxiliary:preBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:preDebugBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:auxiliary:generateDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:packageDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:auxiliary:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:auxiliary:compileDebugAidl UP-TO-DATE
+> Task :src:xrt:auxiliary:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:auxiliary:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:auxiliary:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:auxiliary:transformDebugClassesWithAsm UP-TO-DATE
+> Task :src:xrt:auxiliary:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:ipc:preBuild UP-TO-DATE
+> Task :src:xrt:ipc:preDebugBuild UP-TO-DATE
+> Task :src:xrt:ipc:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:ipc:generateDebugResources UP-TO-DATE
+> Task :src:xrt:ipc:packageDebugResources UP-TO-DATE
+> Task :src:xrt:ipc:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:ipc:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:auxiliary:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugAidl UP-TO-DATE
+> Task :src:xrt:ipc:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:ipc:generateDebugBuildConfig UP-TO-DATE
+> Task :src:xrt:ipc:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :src:xrt:ipc:kaptDebugKotlin UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:ipc:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:ipc:transformDebugClassesWithAsm UP-TO-DATE
+> Task :src:xrt:ipc:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:auxiliary:cardboard:preBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:preDebugBuild UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:dataBindingMergeDependencyArtifactsDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:generateDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:packageDebugResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:dataBindingGenBaseClassesDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml-ic_feathericons_settings.svg UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml-ic_feathericons_x.svg UP-TO-DATE
+> Task :src:xrt:targets:android_common:ConvertSvgToXml UP-TO-DATE
+> Task :src:xrt:targets:android_common:preBuild UP-TO-DATE
+> Task :src:xrt:targets:android_common:preDebugBuild UP-TO-DATE
+> Task :src:xrt:targets:android_common:generateDebugResValues UP-TO-DATE
+> Task :src:xrt:targets:android_common:generateDebugResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:packageDebugResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:parseDebugLocalResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:generateDebugRFile UP-TO-DATE
+> Task :src:xrt:targets:android_common:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:targets:android_common:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:android_common:kaptDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugKotlin UP-TO-DATE
+> Task :src:xrt:targets:android_common:javaPreCompileDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugJavaWithJavac UP-TO-DATE
+> Task :src:xrt:targets:android_common:transformDebugClassesWithAsm UP-TO-DATE
+> Task :src:xrt:targets:android_common:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugBuildConfig
+> Task :src:xrt:auxiliary:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugLibraryResources UP-TO-DATE
+> Task :src:xrt:auxiliary:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:ipc:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:targets:android_common:writeDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:checkOutOfProcessDebugAarMetadata UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugResValues
+> Task :src:xrt:targets:openxr_android:collectDependencies UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:prepareLibraryDefinitionsOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mapOutOfProcessDebugSourceSetPaths UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugResources UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:createOutOfProcessDebugCompatibleScreenManifests
+> Task :src:xrt:auxiliary:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:processDebugManifest UP-TO-DATE
+> Task :src:xrt:ipc:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:ipc:processDebugManifest UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:processDebugManifest UP-TO-DATE
+> Task :src:xrt:targets:android_common:extractDeepLinksDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:processDebugManifest UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:extractDeepLinksOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugResources
+
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugMainManifest
+[org.tensorflow:tensorflow-lite:2.14.0] C:\Users\555\.gradle\caches\8.12\transforms\5bcded40ceffceadc1109ab276ec6f8c\transformed\tensorflow-lite-2.14.0\AndroidManifest.xml Warning:
+	Namespace 'org.tensorflow.lite' is used in multiple modules and/or libraries: org.tensorflow:tensorflow-lite:2.14.0, org.tensorflow:tensorflow-lite-api:2.14.0. Please ensure that all modules and libraries have a unique namespace. For more information, See https://developer.android.com/studio/build/configure-app-module#set-namespace
+F:\PY\VrGlass\Andriod\cv10\src\xrt\targets\openxr_android\src\main\AndroidManifest.xml:62:5-77 Warning:
+	Element uses-permission#android.permission.FOREGROUND_SERVICE at AndroidManifest.xml:62:5-77 duplicated with element declared at AndroidManifest.xml:17:5-77
+
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugManifest
+> Task :src:xrt:targets:openxr_android:javaPreCompileOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:auxiliary:compileDebugShaders NO-SOURCE
+> Task :src:xrt:auxiliary:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:ipc:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:ipc:compileDebugShaders NO-SOURCE
+> Task :src:xrt:ipc:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:ipc:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:compileDebugShaders NO-SOURCE
+> Task :src:xrt:auxiliary:cardboard:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:android_common:mergeDebugShaders UP-TO-DATE
+> Task :src:xrt:targets:android_common:compileDebugShaders NO-SOURCE
+> Task :src:xrt:targets:android_common:generateDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:android_common:packageDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugShaders UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:compileOutOfProcessDebugShaders NO-SOURCE
+> Task :src:xrt:targets:openxr_android:generateOutOfProcessDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:compressOutOfProcessDebugAssets UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:checkOutOfProcessDebugDuplicateClasses UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:desugarOutOfProcessDebugFileDependencies UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeExtDexOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:ipc:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugManifestForPackage
+> Task :src:xrt:targets:openxr_android:mergeLibDexOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:android_common:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:ipc:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :src:xrt:auxiliary:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:ipc:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:targets:android_common:processDebugJavaRes UP-TO-DATE
+> Task :src:xrt:auxiliary:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:auxiliary:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:auxiliary:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :src:xrt:ipc:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:ipc:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:ipc:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:auxiliary:cardboard:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:auxiliary:cardboard:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :src:xrt:targets:android_common:mergeDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:targets:android_common:mergeDebugNativeLibs NO-SOURCE
+> Task :src:xrt:targets:android_common:copyDebugJniLibsProjectOnly UP-TO-DATE
+
+> Task :src:xrt:targets:openxr_android:configureCMakeDebug[arm64-v8a]-2
+[CXX5304] This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+[CXX5304] This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+[CXX5304] Observed package id 'ndk;26.1.10909125' in inconsistent location 'D:\Tools\AndroidSDK\ndk\26.3.11579264' (Expected 'D:\Tools\AndroidSDK\ndk\26.1.10909125')
+[CXX5304] Observed package id 'ndk;26.1.10909125' in inconsistent location 'D:\Tools\AndroidSDK\ndk\26.3.11579264' (Expected 'D:\Tools\AndroidSDK\ndk\26.1.10909125')
+[CXX5304] Already observed package id 'ndk;26.1.10909125' in 'D:\Tools\AndroidSDK\ndk\26.1.10909125'. Skipping duplicate at 'D:\Tools\AndroidSDK\ndk\26.3.11579264'
+[CXX5304] Already observed package id 'ndk;26.1.10909125' in 'D:\Tools\AndroidSDK\ndk\26.1.10909125'. Skipping duplicate at 'D:\Tools\AndroidSDK\ndk\26.3.11579264'
+
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugResources
+> Task :src:xrt:targets:openxr_android:buildCMakeDebug[arm64-v8a][cv10-kit-slam,cv10-kit-uvc,etc]-2
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugJniLibFolders UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:validateSigningOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:writeOutOfProcessDebugAppMetadata UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:writeOutOfProcessDebugSigningConfigVersions UP-TO-DATE
+
+> Task :src:xrt:targets:openxr_android:kaptGenerateStubsOutOfProcessDebugKotlin
+w: Kapt currently doesn't support language version 2.0+. Falling back to 1.9.
+
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugNativeLibs
+
+> Task :src:xrt:targets:openxr_android:kaptOutOfProcessDebugKotlin
+警告: 以下选项未被任何处理程序识别: '[dagger.fastInit, dagger.hilt.android.internal.disableAndroidSuperclassValidation, dagger.hilt.android.internal.projectType, dagger.hilt.internal.useAggregatingRootProcessor, kapt.kotlin.generated]'
+
+> Task :src:xrt:targets:openxr_android:stripOutOfProcessDebugDebugSymbols
+> Task :src:xrt:targets:openxr_android:compileOutOfProcessDebugKotlin
+> Task :src:xrt:targets:openxr_android:compileOutOfProcessDebugJavaWithJavac
+> Task :src:xrt:targets:openxr_android:hiltAggregateDepsOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:hiltJavaCompileOutOfProcessDebug UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:processOutOfProcessDebugJavaRes UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugJavaResource UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:transformOutOfProcessDebugClassesWithAsm
+> Task :src:xrt:targets:openxr_android:dexBuilderOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:mergeOutOfProcessDebugGlobalSynthetics UP-TO-DATE
+> Task :src:xrt:targets:openxr_android:mergeProjectDexOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:packageOutOfProcessDebug
+> Task :src:xrt:targets:openxr_android:createOutOfProcessDebugApkListingFileRedirect
+> Task :src:xrt:targets:openxr_android:assembleOutOfProcessDebug
+
+[Incubating] Problems report is available at: file:///F:/PY/VrGlass/Andriod/cv10/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.12/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1m 27s
+139 actionable tasks: 21 executed, 118 up-to-date

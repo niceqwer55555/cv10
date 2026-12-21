@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <int name="left_device" value="1" />
+    <int name="phone_hand" value="2" />
+    <boolean name="phone" value="true" />
+    <boolean name="sixdof_no_controllers" value="true" />
+    <int name="right_device" value="2" />
+</map>

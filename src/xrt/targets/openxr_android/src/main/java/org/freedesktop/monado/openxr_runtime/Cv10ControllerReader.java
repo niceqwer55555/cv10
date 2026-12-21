@@ -42,6 +42,7 @@ public final class Cv10ControllerReader {
     private long cf20HomePulseUntilNs;
     private int lastScreenshotButtons;
     private final Cv10Cf20Mapping mapping;
+    private float lastHeadingOffset = Float.NaN;
 
     private Cv10ControllerReader(Context context, String address) {
         this.context = context;
@@ -49,7 +50,8 @@ public final class Cv10ControllerReader {
         simulation = Cv10SimulationSettings.preferences(context);
         mapping = new Cv10Cf20Mapping(context);
         launcherInput = address != null ? new Cv10ControllerLauncherInput(context,
-                this::oneShotEnabled, this::togglePositionCalibration, mapping::homePulse) : null;
+                this::oneShotEnabled, this::togglePositionCalibration,
+                () -> Cv10ControllerLauncherInput.openSpatialHome(context)) : null;
         link = address != null ? new Cv10ControllerLink(context, address, new Cv10ControllerLink.Listener() {
             @Override
             public void onReady(boolean ready) {
@@ -168,7 +170,6 @@ public final class Cv10ControllerReader {
             cf20HomePulseUntilNs = 0;
             return 0;
         }
-        final int mode = Cv10ControllerRoles.mode(context);
         if (!Cv10ControllerRoles.cf20Active(context)) return 0;
         Cv10ControllerRoles.noteCf20Report(sample.arrivalNs);
         Cv10ControllerReport report = sample.report;
@@ -238,16 +239,19 @@ public final class Cv10ControllerReader {
         values[16] = suppressTrigger ? (buttons & ~Cv10ControllerReport.TRIGGER) : buttons;
         values[17] = report.touchX;
         values[18] = report.touchY;
-        values[19] = mode;
+        // The CF20 serves the hand opposite the phone. The native driver reads
+        // this as the role mode, so its legacy fallback matches the current
+        // arrangement instead of the retired three-mode preference.
+        final boolean cf20Right = Cv10ControllerRoles.cf20IsRight(context);
+        values[19] = cf20Right ? Cv10ControllerRoles.AUTO : Cv10ControllerRoles.SWAPPED;
         if (values.length >= 23) {
             int mappedButtons = mapping.buttons(suppressTrigger);
             mappedButtons = (mappedButtons & ~Cv10ControllerActions.HOME) |
                     (cf20HomeOut != 0 ? Cv10ControllerActions.HOME : 0);
             values[20] = mappedButtons;
-            final boolean phoneRight = mode != Cv10ControllerRoles.SWAPPED && mode != Cv10ControllerRoles.PHONE_ONLY_LEFT;
-            values[21] = Cv10PhoneControllerService.extraButtons(phoneRight);
+            values[21] = Cv10PhoneControllerService.extraButtons(cf20Right);
             values[22] = mapping.curve();
-            org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values, phoneRight, false);
+            org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values, cf20Right, false);
         }
         if (values.length >= 24) values[23] = Cv10SimulationSettings.poseOptions(simulation);
         Cv10SimulationSettings.writeAimPitch(simulation, Cv10SimulationSettings.CF20_AIM_PITCH, values);
@@ -263,6 +267,13 @@ public final class Cv10ControllerReader {
         // Don't export an unrelated absolute bearing while waiting for the first usable pair of poses.
         if (Float.isNaN(yaw)) values[4] = 0f;
         values[8] = Float.isNaN(yaw) ? 0f : yaw;
+        if (Float.compare(yaw, lastHeadingOffset) != 0) {
+            // The heading is read from the live head pose, so the first usable
+            // orientation already points forward and a recenter re-reads it.
+            lastHeadingOffset = yaw;
+            Log.i("Cv10Controller", "CF20 heading offset=" + yaw + " link=" + linkGeneration +
+                    " home=" + homeGeneration + " head=" + (head == null ? "none" : head.yaw()));
+        }
         if (Log.isLoggable("Cv10HandPose", Log.DEBUG) && head != null && report.orientationValid &&
                 sample.arrivalNs - lastHeadingLog > 250_000_000L) {
             lastHeadingLog = sample.arrivalNs;

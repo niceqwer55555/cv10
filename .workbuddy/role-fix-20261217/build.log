@@ -1,0 +1,14 @@
+xargs: environment is too large for exec
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.12/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :src:xrt:targets:openxr_android
+project.eigenCMakeDir not set or not valid, so downloading Eigen at build time
+0.1.4-rc.14-rolefix
+118
+Path to Python 3 explicitly specified: C:/Users/555/.workbuddy/binaries/python/versions/3.13.12/python.exe
+Using local UVCCamera source: F:/PY/cv10/.workbuddy/UVCCamera
+Using local OpenCV AAR: F:/PY/cv10/.workbuddy/opencv-static/opencv-4.12.0-noprefab.aar
+
+> Task :src:xrt:targets:openxr_android:downloadEigen
+Download https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.tar.gz
