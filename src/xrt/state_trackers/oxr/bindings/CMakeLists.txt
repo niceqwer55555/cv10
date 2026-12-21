@@ -22,7 +22,7 @@ function(oxr_bindings_gen output)
 		COMMAND
 			${CMAKE_COMMAND} -E env
 			"PYTHONPATH=$<SHELL_PATH:${AUX_BINDINGS_DIR};$ENV{PYTHONPATH}>"
-			$<TARGET_FILE:${PYTHON_EXECUTABLE}>
+			"${Python3_EXECUTABLE}"
 			${CMAKE_CURRENT_SOURCE_DIR}/oxr_bindings.py
 			${AUX_BINDINGS_DIR}/bindings.json --rebindings
 			"${CMAKE_CURRENT_BINARY_DIR}/rebindings.json"

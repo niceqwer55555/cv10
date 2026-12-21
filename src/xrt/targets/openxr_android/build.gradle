@@ -173,6 +173,32 @@ if ((project.hasProperty("sharedStl") && project.getProperty("sharedStl")) || cv
     println "Using SHARED C++ standard library for CV10 HiAI/SNPE compatibility"
 }
 
+// OpenCV's JNI library needs libc++_shared.so even though the runtime itself
+// links the STL statically. Ship it as a standalone library so OpenCVLoader
+// works without adding a DT_NEEDED to libopenxr_monado.so.
+def cv10OpencvSharedStl = project.findProperty('cv10OpencvSharedStl')
+def bundledOpencvStl = layout.buildDirectory.dir('generated/opencv-shared-stl')
+if (cv10OpencvSharedStl) {
+    def sharedStl = rootProject.file(cv10OpencvSharedStl)
+    if (sharedStl.isDirectory()) {
+        def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
+            from sharedStl
+            into bundledOpencvStl
+            include '*/libc++_shared.so'
+        }
+        preBuild.dependsOn(copyOpencvStl)
+    } else if (sharedStl.isFile()) {
+        def copyOpencvStl = tasks.register('copyOpencvSharedStl', Copy) {
+            from sharedStl
+            into new File(bundledOpencvStl.get().asFile, 'arm64-v8a')
+            rename { 'libc++_shared.so' }
+        }
+        preBuild.dependsOn(copyOpencvStl)
+    } else {
+        throw new GradleException("Missing OpenCV shared STL: ${sharedStl}")
+    }
+}
+
 def cv10ApplicationId = 'org.cv10.monado'
 def cv10LauncherPreview = project.findProperty('cv10LauncherPreview') == 'true'
 def cv10PocketXrLegacyPreview = project.findProperty('cv10PocketXrLegacyPreview') == 'true'
@@ -184,7 +210,9 @@ if (cv10KitSdkAssets) {
                           'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so', 'libVR6Dof.so', 'libctrl3dof.so', 'libcpucl.so',
                           'blob_detector.tflite']
         .collect { "cv10-kit-sdk/${it}".toString() }
-    if (cv10SnpeSdk) requiredAssets.add('cv10-kit-sdk/SDmmm1_fp16_480_640_htp.dlc')
+    // The SNPE HTP model is required by Cv10KitHands.configured() whenever kit assets
+    // are bundled, even when the prebuilt HiAI/SNPE runtime libs are packaged via jniLibs.
+    requiredAssets.add('cv10-kit-sdk/SDmmm1_fp16_480_640_htp.dlc')
     def missingAssets = requiredAssets.findAll { !new File(sdkAssets, it).isFile() }
     if (missingAssets) {
         throw new GradleException("Incomplete CV10 kit assets: ${missingAssets.join(', ')}")
@@ -234,6 +262,9 @@ android {
                 arguments "-DEigen3_DIR=${project.eigenCMakeDir}",
                     "-DANDROID_PLATFORM=${project.sharedMinSdk}",
                     "-DANDROID_STL=${project.stl}",
+                    // OpenCV is consumed only from the Java layer via the vendored
+                    // AAR classes.jar. Keep the native side OpenCV-free.
+                    "-DXRT_HAVE_OPENCV=OFF",
                     "-DANDROID_ARM_NEON=TRUE",
                     "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
                         rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
@@ -338,7 +369,16 @@ android {
     namespace 'org.freedesktop.monado.openxr_runtime'
     sourceSets {
         main {
-            jniLibs.srcDirs += ['F:/HUAWEI_CV10_EVO/.research/opencv/jniLibs']
+            // OpenCV Java bindings ship as an AAR in vendor/opencv. Point at the
+            // extracted jni libs instead of a machine-specific hardcoded path.
+            jniLibs.srcDirs += [rootProject.file('vendor/opencv/extracted/jni').absolutePath]
+            // Prebuilt OEM HiAI/SNPE compat + HTP/QNN runtime libraries extracted from the
+            // official rc23 APK. Packaging them as jniLibs avoids needing SNPE C++ headers
+            // to rebuild cv10-hiai-compat from source while keeping full 6DoF hand tracking.
+            jniLibs.srcDirs += [rootProject.file('vendor/cv10-hiai-libs').absolutePath]
+            if (cv10OpencvSharedStl) {
+                jniLibs.srcDirs += [bundledOpencvStl.get().asFile.absolutePath]
+            }
         }
     }
     lint {
@@ -373,8 +413,16 @@ dependencies {
     implementation project(':src:xrt:targets:android_common')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion"
-    // Local OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam).
-    implementation fileTree(dir: 'F:/HUAWEI_CV10_EVO/.research/opencv', include: ['classes.jar'])
+    // OpenCV Java bindings for CV10 SLAM (StereoOdometry/Cv10KitSlam).
+    // The upstream rc9-local branch hardcoded a Windows path; use the classes.jar
+    // extracted from the vendored OpenCV AAR so builds are machine-independent.
+    // Native side stays OpenCV-free (XRT_HAVE_OPENCV=OFF).
+    def cv10OpencvClassesJar = rootProject.file('vendor/opencv/extracted/classes.jar')
+    if (cv10OpencvClassesJar.isFile()) {
+        implementation files(cv10OpencvClassesJar.absolutePath)
+    } else {
+        implementation "org.opencv:opencv:4.12.0"
+    }
     implementation 'org.tensorflow:tensorflow-lite:2.14.0'
     implementation "androidx.constraintlayout:constraintlayout:$androidxConstraintLayoutVersion"
     implementation "com.google.android.material:material:$materialVersion"
