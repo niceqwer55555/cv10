@@ -129,7 +129,7 @@ public final class Cv10KitActivity extends Activity {
         if (Cv10KitTrackingService.available(this)) {
             addButton(
                     content,
-                    "官方 Huawei · 头部 6DoF + 双手柄 6DoF",
+                    "PULSAR 6DoF（默认）· 官方头部 SLAM + 双手柄 6DoF + 防漂移",
                     () -> requestHid(HidAction.OPENXR_KIT));
             addButton(
                     content,
@@ -145,9 +145,11 @@ public final class Cv10KitActivity extends Activity {
                     () -> stopService(new Intent(this, Cv10KitTrackingService.class)));
             addOutput(content)
                     .setText(
-                            "三种模式：官方头部 6DoF + 手柄 6DoF；官方头部 6DoF + 手柄 3DoF 模拟手臂；纯 3DoF（头部与手柄均为"
+                            "三种模式：PULSAR 6DoF（默认，官方头部 SLAM + 双手柄 6DoF + 光学丢失防漂移）；"
+                                + "官方头部 6DoF + 手柄 3DoF 模拟手臂；纯 3DoF（头部与手柄均为"
                                 + " IMU，不启动 SLAM，也不处理摄像头画面）。\n"
-                                + "这三个选项与「OpenXR 手柄映射」对话框里的 6DoF 开关是同一组设置，选中哪一项都会同步写回那里，两处不会冲突。\n"
+                                + "这三个选项与「手柄与输入」页的 6DoF 追踪方案以及「OpenXR 手柄映射」对话框里的 6DoF 开关是同一组设置，"
+                                + "选中哪一项都会同步写回那里，两处不会冲突。\n"
                                 + "切换前请退出 VR 应用并停止当前定位。");
             trackingStatus = addOutput(content);
             kitStatusLine = addOutput(content);

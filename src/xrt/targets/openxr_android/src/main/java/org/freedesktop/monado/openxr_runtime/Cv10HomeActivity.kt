@@ -6,6 +6,7 @@ import android.content.*
 import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,9 +28,12 @@ import javax.inject.Inject
 import org.freedesktop.monado.android_common.AboutActivity
 import org.freedesktop.monado.android_common.Cv10UsbAccess
 import org.freedesktop.monado.auxiliary.Cv10AudioRouting
+import org.freedesktop.monado.auxiliary.Cv10CastControlSettings
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles
 import org.freedesktop.monado.auxiliary.Cv10DisplayPortDiagnostics
+import org.freedesktop.monado.auxiliary.Cv10HuaweiGuide
 import org.freedesktop.monado.auxiliary.Cv10RefreshLease
+import org.freedesktop.monado.auxiliary.Cv10TrackingSchemeSettings
 import org.freedesktop.monado.auxiliary.Cv10VrRecording
 import org.freedesktop.monado.auxiliary.MonadoView
 import org.freedesktop.monado.openxr_runtime.R.string as S
@@ -94,6 +98,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private var recoveryResult: Int? = null
     private var compatibilityContent: LinearLayout? = null
     private var displayedCompatibility: Cv10Compatibility.Report? = null
+    private var huaweiGuideDialog: androidx.appcompat.app.AlertDialog? = null
     private var dpSourceAdvertised = false
     private var dpSourceRead = false
     private var dpSourceReading = false
@@ -180,6 +185,27 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         window.statusBarColor = getColor(R.color.cv10_ui_surface)
         window.navigationBarColor = getColor(R.color.cv10_ui_surface)
         render()
+        if (
+            state == null &&
+                Cv10HuaweiGuide.shouldShowOnLaunch(
+                    Build.MANUFACTURER,
+                    Build.BRAND,
+                    Cv10HuaweiGuide.isGuideDismissed(this),
+                    Cv10HuaweiGuide.isCasting(this),
+                )
+        ) {
+            ui.post {
+                if (!isDestroyed && huaweiGuideDialog == null) showHuaweiGuide(true)
+            }
+        }
+    }
+
+    private fun showHuaweiGuide(allowDontShowAgain: Boolean) {
+        huaweiGuideDialog?.dismiss()
+        huaweiGuideDialog =
+            Cv10HuaweiGuideDialog.show(this, allowDontShowAgain) {
+                Cv10HuaweiGuideDialog.startPhoneCast(this)
+            }
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -216,6 +242,8 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
 
     override fun onPause() {
         directLaunch.onPause()
+        huaweiGuideDialog?.dismiss()
+        huaweiGuideDialog = null
         isResumed = false
         unregisterReceiver(changes)
         dm.unregisterDisplayListener(this)
@@ -651,6 +679,58 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         displayedStatus = state
         page.removeAllViews()
         heading(S.desk_device)
+        if (Cv10HuaweiGuide.isHuaweiDevice()) {
+            val banner =
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundColor(getColor(R.color.cv10_ui_tint))
+                    setPadding(dp(12), dp(8), dp(8), dp(8))
+                }
+            banner.addView(
+                TextView(this).apply {
+                    text = getString(S.cv10_huawei_guide_banner)
+                    textSize = 13f
+                    setTextColor(getColor(R.color.cv10_ui_ink))
+                    setTypeface(typeface, 1)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            banner.addView(
+                MaterialButton(
+                        this,
+                        null,
+                        com.google.android.material.R.attr.materialButtonOutlinedStyle,
+                    )
+                    .apply {
+                        text = getString(S.cv10_huawei_guide_view)
+                        isAllCaps = false
+                        textSize = 12f
+                        minHeight = dp(36)
+                        setOnClickListener { showHuaweiGuide(false) }
+                    },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
+            )
+            banner.addView(
+                MaterialButton(
+                        this,
+                        null,
+                        com.google.android.material.R.attr.materialButtonOutlinedStyle,
+                    )
+                    .apply {
+                        text = getString(S.cv10_huawei_guide_start_cast)
+                        isAllCaps = false
+                        textSize = 12f
+                        minHeight = dp(36)
+                        setOnClickListener { Cv10HuaweiGuideDialog.startPhoneCast(this@Cv10HomeActivity) }
+                    },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) },
+            )
+            page.addView(
+                banner,
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) },
+            )
+        }
         line(getString(S.desk_panel) + " · " + output, page)
         // Screenshot/recording shortcuts live on the in-session phone pad
         // (they need an app in the foreground), not on this desktop page.
@@ -1023,6 +1103,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             }
             row(S.desk_applist) { open(Cv10LauncherActivity::class.java) }
             row(S.cv10_open_spatial_launcher) { open(Cv10SpatialLauncherActivity::class.java) }
+            row(S.cv10_phone_cast_open) { open(Cv10PhoneCastActivity::class.java) }
             line(getString(S.desk_samplehelp))
             row(S.desk_sample) {
                 link(
@@ -1052,6 +1133,70 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             }
             S.desk_input -> {
                 row(S.desk_manage) { showPhoneRoles() }
+                val activeScheme = Cv10TrackingSchemeSettings.scheme(this)
+                line(getString(S.cv10_6dof_scheme_title))
+                listOf(
+                    S.cv10_6dof_scheme_pulsar to Cv10TrackingSchemeSettings.SCHEME_PULSAR,
+                    S.cv10_6dof_scheme_gimbal to Cv10TrackingSchemeSettings.SCHEME_PULSAR_GIMBAL,
+                    S.cv10_6dof_scheme_locked to Cv10TrackingSchemeSettings.SCHEME_PULSAR_LOCKED,
+                    S.cv10_6dof_scheme_official to Cv10TrackingSchemeSettings.SCHEME_OFFICIAL,
+                    S.cv10_6dof_scheme_3dof to Cv10TrackingSchemeSettings.SCHEME_3DOF,
+                ).forEach { (label, id) ->
+                    button(getString(label), primary = activeScheme == id) {
+                        Cv10TrackingSchemeSettings.setScheme(this@Cv10HomeActivity, id)
+                        render()
+                    }
+                }
+                line(
+                    getString(
+                        when (activeScheme) {
+                            Cv10TrackingSchemeSettings.SCHEME_PULSAR_GIMBAL -> S.cv10_6dof_scheme_gimbal_hint
+                            Cv10TrackingSchemeSettings.SCHEME_PULSAR_LOCKED -> S.cv10_6dof_scheme_locked_hint
+                            Cv10TrackingSchemeSettings.SCHEME_OFFICIAL -> S.cv10_6dof_scheme_official_hint
+                            Cv10TrackingSchemeSettings.SCHEME_3DOF -> S.cv10_6dof_scheme_3dof_hint
+                            else -> S.cv10_6dof_scheme_pulsar_hint
+                        }
+                    )
+                )
+                line(getString(S.cv10_alt_control_summary))
+                page.addView(
+                    MaterialSwitch(this).apply {
+                        setText(S.cv10_alt_control_title)
+                        minHeight = dp(56)
+                        isChecked = Cv10CastControlSettings.isEnabled(this@Cv10HomeActivity)
+                        setOnCheckedChangeListener { _, checked ->
+                            Cv10CastControlSettings.setEnabled(this@Cv10HomeActivity, checked)
+                            render()
+                        }
+                    }
+                )
+                if (Cv10CastControlSettings.isEnabled(this)) {
+                    line(getString(S.cv10_alt_control_gaze_hint))
+                }
+                page.addView(
+                    MaterialSwitch(this).apply {
+                        setText(S.cv10_alt_control_gesture)
+                        minHeight = dp(56)
+                        isChecked = Cv10CastControlSettings.gestureOptionEnabled(this@Cv10HomeActivity)
+                        setOnCheckedChangeListener { _, checked ->
+                            Cv10CastControlSettings.setGestureOptionEnabled(this@Cv10HomeActivity, checked)
+                            render()
+                        }
+                    }
+                )
+                if (Cv10CastControlSettings.gestureOptionEnabled(this)) {
+                    line(getString(S.cv10_alt_control_gesture_hint))
+                }
+                page.addView(
+                    MaterialSwitch(this).apply {
+                        setText(S.cv10_phone_cast_click_enabled)
+                        minHeight = dp(56)
+                        isChecked = Cv10CastControlSettings.castClickEnabled(this@Cv10HomeActivity)
+                        setOnCheckedChangeListener { _, checked ->
+                            Cv10CastControlSettings.setCastClickEnabled(this@Cv10HomeActivity, checked)
+                        }
+                    }
+                )
                 row(S.cv10_aim_pitch_title) { showCv10AimSettings(this) }
                 row(org.freedesktop.monado.ipc.R.string.cv10_pad_layout_title) {
                     action(R.id.cv10_phone_pad_layout)

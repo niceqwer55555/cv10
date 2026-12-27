@@ -61,6 +61,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <queries>
         <package android:name="org.khronos.openxr.system_runtime_broker"/>
@@ -130,6 +131,24 @@
         </service>
 
         <service
+            android:name=".Cv10PhoneCastProjectionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection"
+            android:process=":phoneCast" />
+
+        <service
+            android:name=".Cv10PhoneCastAccessibilityService"
+            android:exported="true"
+            android:label="@string/cv10_phone_cast_title"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/cv10_phone_cast_accessibility" />
+        </service>
+
+        <service
             android:name=".Cv10KitTrackingService"
             android:exported="false"
             android:foregroundServiceType="camera|connectedDevice" />
@@ -152,6 +171,12 @@
             android:exported="false"
             android:process=":spatialLauncher"
             android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".Cv10PhoneCastActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize|screenLayout"
+            android:exported="false"
+            android:process=":phoneCast" />
 
         <activity
             android:name=".Cv10PocketXrPreviewActivity"

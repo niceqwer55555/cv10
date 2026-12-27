@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: BSL-1.0 -->
+<!-- Connection order diagram for the Huawei phone setup guide (PULSAR huawei_connect_guide). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="120dp"
+    android:viewportWidth="320"
+    android:viewportHeight="120">
+    <!-- Card background -->
+    <path
+        android:fillColor="#1E2A35"
+        android:pathData="M8,8 h304 a10,10 0 0 1 10,10 v84 a10,10 0 0 1 -10,10 h-304 a10,10 0 0 1 -10,-10 v-84 a10,10 0 0 1 10,-10 z" />
+
+    <!-- Phone body (left) -->
+    <path
+        android:fillColor="#2D3F4E"
+        android:strokeColor="#7FA8C9"
+        android:strokeWidth="2"
+        android:pathData="M28,26 h34 a5,5 0 0 1 5,5 v58 a5,5 0 0 1 -5,5 h-34 a5,5 0 0 1 -5,-5 v-58 a5,5 0 0 1 5,-5 z" />
+    <path
+        android:fillColor="#5EC8B0"
+        android:pathData="M31,34 h28 v42 h-28 z" />
+    <path
+        android:fillColor="#7FA8C9"
+        android:pathData="M42,30 h6 v2 h-6 z" />
+
+    <!-- Unplugged cable + cross (step 1: disconnect glasses first) -->
+    <path
+        android:strokeColor="#E07A6B"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M72,60 L82,60 M98,60 L108,60" />
+    <path
+        android:strokeColor="#E07A6B"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M87,55 L95,63 M95,55 L87,63" />
+
+    <!-- Arrow 1 -->
+    <path
+        android:fillColor="#7FA8C9"
+        android:pathData="M118,56 l10,4 l-10,4 z" />
+
+    <!-- Phone casting (step 2/3: start Phone Cast first) -->
+    <path
+        android:fillColor="#2D3F4E"
+        android:strokeColor="#7FA8C9"
+        android:strokeWidth="2"
+        android:pathData="M140,26 h34 a5,5 0 0 1 5,5 v58 a5,5 0 0 1 -5,5 h-34 a5,5 0 0 1 -5,-5 v-58 a5,5 0 0 1 5,-5 z" />
+    <path
+        android:fillColor="#5EC8B0"
+        android:pathData="M143,34 h28 v42 h-28 z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M152,55 a11,11 0 0 1 11,-11 M152,61 a5,5 0 0 1 5,-5" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M155,61 a2,2 0 1 0 0,-0.01 z" />
+
+    <!-- Arrow 2 -->
+    <path
+        android:fillColor="#7FA8C9"
+        android:pathData="M190,56 l10,4 l-10,4 z" />
+
+    <!-- VR Glass CV10 (step 4: reconnect glasses after cast is running) -->
+    <path
+        android:fillColor="#2D3F4E"
+        android:strokeColor="#5EC8B0"
+        android:strokeWidth="2.5"
+        android:pathData="M216,46 h28 a6,6 0 0 1 6,6 v14 a6,6 0 0 1 -6,6 h-28 a6,6 0 0 1 -6,-6 v-14 a6,6 0 0 1 6,-6 z" />
+    <path
+        android:fillColor="#2D3F4E"
+        android:strokeColor="#5EC8B0"
+        android:strokeWidth="2.5"
+        android:pathData="M262,46 h28 a6,6 0 0 1 6,6 v14 a6,6 0 0 1 -6,6 h-28 a6,6 0 0 1 -6,-6 v-14 a6,6 0 0 1 6,-6 z" />
+    <path
+        android:strokeColor="#5EC8B0"
+        android:strokeWidth="2.5"
+        android:pathData="M250,56 h12" />
+    <path
+        android:strokeColor="#5EC8B0"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M230,72 v12 h36 v-12" />
+    <!-- Connected check -->
+    <path
+        android:strokeColor="#5EC8B0"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M275,82 l4,4 l8,-9" />
+</vector>

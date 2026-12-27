@@ -266,6 +266,12 @@ android {
                     // AAR classes.jar. Keep the native side OpenCV-free.
                     "-DXRT_HAVE_OPENCV=OFF",
                     "-DANDROID_ARM_NEON=TRUE",
+                    // Quest titles frequently call XR_EXT_performance_settings. The
+                    // implementation exists in the state tracker but is off globally;
+                    // enable it for CV10 builds via -Pcv10QuestCompat=true so converted
+                    // Quest apps and plain OpenXR apps can set CPU/GPU performance levels.
+                    "-DXRT_FEATURE_OPENXR_PERFORMANCE_SETTINGS=" +
+                        (project.findProperty('cv10QuestCompat') == 'true' ? 'ON' : 'OFF'),
                     "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
                         rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
                     "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (project.findProperty('cv10KitControllerModelDir') ?

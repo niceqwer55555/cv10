@@ -37,6 +37,7 @@ import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.freedesktop.monado.android_common.Cv10UsbAccess
+import org.freedesktop.monado.auxiliary.Cv10CastControlSettings
 import org.freedesktop.monado.auxiliary.MonadoView
 import org.freedesktop.monado.ipc.Cv10PhonePadSurface
 
@@ -278,6 +279,7 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
                 },
                 onControllerBack = { runOnUiThread { if (canUseController()) close() } },
             )
+        state.setControlMode(Cv10ControlModeSettings.effectiveMode(this))
         renderState = state
         controls.setText(R.string.cv10_spatial_opening)
         controls.postDelayed(
@@ -393,10 +395,14 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
     private fun updateControls() {
         if (renderState?.ready != true) return
         controls.setText(
-            when {
-                phonePad != null -> R.string.cv10_spatial_phone_controls
-                cf20Connected -> R.string.cv10_spatial_cf20_controls
-                else -> R.string.cv10_spatial_controller_waiting
+            when (Cv10ControlModeSettings.effectiveMode(this)) {
+                Cv10ControlModeSettings.CONTROL_GAZE -> R.string.cv10_spatial_gaze_controls
+                else ->
+                    when {
+                        phonePad != null -> R.string.cv10_spatial_phone_controls
+                        cf20Connected -> R.string.cv10_spatial_cf20_controls
+                        else -> R.string.cv10_spatial_controller_waiting
+                    }
             },
         )
         controls.invalidate()
@@ -468,7 +474,13 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
             canvas.drawText(text, 0, text.length, x, y - (paint.ascent() + paint.descent()) / 2, paint)
         }
 
-        fun button(value: Int, rect: RectF, active: Boolean, action: (() -> Unit)? = null) {
+        fun button(
+            value: Int,
+            rect: RectF,
+            active: Boolean,
+            textSize: Float = 28f,
+            action: (() -> Unit)? = null,
+        ) {
             val fill = if (active) ACCENT else if (action != null) TILE else DISABLED
             rounded(rect, 17f, fill)
             label(
@@ -476,7 +488,7 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
                 rect.left + 18f,
                 rect.centerY(),
                 rect.width() - 36f,
-                28f,
+                textSize,
                 if (active) DARK_TEXT else if (action != null) Color.WHITE else MUTED,
                 true,
             )
@@ -582,6 +594,40 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
             updatePanel()
         }
         button(R.string.cv10_spatial_close, RectF(1000f, 82f, 1232f, 150f), false) { close() }
+        button(R.string.cv10_phone_cast_open, RectF(48f, 152f, 300f, 190f), false, textSize = 20f) {
+            startActivity(Intent(this, Cv10PhoneCastActivity::class.java))
+        }
+
+        // Forced gaze switch + gesture option. By default the controller is authoritative
+        // and gaze only takes over when no controller is tracked; they never coexist.
+        val forcedGaze = Cv10CastControlSettings.isEnabled(this)
+        button(
+            R.string.cv10_alt_control_gaze,
+            RectF(316f, 152f, 500f, 186f),
+            active = forcedGaze,
+            textSize = 17f,
+        ) {
+            Cv10CastControlSettings.setEnabled(
+                this@Cv10SpatialLauncherActivity,
+                !Cv10CastControlSettings.isEnabled(this@Cv10SpatialLauncherActivity)
+            )
+            state.setControlMode(
+                Cv10ControlModeSettings.effectiveMode(this@Cv10SpatialLauncherActivity)
+            )
+            updatePanel()
+        }
+        button(
+            R.string.cv10_alt_control_gesture,
+            RectF(508f, 152f, 760f, 186f),
+            active = Cv10CastControlSettings.gestureOptionEnabled(this),
+            textSize = 17f,
+        ) {
+            Cv10CastControlSettings.setGestureOptionEnabled(
+                this@Cv10SpatialLauncherActivity,
+                !Cv10CastControlSettings.gestureOptionEnabled(this@Cv10SpatialLauncherActivity)
+            )
+            updatePanel()
+        }
 
         if (entries.isEmpty()) {
             label(getString(R.string.cv10_spatial_empty), 48f, 380f, 1184f, 38f, MUTED)
@@ -620,9 +666,9 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
 
         val previous: (() -> Unit)? = if (page > 0) ({ page--; updatePanel() }) else null
         val next: (() -> Unit)? = if (page < lastPage) ({ page++; updatePanel() }) else null
-        button(R.string.cv10_spatial_previous, RectF(48f, 613f, 278f, 683f), false, previous)
+        button(R.string.cv10_spatial_previous, RectF(48f, 613f, 278f, 683f), false, action = previous)
         label("${page + 1} / ${lastPage + 1}", 590f, 648f, 150f, 29f, MUTED)
-        button(R.string.cv10_spatial_next, RectF(1002f, 613f, 1232f, 683f), false, next)
+        button(R.string.cv10_spatial_next, RectF(1002f, 613f, 1232f, 683f), false, action = next)
 
         hitTargets = targets
         state.setPointerTargets(targets.map { it.bounds })
@@ -668,6 +714,8 @@ internal class SpatialLauncherState(
 
     @Volatile private var pointerTargets = emptyList<RectF>()
 
+    @Volatile private var controlMode = 0
+
     @Volatile var stop = false
     @Volatile var ready = false
         private set
@@ -681,6 +729,12 @@ internal class SpatialLauncherState(
     fun setPointerTargets(bounds: List<RectF>) {
         pointerTargets = bounds
     }
+
+    fun setControlMode(mode: Int) {
+        controlMode = mode
+    }
+
+    fun controlMode(): Int = controlMode
 
     fun pointerTarget(x: Float, y: Float): Boolean {
         val canvasX = (x + 1f) * PANEL_WIDTH / 2f

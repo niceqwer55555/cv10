@@ -56,6 +56,17 @@
     <string name="cv10_brightness_retry">重试</string>
     <string name="cv10_brightness_done">完成</string>
     <string name="desk_input">手柄与输入</string>
+    <string name="cv10_6dof_scheme_title">6DoF 追踪方案</string>
+    <string name="cv10_6dof_scheme_pulsar">PULSAR 6DoF（默认）</string>
+    <string name="cv10_6dof_scheme_gimbal">PULSAR 6DoF + 云台柔跟</string>
+    <string name="cv10_6dof_scheme_locked">PULSAR 6DoF + 绝对锁屏 0DoF</string>
+    <string name="cv10_6dof_scheme_official">官方 6DoF + 3DoF 模拟臂</string>
+    <string name="cv10_6dof_scheme_3dof">纯 3DoF</string>
+    <string name="cv10_6dof_scheme_pulsar_hint">PULSAR 6DoF：头显 SLAM + 双手柄 6DoF，光学丢失防漂移，窗口空间悬停。</string>
+    <string name="cv10_6dof_scheme_gimbal_hint">PULSAR 6DoF + 云台柔跟：画面地平线稳定，防晕动，缓慢跟随头部。</string>
+    <string name="cv10_6dof_scheme_locked_hint">PULSAR 6DoF + 绝对锁屏 0DoF：画面刚性贴合头部，零像素抖动。</string>
+    <string name="cv10_6dof_scheme_official_hint">官方 CV10 头显 SLAM + 双手柄 3DoF 模拟手臂。</string>
+    <string name="cv10_6dof_scheme_3dof_hint">纯 3DoF：不启动 SLAM，也不处理摄像头画面。</string>
     <string name="cv10_aim_pitch_title">手柄激光角度</string>
     <string name="cv10_aim_pitch_description">正数上仰，负数下压。设为 0° 时，CF20 指向手柄正前方，手机沿机身指向屏幕顶边。</string>
     <string name="cv10_aim_pitch_cf20">CF20 角度（°）</string>

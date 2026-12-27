@@ -17,6 +17,15 @@
     <string name="cv10_spatial_previous">上一页</string>
     <string name="cv10_spatial_next">下一页</string>
     <string name="cv10_spatial_empty">列表中没有应用</string>
+    <string name="cv10_alt_control_title">强制注视点击（默认手柄）</string>
+    <string name="cv10_alt_control_summary">默认使用手柄。手柄与注视点击互斥、不会同时生效；没有检测到手柄时自动切换到注视点击。开启此项可强制只用注视点击。</string>
+    <string name="cv10_alt_control_gaze">注视点击</string>
+    <string name="cv10_alt_control_gesture">手势操作（选项）</string>
+    <string name="cv10_alt_control_off">关闭</string>
+    <string name="cv10_alt_control_gaze_hint">注视点击：视线停留在按钮上约 1 秒自动点击。手柄连接时自动改用手柄，两者不同时生效。</string>
+    <string name="cv10_alt_control_gesture_hint">手势操作：裸手手势可选开关，默认关闭；手势上线前由手柄或注视点击控制。</string>
+    <string name="cv10_spatial_gaze_controls">注视控制\n将视线停留在按钮上约 1 秒自动点击\n可用下方模式按钮切换或关闭</string>
+    <string name="cv10_spatial_gesture_controls">手势控制（预览）\n裸手手势尚未上线，当前仍可使用手柄 / 手机控制。</string>
     <string name="cv10_pocket_preview_cv10_optics">打开 Pocket XR（CV10 光学视场）</string>
     <string name="cv10_pocket_direct_open">打开 Pocket XR（直接渲染实验）</string>
     <string name="cv10_pocket_direct_receiving">正在直接接收 Pocket XR 画面。</string>

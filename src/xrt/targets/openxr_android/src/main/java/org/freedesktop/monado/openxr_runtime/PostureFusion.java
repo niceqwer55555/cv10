@@ -50,6 +50,10 @@ final class PostureFusion {
     private static final long REANCHOR_CONFIRM_NS = 1_000_000_000L;
     // 静止期间向 IMU 预测收敛、被拒期间向预测收敛的时间常数。
     private static final double PREDICT_TAU_SECONDS = 0.08;
+    // 光学丢失后允许沿 IMU 预测继续输出的宽限时间。3DoF IMU 的 yaw 会持续积分漂移，
+    // 超过该窗口仍跟随 IMU 会让手柄越飘越远；超时后冻结在最后一次光学姿态。
+    // 与 HandMotionGate 的 450 ms 静止判定同量级。
+    private static final long OPTICAL_LOSS_GRACE_NS = 500_000_000L;
     private static final double[] IDENTITY = {0, 0, 0, 1};
 
     private static final class Hand {
@@ -73,6 +77,11 @@ final class PostureFusion {
         String lastRejectReason = "";
         // 是否处于静止分支；进入静止的第一帧用当前输出重捕锚点。
         boolean wasStill;
+        // state==2 时光学首次失效的时间戳，0 表示当前光学有效。用于限制光学
+        // 丢失期间跟随漂移 IMU 的时长，超时后冻结在最后光学姿态。
+        long opticalLostSinceNs;
+        // 冻结事件是否已记日志，避免每帧刷屏。
+        boolean lossFreezeLogged;
     }
 
     private final Hand[] hands = {new Hand(), new Hand()};
@@ -162,6 +171,9 @@ final class PostureFusion {
         h.pendingQ = null;
         h.pendingCount = 0;
         h.pendingSinceNs = 0;
+        // 光学恢复：清除丢失计时与冻结日志标志，下一次丢失重新计时。
+        h.opticalLostSinceNs = 0;
+        h.lossFreezeLogged = false;
     }
 
     /** 沿 IMU 预测输出，并从当前 outQ 平滑过渡，避免切入预测时出现台阶。 */
@@ -295,12 +307,26 @@ final class PostureFusion {
                 }
                 return h.outQ.clone();
             }
-            // 光学丢失（state==2 但 6DoF 无效/过期）：不冻结在最后光学姿态，
-            // 沿 IMU 预测继续输出，避免放久后出在原地；光学恢复后按 still 与否
-            // 分别平滑重锁（still）或瞬时重锁（非静止，见 test13）。
+            // 光学丢失（state==2 但 6DoF 无效/过期）：宽限时间内沿 IMU 预测继续
+            // 输出，避免短暂遮挡时手在动而手柄完全定住；但 3DoF IMU 的 yaw 会持续
+            // 积分漂移，长时间跟随会让手柄越飘越远（与 LOST 分支冻结策略一致的动机）。
+            // 超过 OPTICAL_LOSS_GRACE_NS 后冻结在最后一次光学姿态，不跟随漂移的 IMU，
+            // 消除"光学丢失后乱飘"；光学恢复后按 still 与否平滑/瞬时重锁。
             if (imu != null) {
-                h.qGain = 0.98;
-                return followPredicted(h, imu, dtSec);
+                if (h.opticalLostSinceNs == 0) {
+                    h.opticalLostSinceNs = nowNs;
+                    event(hand, "optical-loss grace start");
+                }
+                if (nowNs - h.opticalLostSinceNs <= OPTICAL_LOSS_GRACE_NS) {
+                    h.qGain = 0.98;
+                    return followPredicted(h, imu, dtSec);
+                }
+                // 宽限期结束：冻结在最后光学姿态，抑制 IMU yaw 漂移。
+                if (!h.lossFreezeLogged) {
+                    event(hand, "optical-loss freeze (drift guard)");
+                    h.lossFreezeLogged = true;
+                }
+                return h.lastOpticalQ.clone();
             }
             return h.outQ.clone();
         }
@@ -378,7 +404,7 @@ final class PostureFusion {
             h.qGain = 0.98;
             h.lossGain = 0.8;
             h.lastFusionNs = 0;
-            clearPending(h);
+            clearPending(h); // 同时重置 opticalLostSinceNs / lossFreezeLogged
             h.lastRejectLogNs = 0;
             h.lastRejectReason = "";
             h.wasStill = false;

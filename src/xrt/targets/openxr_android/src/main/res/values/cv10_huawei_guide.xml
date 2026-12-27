@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_huawei_guide_title">Huawei Phone Setup Guide</string>
+    <string name="cv10_huawei_guide_device">Huawei device detected (%1$s).</string>
+    <string name="cv10_huawei_guide_device_generic">Huawei device detected.</string>
+    <string name="cv10_huawei_guide_intro">Plugging a Huawei phone directly into VR Glass automatically mirrors the system desktop, which can hide the CV10 Phone Cast window once you put the glasses on. Follow the order below:</string>
+    <string name="cv10_huawei_guide_step1_title">1. Disconnect the glasses</string>
+    <string name="cv10_huawei_guide_step1_body">If already connected, unplug the VR Glass cable first.</string>
+    <string name="cv10_huawei_guide_step2_title">2. Open the app</string>
+    <string name="cv10_huawei_guide_step2_body">Launch CV10 (Monado OpenXR Runtime) on the phone.</string>
+    <string name="cv10_huawei_guide_step3_title">3. Start Phone Cast</string>
+    <string name="cv10_huawei_guide_step3_body">Open Phone Cast, tap Start Phone Cast and grant screen capture.</string>
+    <string name="cv10_huawei_guide_step4_title">4. Reconnect the glasses</string>
+    <string name="cv10_huawei_guide_step4_body">Plug VR Glass back in and put it on to see the spatial giant screen.</string>
+    <string name="cv10_huawei_guide_dont_show">Do not show automatically next time (reopen from the home banner)</string>
+    <string name="cv10_huawei_guide_start_cast">Start Phone Cast</string>
+    <string name="cv10_huawei_guide_got_it">Got it</string>
+    <string name="cv10_huawei_guide_banner">Huawei phone: start Phone Cast before plugging in the glasses</string>
+    <string name="cv10_huawei_guide_view">View guide</string>
+    <string name="cv10_huawei_guide_open_in_cast">Huawei connection guide</string>
+</resources>

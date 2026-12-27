@@ -58,6 +58,13 @@ endif()
 # Original CV10 6DoF locator uses UVC payload reassembly provided by Android-compatible libuvc.
 if(ANDROID)
 	include(FetchContent)
+	# Prefer the vendored source tree so builds work offline without cloning GitHub.
+	if(NOT FETCHCONTENT_SOURCE_DIR_UVCCAMERA)
+		set(_cv10_vendored_uvccamera "${CMAKE_SOURCE_DIR}/vendor/UVCCamera")
+		if(EXISTS "${_cv10_vendored_uvccamera}/libuvccamera/src/main/jni/Android.mk")
+			set(FETCHCONTENT_SOURCE_DIR_UVCCAMERA "${_cv10_vendored_uvccamera}")
+		endif()
+	endif()
 	FetchContent_Declare(UVCCamera
 		GIT_REPOSITORY https://github.com/saki4510t/UVCCamera.git
 		GIT_TAG c9399e63dfab4b6d260d8cbef92182abc6de0ee0

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_huawei_guide_title">华为机型使用指南</string>
+    <string name="cv10_huawei_guide_device">检测到华为设备（%1$s）。</string>
+    <string name="cv10_huawei_guide_device_generic">检测到华为设备。</string>
+    <string name="cv10_huawei_guide_intro">华为手机直接插入 VR Glass 时会自动输出系统画面，可能导致戴上眼镜后看不到 CV10 手机投屏画面。请按图示顺序操作：</string>
+    <string name="cv10_huawei_guide_step1_title">1. 断开眼镜</string>
+    <string name="cv10_huawei_guide_step1_body">如果已连接，请先拔掉 VR Glass 连接线。</string>
+    <string name="cv10_huawei_guide_step2_title">2. 打开 APP</string>
+    <string name="cv10_huawei_guide_step2_body">在手机上启动 CV10（Monado OpenXR Runtime）。</string>
+    <string name="cv10_huawei_guide_step3_title">3. 点击投屏</string>
+    <string name="cv10_huawei_guide_step3_body">进入「手机投屏」，点「开始手机投屏」并同意屏幕录制授权。</string>
+    <string name="cv10_huawei_guide_step4_title">4. 重连眼镜</string>
+    <string name="cv10_huawei_guide_step4_body">投屏启动后再插上 VR Glass 并佩戴，即可看到空间巨幕画面。</string>
+    <string name="cv10_huawei_guide_dont_show">下次启动不再自动提示（可在首页顶部随时重看）</string>
+    <string name="cv10_huawei_guide_start_cast">立即开启投屏</string>
+    <string name="cv10_huawei_guide_got_it">知道了</string>
+    <string name="cv10_huawei_guide_banner">华为机型：请先点「手机投屏」开始投屏，再插上眼镜</string>
+    <string name="cv10_huawei_guide_view">查看指南</string>
+    <string name="cv10_huawei_guide_open_in_cast">华为机型连接指南</string>
+</resources>

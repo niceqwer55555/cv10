@@ -169,6 +169,35 @@ struct PointerFeedback
 	bool has_ring = false;
 };
 
+// Keep in sync with Cv10ControlModeSettings.java.
+enum ControlMode : jint
+{
+	CONTROL_DEFAULT = 0,
+	CONTROL_GAZE = 1,
+	CONTROL_GESTURE = 2,
+};
+
+/** PULSAR-style head-gaze dwell state: click after looking at a target for ~1 s. */
+struct GazeFeedback
+{
+	XrVector3f center{};
+	XrVector3f right{};
+	XrVector3f up{};
+	float hover_size = 0.0f;
+	float opacity = 0.0f;
+	float selection = 0.0f;
+	XrTime last_update = 0;
+	GazeDwell dwell{};
+	bool has_ring = false;
+};
+
+// PULSAR optical enhancements ported into the CV10 phone-cast single-pass shader:
+//  - FSR 1.0 RCAS 5-tap edge-adaptive sharpening (AMD FidelityFX FSR 1.0, MIT).
+//  - Local AI super-resolution 24-ReLU luma residual network (PULSAR local_sr.h).
+//  - 2D-to-3D depth-guided parallax for planar sources (PULSAR screen_depth.h idea,
+//    lightweight GLES depth proxy when MNN ZipDepth model is not bundled).
+// All three are off by default (uSharpness=0, uLocalSr=false, uDepthMode=0), so the
+// original bilinear capture path is bit-for-bit unchanged unless explicitly enabled.
 constexpr char capture_shader[] = R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
@@ -176,11 +205,220 @@ in vec2 uv;
 uniform samplerExternalOES panel;
 uniform mat4 textureTransform;
 uniform vec4 sourceRect;
+uniform float curvature;
+uniform float uSharpness;   // 0..1 (FSR 1.0 RCAS strength)
+uniform bool uLocalSr;      // local 24-ReLU luma super-resolution
+uniform int uDepthMode;     // 0=off, 1=GLES proxy, 2=MNN-capable proxy
+uniform vec2 uTexel;        // 1/capture dimensions
 out vec4 color;
+
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+float castLuma(vec3 c) { return dot(c, LUMA); }
+
+// AMD FSR 1.0 RCAS (FsrRcasF), improved by PULSAR's soft minification gain.
+vec3 rcas(vec3 c, vec3 n, vec3 w, vec3 e, vec3 s, float strength) {
+    vec3 lo = min(min(n, w), min(e, s)), hi = max(max(n, w), max(e, s));
+    vec3 black = min(lo, c) / max(hi, vec3(1e-8));
+    vec3 white = (1.0 - max(hi, c)) / max(1.0 - lo, vec3(1e-8));
+    black = mix(black, vec3(1.0), equal(hi, vec3(0.0)));
+    white = mix(white, vec3(1.0), equal(lo, vec3(1.0)));
+    vec3 bound = min(black, white);
+    float lobe = -min(0.1875, 0.25 * min(bound.r, min(bound.g, bound.b))) * strength;
+    return clamp((c + lobe * (n + w + e + s)) / (1.0 + 4.0 * lobe), 0.0, 1.0);
+}
+
+// PULSAR local_sr.h: 8 luma differences + 4 phase features -> 24 ReLU -> luma residual.
+float srPredict(vec4 a, vec4 b, vec2 phase) {
+    vec2 p = phase * (1.0 - phase);
+    vec4 f = vec4(p, 4.0 * p * (2.0 * phase - 1.0));
+    float y = 0.0;
+    vec4 h;
+    h = mat4(
+            -0.4592608, -0.7556909, -0.1213978, 0.1076934,
+            0.8264452, -0.4115185, 0.7873341, -0.7594205,
+            0.1025678, -0.9225154, -0.0714820, -0.0676588,
+            1.2615802, -0.7844524, 0.8914858, -0.8260117) * a
+      + mat4(
+            0.1738178, -0.2466092, 0.9228055, -0.1190488,
+            -0.4075685, -0.2016082, -0.2539605, 0.0854199,
+            0.3155198, -0.7933956, 0.9278978, -0.2190659,
+            0.7961208, -0.8714458, -0.3022207, -1.5944546) * b
+      + mat4(
+            -0.0883053, -0.2113123, 0.3247035, 0.1289171,
+            0.0088050, -0.2822122, 0.2691252, 0.0048115,
+            0.1951129, 0.0116989, -0.0189232, 0.0270759,
+            0.0723890, -0.0376519, 0.0638850, 0.0803620) * f
+      + vec4(-0.2666349, -0.0113457, 0.0391383, -0.1208432);
+    y += dot(max(h, 0.0), vec4(0.2953447, -0.2524072, -0.3498413, 0.3441511));
+    h = mat4(
+            0.9126021, 0.2693366, -0.2690493, -0.0553679,
+            0.6281658, -0.2456108, 0.5800752, 1.2279822,
+            0.4241528, 0.2191837, 1.2488490, -0.3451730,
+            0.7351189, -0.7121022, 0.9939514, -0.6093758) * a
+      + mat4(
+            0.5994128, 0.8649863, 0.4393460, -0.2434237,
+            0.0426133, 0.2766630, -0.0521939, -0.0434722,
+            1.1382784, -0.4177778, 0.7872818, 1.0567088,
+            0.5601848, 0.3969444, 0.0660670, -0.2292835) * b
+      + mat4(
+            -0.0959791, 0.5528511, 0.1060218, -0.4729767,
+            -0.1285263, -0.0159736, -0.1281618, 1.1247023,
+            0.0798610, 0.2817221, 0.0675859, 0.0154686,
+            0.0082312, 0.0278779, -0.0873014, -0.0059172) * f
+      + vec4(-0.0523354, -0.5444809, -0.0777361, -0.1383215);
+    y += dot(max(h, 0.0), vec4(0.3040373, -0.2911507, -0.2782137, -0.1293040));
+    h = mat4(
+            -0.2199890, 0.0361887, 0.3829795, 0.8996729,
+            0.0378895, -0.0988527, 0.0555455, -1.0864828,
+            -0.0137819, 0.1819084, 0.2484516, -0.3163993,
+            0.2871041, 1.0602185, -1.0933553, -0.9185305) * a
+      + mat4(
+            0.1574616, -0.5898732, -1.2409105, 0.2628291,
+            0.0091721, 0.3466660, 0.1071211, 0.0130481,
+            0.1041123, -0.1149594, 0.1079798, 0.0546491,
+            -0.0864097, 0.1107229, 0.4671946, -0.8534407) * b
+      + mat4(
+            -0.0869379, 0.7651954, 0.8190345, 0.0195103,
+            -0.3602672, -0.0810055, -0.3057710, -0.1949895,
+            -0.2103140, -0.1139059, 0.0149098, 0.0602111,
+            0.2444388, 0.0204830, -0.0111443, 0.1040839) * f
+      + vec4(-0.2598161, -0.5900849, -0.0794280, -0.0653517);
+    y += dot(max(h, 0.0), vec4(0.0292497, -0.4306334, 0.1623117, -0.2322748));
+    h = mat4(
+            0.3686846, -0.4071094, 0.3900102, 0.7863411,
+            -0.5612822, 0.2234443, -0.2771931, -1.0792053,
+            -0.4513909, -0.3979153, 1.8395923, -0.4153341,
+            -0.9583266, 0.9030125, 0.1000855, -1.0310837) * a
+      + mat4(
+            -0.5365077, -0.8215382, -0.3917237, -0.4669152,
+            0.3788156, -0.1807385, 0.2714777, 0.1612529,
+            -0.4325027, 0.1695254, 0.1718465, -1.0857292,
+            -0.6981075, -0.4402563, 0.3891232, 0.1467883) * b
+      + mat4(
+            0.3600930, 0.5804242, 0.1873680, -0.0048057,
+            -0.0351162, -0.0194055, 0.1902358, 0.3388704,
+            0.3943933, 0.2703926, -0.0781168, 0.0186256,
+            0.0234585, 0.0004022, 0.0590182, 0.0273993) * f
+      + vec4(-0.6263327, -0.6490196, 0.0118942, 0.0259781);
+    y += dot(max(h, 0.0), vec4(-0.4651842, 0.5276406, 0.2076237, 0.3679930));
+    h = mat4(
+            -1.1430854, -0.4441566, 1.4990348, -0.0809224,
+            -0.1831475, 1.0437412, 0.0590904, 0.6308577,
+            0.4585793, -0.1980541, 0.0135694, -0.2750082,
+            0.0468440, 0.3796430, 0.1275741, 0.3955788) * a
+      + mat4(
+            -0.5865494, 0.1575076, 0.6480920, 0.6490082,
+            0.4530553, -0.3087738, 0.0139758, 0.8702973,
+            -0.7269993, -0.7784019, 0.6203247, 0.0381872,
+            -0.6903022, 0.0750473, -0.0865802, -0.1468217) * b
+      + mat4(
+            0.1037501, 0.0468077, 0.0613887, 0.3668317,
+            0.0765278, 0.3731442, 0.0349128, -0.1190489,
+            -0.0442396, -0.0063780, -0.0224184, -0.1184965,
+            0.0155329, 0.2654232, -0.0280602, 0.0922264) * f
+      + vec4(-0.1235593, -0.5579268, -0.0817215, -0.4381707);
+    y += dot(max(h, 0.0), vec4(-0.2212258, 0.3418899, -0.3779725, 0.4178236));
+    h = mat4(
+            -0.1456004, -0.1374507, -1.5789975, 0.7767059,
+            0.8487622, -0.6691583, -0.2039347, 0.3582776,
+            0.0890768, 0.2804113, 0.0714852, -0.3960726,
+            0.7485602, 0.0187624, -0.2876241, 0.2523043) * a
+      + mat4(
+            0.1927656, -0.1643951, -0.8753439, 1.1816390,
+            0.0208032, 0.3796684, 0.1034034, -0.3204342,
+            0.8847128, 0.6152590, -0.7993863, 1.2448875,
+            1.0376182, 0.3284765, 0.1219810, -0.5828325) * b
+      + mat4(
+            0.1673620, -0.0434880, 0.0928193, -0.1174252,
+            -0.0809975, 0.6227667, 0.0897669, -0.2158675,
+            0.0332755, -0.0941412, -0.0490605, -0.1005335,
+            0.0904431, 0.4080825, -0.0377249, -0.0813857) * f
+      + vec4(-0.1201304, -0.7381235, -0.1031550, -0.1354248);
+    y += dot(max(h, 0.0), vec4(-0.2749996, -0.3047850, 0.3284533, 0.2926218));
+    return y;
+}
+
+float srTap(vec2 st) { return castLuma(texture(panel, st).rgb); }
+
 void main() {
     vec2 inputUv = sourceRect.xy + vec2(uv.x, 1.0 - uv.y) * sourceRect.zw;
+    // PULSAR-style cylindrical wrap: gently pinch the left/right edges so the
+    // flat quad reads as a curved giant screen. Zero curvature keeps it exact.
+    if (curvature > 0.001) {
+        float nx = (inputUv.x - 0.5) * 2.0;
+        float bend = 1.0 - curvature * 0.10 * (1.0 - nx * nx);
+        inputUv.x = 0.5 + nx * bend * 0.5;
+    }
     vec2 source = (textureTransform * vec4(inputUv, 0.0, 1.0)).xy;
-    color = vec4(texture(panel, source).rgb, 1.0);
+    vec3 c = texture(panel, source).rgb;
+
+    // 2D-to-3D depth: estimate a smooth depth proxy from local luma contrast and
+    // apply radial parallax so near objects bulge forward. Used only for planar
+    // 2D content when the depth mode is enabled.
+    if (uDepthMode > 0) {
+        vec2 t = uTexel * 2.0;
+        float lC = castLuma(c);
+        float lN = srTap(source + vec2(0.0, -t.y));
+        float lS = srTap(source + vec2(0.0, t.y));
+        float lW = srTap(source + vec2(-t.x, 0.0));
+        float lE = srTap(source + vec2(t.x, 0.0));
+        float contrast = length(vec2(lE - lW, lS - lN));
+        float depth = clamp(contrast * 3.0, 0.0, 1.0);
+        vec2 radial = (inputUv - 0.5);
+        float parallax = (uDepthMode >= 2 ? 0.018 : 0.010) * depth;
+        vec2 shifted = (textureTransform *
+                        vec4(clamp(inputUv - radial * parallax, 0.0, 1.0), 0.0, 1.0)).xy;
+        c = mix(c, texture(panel, shifted).rgb, 0.65);
+        lC = castLuma(c);
+    }
+
+    if (uLocalSr) {
+        vec2 t = uTexel;
+        float c0 = castLuma(c);
+        float n = srTap(source + vec2(0.0, -t.y));
+        float s = srTap(source + vec2(0.0, t.y));
+        float w = srTap(source + vec2(-t.x, 0.0));
+        float e = srTap(source + vec2(t.x, 0.0));
+        float nw = srTap(source + vec2(-t.x, -t.y));
+        float ne = srTap(source + vec2(t.x, -t.y));
+        float sw = srTap(source + vec2(-t.x, t.y));
+        float se = srTap(source + vec2(t.x, t.y));
+        vec4 a = vec4(nw - c0, n - c0, ne - c0, w - c0);
+        vec4 b = vec4(e - c0, sw - c0, s - c0, se - c0);
+        float residual = clamp(srPredict(a, b, fract(source / t - 0.5)), -0.09, 0.09);
+        c = clamp(c + vec3(residual), 0.0, 1.0);
+    }
+
+    if (uSharpness > 0.001) {
+        vec2 t = uTexel;
+        vec3 n = texture(panel, (textureTransform * vec4(inputUv + vec2(0.0, -t.y), 0.0, 1.0)).xy).rgb;
+        vec3 s = texture(panel, (textureTransform * vec4(inputUv + vec2(0.0, t.y), 0.0, 1.0)).xy).rgb;
+        vec3 w = texture(panel, (textureTransform * vec4(inputUv + vec2(-t.x, 0.0), 0.0, 1.0)).xy).rgb;
+        vec3 e = texture(panel, (textureTransform * vec4(inputUv + vec2(t.x, 0.0), 0.0, 1.0)).xy).rgb;
+        c = rcas(c, n, w, e, s, uSharpness);
+    }
+
+    color = vec4(c, 1.0);
+}
+)";
+
+/** Procedural reticle composited into the phone-cast swapchain at the pointer hit. */
+constexpr char reticle_shader[] = R"(#version 300 es
+precision highp float;
+in vec2 uv;
+uniform float selection;
+out vec4 color;
+void main() {
+    float radius = length(uv - 0.5);
+    float feather = max(0.012, fwidth(radius) * 0.75);
+    float outer = 1.0 - smoothstep(0.30 - feather, 0.30 + feather, radius);
+    float inner = smoothstep(0.24 - feather, 0.24 + feather, radius);
+    float ring = outer * inner;
+    float fill = selection * (1.0 - smoothstep(0.24 - feather, 0.24 + feather, radius));
+    float alpha = clamp(ring + fill * 0.35, 0.0, 1.0);
+    if (alpha < 0.004) discard;
+    color = vec4(mix(vec3(1.0), vec3(0.31, 0.91, 0.82), selection), alpha);
 }
 )";
 
@@ -253,10 +491,30 @@ compile_shader(GLenum type, const char *source)
 	return shader;
 }
 
+/** PULSAR-inspired phone-cast window geometry and input, refreshed from Java each frame. */
+struct PhoneCastWindow
+{
+	float width_m = 2.6f;
+	float distance_m = 2.4f;
+	float curvature = 0.35f;
+	float pitch_deg = 0.0f;
+	bool follow_head = false;
+	bool swap_eyes = false;
+	bool click_enabled = true;
+	int stereo_mode = 0;
+	int lock_mode = 0;  // PULSAR: 0=LOCK_SPACE, 1=LOCK_GIMBAL, 2=LOCK_FIXED_0DOF
+	int device_mode = 0;
+	float source_rect[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // offX, offY, scaleX, scaleY
+	float aspect = 0.0f;  // <= 0 falls back to capture_width / capture_height
+	float sharpness = 0.0f;  // PULSAR FSR 1.0 RCAS strength 0..1
+	bool local_sr = false;   // PULSAR local 24-ReLU luma SR
+	int depth_mode = 0;      // PULSAR 2D-to-3D depth: 0=off, 1=GLES proxy, 2=MNN-capable proxy
+};
+
 class JavaState
 {
 public:
-	JavaState(JNIEnv *env, jobject state) : env(env), state(state)
+	JavaState(JNIEnv *env, jobject state, bool phone_cast = false) : env(env), state(state)
 	{
 		jclass cls = env->GetObjectClass(state);
 		stop_method = env->GetMethodID(cls, "shouldStop", "()Z");
@@ -266,6 +524,25 @@ public:
 		pointer_target_method = env->GetMethodID(cls, "pointerTarget", "(FF)Z");
 		pointer_click_method = env->GetMethodID(cls, "pointerClick", "(FF)V");
 		controller_back_method = env->GetMethodID(cls, "controllerBack", "()V");
+		control_mode_method = env->GetMethodID(cls, "controlMode", "()I");
+		if (phone_cast) {
+			phone_cast_click_method = env->GetMethodID(cls, "phoneCastClick", "(FF)V");
+			phone_cast_width_method = env->GetMethodID(cls, "castWidthMeters", "()F");
+			phone_cast_distance_method = env->GetMethodID(cls, "castDistanceMeters", "()F");
+			phone_cast_curvature_method = env->GetMethodID(cls, "castCurvature", "()F");
+			phone_cast_pitch_method = env->GetMethodID(cls, "castPitchDegrees", "()F");
+			phone_cast_follow_method = env->GetMethodID(cls, "castFollowHead", "()Z");
+			phone_cast_swap_method = env->GetMethodID(cls, "castSwapEyes", "()Z");
+			phone_cast_click_enabled_method = env->GetMethodID(cls, "castClickEnabled", "()Z");
+			phone_cast_stereo_method = env->GetMethodID(cls, "castStereoMode", "()I");
+			phone_cast_lock_mode_method = env->GetMethodID(cls, "castLockMode", "()I");
+			phone_cast_device_mode_method = env->GetMethodID(cls, "castDeviceMode", "()I");
+			phone_cast_source_rect_method = env->GetMethodID(cls, "castSourceRect", "()[F");
+			phone_cast_aspect_method = env->GetMethodID(cls, "castAspect", "()F");
+			phone_cast_sharpness_method = env->GetMethodID(cls, "castSharpness", "()F");
+			phone_cast_local_sr_method = env->GetMethodID(cls, "castLocalSr", "()Z");
+			phone_cast_depth_mode_method = env->GetMethodID(cls, "castDepthMode", "()I");
+		}
 		env->DeleteLocalRef(cls);
 	}
 
@@ -311,6 +588,65 @@ public:
 		env->CallVoidMethod(state, controller_back_method);
 	}
 
+	jint
+	control_mode() const
+	{
+		return env->CallIntMethod(state, control_mode_method);
+	}
+
+	void
+	phone_cast_click(float u, float v) const
+	{
+		if (phone_cast_click_method != nullptr) {
+			env->CallVoidMethod(state, phone_cast_click_method, u, v);
+		}
+	}
+
+	PhoneCastWindow
+	phone_cast_window() const
+	{
+		PhoneCastWindow window;
+		if (phone_cast_width_method != nullptr) {
+			window.width_m = env->CallFloatMethod(state, phone_cast_width_method);
+			window.distance_m = env->CallFloatMethod(state, phone_cast_distance_method);
+			window.curvature = env->CallFloatMethod(state, phone_cast_curvature_method);
+			window.pitch_deg = env->CallFloatMethod(state, phone_cast_pitch_method);
+			window.follow_head = env->CallBooleanMethod(state, phone_cast_follow_method) == JNI_TRUE;
+			window.swap_eyes = env->CallBooleanMethod(state, phone_cast_swap_method) == JNI_TRUE;
+			window.click_enabled = env->CallBooleanMethod(state, phone_cast_click_enabled_method) == JNI_TRUE;
+			window.stereo_mode = env->CallIntMethod(state, phone_cast_stereo_method);
+			window.lock_mode = phone_cast_lock_mode_method != nullptr
+			                       ? env->CallIntMethod(state, phone_cast_lock_mode_method)
+			                       : 0;
+			window.device_mode = phone_cast_device_mode_method != nullptr
+			                         ? env->CallIntMethod(state, phone_cast_device_mode_method)
+			                         : 0;
+			window.aspect = phone_cast_aspect_method != nullptr
+			                    ? env->CallFloatMethod(state, phone_cast_aspect_method)
+			                    : 0.0f;
+			window.sharpness = phone_cast_sharpness_method != nullptr
+			                       ? env->CallFloatMethod(state, phone_cast_sharpness_method)
+			                       : 0.0f;
+			window.local_sr = phone_cast_local_sr_method != nullptr &&
+			                  env->CallBooleanMethod(state, phone_cast_local_sr_method) == JNI_TRUE;
+			window.depth_mode = phone_cast_depth_mode_method != nullptr
+			                        ? env->CallIntMethod(state, phone_cast_depth_mode_method)
+			                        : 0;
+			if (phone_cast_source_rect_method != nullptr) {
+				auto rect = static_cast<jfloatArray>(env->CallObjectMethod(state, phone_cast_source_rect_method));
+				if (rect != nullptr && env->GetArrayLength(rect) >= 4) {
+					jfloat *values = env->GetFloatArrayElements(rect, nullptr);
+					if (values != nullptr) {
+						for (int i = 0; i < 4; ++i) window.source_rect[i] = values[i];
+						env->ReleaseFloatArrayElements(rect, values, JNI_ABORT);
+					}
+				}
+				if (rect != nullptr) env->DeleteLocalRef(rect);
+			}
+		}
+		return window;
+	}
+
 	JNIEnv *const env;
 
 private:
@@ -322,6 +658,23 @@ private:
 	jmethodID pointer_target_method = nullptr;
 	jmethodID pointer_click_method = nullptr;
 	jmethodID controller_back_method = nullptr;
+	jmethodID control_mode_method = nullptr;
+	jmethodID phone_cast_click_method = nullptr;
+	jmethodID phone_cast_width_method = nullptr;
+	jmethodID phone_cast_distance_method = nullptr;
+	jmethodID phone_cast_curvature_method = nullptr;
+	jmethodID phone_cast_pitch_method = nullptr;
+	jmethodID phone_cast_follow_method = nullptr;
+	jmethodID phone_cast_swap_method = nullptr;
+	jmethodID phone_cast_click_enabled_method = nullptr;
+	jmethodID phone_cast_stereo_method = nullptr;
+	jmethodID phone_cast_lock_mode_method = nullptr;
+	jmethodID phone_cast_device_mode_method = nullptr;
+	jmethodID phone_cast_source_rect_method = nullptr;
+	jmethodID phone_cast_aspect_method = nullptr;
+	jmethodID phone_cast_sharpness_method = nullptr;
+	jmethodID phone_cast_local_sr_method = nullptr;
+	jmethodID phone_cast_depth_mode_method = nullptr;
 };
 
 class AndroidStream
@@ -731,16 +1084,24 @@ public:
 	         bool capture_wide_canvas,
 	         uint32_t optical_eye_size,
 	         bool direct_capture,
-	         bool producer_quad_supported)
+	         bool producer_quad_supported,
+	         bool phone_cast = false,
+	         uint32_t phone_cast_width = 0,
+	         uint32_t phone_cast_height = 0)
 	    : state(state), capture(capture), capture_world_anchored(capture_world_anchored),
-	      capture_cv10_optics(optical_eye_size != 0), capture_width(capture_cv10_optics ? 2 * optical_eye_size : pocket_width),
-	      capture_height(capture_cv10_optics ? optical_eye_size : pocket_height),
+	      capture_cv10_optics(optical_eye_size != 0),
+	      capture_width(phone_cast ? std::max(1u, phone_cast_width)
+	                                : (capture_cv10_optics ? 2 * optical_eye_size : pocket_width)),
+	      capture_height(phone_cast ? std::max(1u, phone_cast_height)
+	                                 : (capture_cv10_optics ? optical_eye_size : pocket_height)),
 	      capture_size(capture_wide_canvas ? pocket_wide_size : pocket_size), direct_capture(direct_capture),
-	      producer_quad_supported(producer_quad_supported)
+	      producer_quad_supported(producer_quad_supported), phone_cast(phone_cast)
 	{
 		if (capture_cv10_optics) {
 			__android_log_print(ANDROID_LOG_INFO, tag, "CV10 stereo projection %u x %u, 95 x 95 degrees per eye",
 			                    capture_width, capture_height);
+		} else if (phone_cast) {
+			__android_log_print(ANDROID_LOG_INFO, tag, "Phone cast capture %u x %u", capture_width, capture_height);
 		} else if (capture) {
 			__android_log_print(ANDROID_LOG_INFO, tag, "Stereo canvas %.3f x %.3f m at %.1f m (anchored: %s)",
 			                    capture_size.width, capture_size.height, pocket_distance,
@@ -1061,7 +1422,7 @@ private:
 		space_info.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
 		check(xrCreateReferenceSpace(session, &space_info, &view_space), "xrCreateReferenceSpace(VIEW)");
 
-		if (!capture) {
+		if (!capture || phone_cast) {
 			try {
 				initialize_controller();
 			} catch (const std::runtime_error &error) {
@@ -1221,13 +1582,235 @@ private:
 		return button;
 	}
 
+	/**
+	 * Phone-cast window placement and pointer input, following PULSAR's SpatialWindow[0]:
+	 * the panel is placed at (distance, pitch) in front of the head, optionally horizon-locked
+	 * with gimbal follow, and clicks are reported as normalized (u, v) for accessibility tap
+	 * injection into the captured phone screen.
+	 */
+	void
+	update_phone_cast(XrTime time, const XrPosef &head_pose, bool head_pose_valid)
+	{
+		cast_window = state.phone_cast_window();
+		const float distance = cast_window.distance_m;
+		const float width_m = cast_window.width_m;
+		const float raw_aspect = static_cast<float>(capture_width) / static_cast<float>(capture_height);
+		const float aspect = cast_window.aspect > 0.0f ? cast_window.aspect : raw_aspect;
+		const float height_m = width_m / std::max(0.25f, aspect);
+		const float pitch_rad = cast_window.pitch_deg * 0.017453292519943295f;
+
+		// Horizon-locked yaw, plus the user's elevation offset (e.g. +60 deg for ceiling mode).
+		const float head_forward_x = -2.0f * (head_pose.orientation.x * head_pose.orientation.z +
+		                                      head_pose.orientation.w * head_pose.orientation.y);
+		const float head_forward_z = 2.0f * (head_pose.orientation.x * head_pose.orientation.x +
+		                                     head_pose.orientation.y * head_pose.orientation.y) -
+		                             1.0f;
+		const float yaw = head_pose_valid ? std::atan2(-head_forward_x, -head_forward_z) : 0.0f;
+		const float sin_yaw = std::sin(yaw / 2.0f);
+		const float cos_yaw = std::cos(yaw / 2.0f);
+		const float sin_pitch = std::sin(pitch_rad / 2.0f);
+		const float cos_pitch = std::cos(pitch_rad / 2.0f);
+		const XrVector3f origin =
+		    (head_pose_valid && (head_pose.position.x != 0.0f || head_pose.position.y != 0.0f ||
+		                         head_pose.position.z != 0.0f))
+		        ? head_pose.position
+		        : XrVector3f{};
+
+		// PULSAR three-step cinema stabilization (driven by CV10's unified 6DoF scheme):
+		//   LOCK_SPACE (0): world-anchored 3DoF hover, nailed until recenter.
+		//   LOCK_GIMBAL (1): horizon-stable gimbal follow (default).
+		//   LOCK_FIXED_0DOF (2): rigid to head pose, zero pixel jitter.
+		const int lock_mode = cast_window.lock_mode;
+		if (lock_mode == 2 && head_pose_valid) {
+			anchor.orientation = head_pose.orientation;
+			anchor.position = {origin.x - distance * head_forward_x * std::cos(pitch_rad),
+			                   origin.y + distance * std::sin(pitch_rad),
+			                   origin.z - distance * head_forward_z * std::cos(pitch_rad)};
+			anchor_valid = true;
+		} else if (lock_mode == 0) {
+			const jint generation = state.recenter_generation();
+			if (!cast_space_anchor_valid || generation != cast_space_anchor_generation) {
+				cast_space_anchor.orientation = {cos_yaw * sin_pitch, sin_yaw * cos_pitch,
+				                                 -sin_yaw * sin_pitch, cos_yaw * cos_pitch};
+				cast_space_anchor.position = {origin.x - distance * std::sin(yaw) * std::cos(pitch_rad),
+				                              origin.y + distance * std::sin(pitch_rad),
+				                              origin.z - distance * std::cos(yaw) * std::cos(pitch_rad)};
+				cast_space_anchor_valid = head_pose_valid;
+				cast_space_anchor_generation = generation;
+			}
+			anchor = cast_space_anchor;
+			anchor_valid = cast_space_anchor_valid;
+		} else {
+			anchor.orientation = {cos_yaw * sin_pitch, sin_yaw * cos_pitch, -sin_yaw * sin_pitch,
+			                      cos_yaw * cos_pitch};
+			anchor.position = {origin.x - distance * std::sin(yaw) * std::cos(pitch_rad),
+			                   origin.y + distance * std::sin(pitch_rad),
+			                   origin.z - distance * std::cos(yaw) * std::cos(pitch_rad)};
+			anchor_valid = head_pose_valid;
+		}
+		capture_size = {width_m, height_m};
+
+		if (!focused || !cast_window.click_enabled || !anchor_valid) {
+			cast_reticle.visible = false;
+			cast_dwell = {};
+			return;
+		}
+
+		// Controller clicks and head-gaze dwell clicks are strictly mutually exclusive:
+		// the physical controller is authoritative whenever a tracked hand exists, and
+		// head-gaze dwell (~1 s, PULSAR CTRL_GAZE) takes over automatically when no
+		// controller is available or when gaze control is forced.
+		const bool force_gaze = state.control_mode() == CONTROL_GAZE;
+		XrVector3f aim_origin = origin;
+		XrVector3f aim_forward = rotate(anchor.orientation, {0, 0, -1});
+		bool controller_tracked = false;
+		bool controller_click = false;
+		bool controller_back = false;
+		if (controller_attached) {
+			const XrActiveActionSet active{controller_actions, XR_NULL_PATH};
+			XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+			sync.countActiveActionSets = 1;
+			sync.activeActionSets = &active;
+			if (xrSyncActions(session, &sync) == XR_SUCCESS) {
+				for (size_t hand = 0; hand < 2; ++hand) {
+					XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+					constexpr XrSpaceLocationFlags usable =
+					    XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+					    XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+					    XR_SPACE_LOCATION_POSITION_VALID_BIT;
+					if (XR_FAILED(xrLocateSpace(controller_spaces[hand], local_space, time, &location)) ||
+					    (location.locationFlags & usable) != usable) {
+						continue;
+					}
+					controller_tracked = true;
+					const auto select = read_controller_button(controller_select, controller_hands[hand]);
+					const auto back = read_controller_button(controller_menu, controller_hands[hand]);
+					auto &armed = controller_buttons_armed[hand];
+					if (!select.isActive && !back.isActive) {
+						armed = false;
+					} else if (!select_down(select, back)) {
+						armed = true;
+					}
+					if (back.isActive && back.currentState && back.changedSinceLastSync) {
+						controller_back = true;
+					}
+					if (select.isActive && select.currentState && select.changedSinceLastSync) {
+						aim_origin = location.pose.position;
+						aim_forward = rotate(location.pose.orientation, {0, 0, -1});
+						controller_click = true;
+					}
+				}
+			}
+		}
+		const bool use_controller = !force_gaze && controller_tracked;
+		const bool use_gaze = !use_controller;
+		const Aim aim{use_controller ? aim_origin : origin,
+		              use_controller ? aim_forward : rotate(anchor.orientation, {0, 0, -1})};
+		auto hit = intersect_panel(aim, anchor, capture_size.width, capture_size.height);
+		const bool panel_hit = hit.valid &&
+		                       dot(hit.point - aim.origin, aim.forward) > 0.0f &&
+		                       dot(hit.point - aim.origin, aim.forward) < 12.0f;
+		if (use_controller && controller_back) {
+			state.controller_back();
+		}
+		if (panel_hit) {
+			cast_reticle.visible = true;
+			cast_reticle.u = std::clamp((hit.x + 1.0f) * 0.5f, 0.0f, 1.0f);
+			cast_reticle.v = std::clamp((hit.y + 1.0f) * 0.5f, 0.0f, 1.0f);
+			const bool dwell_click =
+			    use_gaze && cast_dwell.update(time, true, cast_reticle.u, cast_reticle.v);
+			cast_reticle.selection = use_gaze ? cast_dwell.progress(time) : 0.0f;
+			if ((use_controller && controller_click) || dwell_click) {
+				state.phone_cast_click(cast_reticle.u, cast_reticle.v);
+				cast_dwell = {};
+			}
+		} else {
+			cast_reticle.visible = false;
+			cast_reticle.selection = 0.0f;
+			cast_dwell = {};
+		}
+	}
+
+	static bool
+	select_down(const XrActionStateBoolean &select, const XrActionStateBoolean &back)
+	{
+		return (select.isActive && select.currentState) || (back.isActive && back.currentState);
+	}
+
+	/** PULSAR-style head-gaze dwell pointer; used when forced or when no controller is tracked. */
 	std::array<std::optional<Pointer>, 2>
-	update_pointers(XrTime time)
+	update_gaze_pointer(XrTime time, const XrPosef &head_pose, bool head_pose_valid)
 	{
 		std::array<std::optional<Pointer>, 2> pointers;
-		if (!focused || !controller_attached) {
-			pointer_feedback = {};
+		pointer_feedback = {};
+		if (!head_pose_valid) {
+			gaze_feedback = {};
 			return pointers;
+		}
+		auto &feedback = gaze_feedback;
+		const float dt = feedback.last_update > 0 && time > feedback.last_update
+		                         ? static_cast<float>(time - feedback.last_update) * 1e-9f
+		                         : 0.0f;
+		feedback.last_update = time;
+		const Aim aim{head_pose.position, rotate(head_pose.orientation, {0, 0, -1})};
+		auto hit = intersect_panel(aim, anchor, panel_width_m, panel_height_m);
+		const bool panel_hit = hit.valid && dot(hit.point - aim.origin, aim.forward) < 7.0f;
+		const bool button_hit = panel_hit && state.pointer_target(hit.x, hit.y);
+
+		// Dwell for ~1 s on a button, matching PULSAR CTRL_GAZE.
+		const bool clicked = feedback.dwell.update(time, button_hit, hit.x, hit.y);
+		if (clicked) state.pointer_click(hit.x, hit.y);
+		feedback.selection = button_hit ? feedback.dwell.progress(time)
+		                                : feedback.selection * std::exp(-dt / 0.15f);
+		const float opacity_target = panel_hit ? 1.0f : 0.0f;
+		const float opacity_tau = (panel_hit ? 0.30f : 0.50f) / 3.0f;
+		feedback.opacity +=
+		    (opacity_target - feedback.opacity) * (1.0f - std::exp(-dt / opacity_tau));
+		auto pointer = pointer_geometry(aim, hit, feedback.selection);
+		// Head gaze draws only the reticle, not a beam from inside the head.
+		pointer.near_hit = false;
+		if (pointer.ring_alpha > 0.0f) {
+			feedback.center = pointer.ring_center;
+			feedback.right = pointer.ring_right;
+			feedback.up = pointer.ring_up;
+			feedback.hover_size = pointer.ring_size / (1.0f - 0.17f * feedback.selection);
+			feedback.has_ring = true;
+		}
+		if (feedback.has_ring && feedback.opacity > 0.005f) {
+			pointer.ring_center = feedback.center;
+			pointer.ring_right = feedback.right;
+			pointer.ring_up = feedback.up;
+			pointer.ring_size = feedback.hover_size * (1.0f - 0.17f * feedback.selection);
+			pointer.ring_alpha = feedback.opacity * (button_hit ? 1.0f : 0.35f);
+			pointer.ring_selection = feedback.selection;
+		} else {
+			feedback.has_ring = false;
+			pointer.ring_alpha = 0.0f;
+		}
+		pointers[0] = pointer;
+		return pointers;
+	}
+
+	std::array<std::optional<Pointer>, 2>
+	update_pointers(XrTime time, const XrPosef &head_pose, bool head_pose_valid)
+	{
+		std::array<std::optional<Pointer>, 2> pointers;
+		if (!focused) {
+			pointer_feedback = {};
+			gaze_feedback = {};
+			return pointers;
+		}
+		const jint mode = state.control_mode();
+		// Gaze and controller clicks are strictly mutually exclusive. Forced gaze disables
+		// the controller; otherwise the controller is authoritative, and head-gaze dwell
+		// takes over automatically if no controller is tracked. Gesture is an option only.
+		if (mode == CONTROL_GAZE) {
+			return update_gaze_pointer(time, head_pose, head_pose_valid);
+		}
+		gaze_feedback = {};
+		if (!controller_attached) {
+			pointer_feedback = {};
+			return update_gaze_pointer(time, head_pose, head_pose_valid);
 		}
 		const XrActiveActionSet active{controller_actions, XR_NULL_PATH};
 		XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -1239,6 +1822,7 @@ private:
 		}
 		controller_models.update(session, local_space, time, controller_hands);
 		bool delivered = false;
+		bool controller_tracked = false;
 		constexpr XrSpaceLocationFlags usable = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
 		                                       XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
 		                                       XR_SPACE_LOCATION_POSITION_VALID_BIT;
@@ -1249,6 +1833,7 @@ private:
 				controller_buttons_armed[hand] = false;
 				continue;
 			}
+			controller_tracked = true;
 			const auto select = read_controller_button(controller_select, controller_hands[hand]);
 			const auto back = read_controller_button(controller_menu, controller_hands[hand]);
 			const bool select_down = select.isActive && select.currentState;
@@ -1309,6 +1894,11 @@ private:
 			}
 			pointers[hand] = pointer;
 		}
+		if (!controller_tracked) {
+			// No usable controller pose: fall back to head-gaze dwell instead of leaving
+			// the user with no input path.
+			return update_gaze_pointer(time, head_pose, head_pose_valid);
+		}
 		return pointers;
 	}
 
@@ -1343,8 +1933,35 @@ private:
 		if (capture) {
 			transform_uniform = glGetUniformLocation(program, "textureTransform");
 			source_rect_uniform = glGetUniformLocation(program, "sourceRect");
+			curvature_uniform = glGetUniformLocation(program, "curvature");
+			sharpness_uniform = glGetUniformLocation(program, "uSharpness");
+			local_sr_uniform = glGetUniformLocation(program, "uLocalSr");
+			depth_mode_uniform = glGetUniformLocation(program, "uDepthMode");
+			texel_uniform = glGetUniformLocation(program, "uTexel");
 			glUniform4f(source_rect_uniform, 0.0f, 0.0f, 1.0f, 1.0f);
+			glUniform1f(curvature_uniform, 0.0f);
+			glUniform1f(sharpness_uniform, 0.0f);
+			glUniform1i(local_sr_uniform, 0);
+			glUniform1i(depth_mode_uniform, 0);
+			glUniform2f(texel_uniform, 1.0f / static_cast<float>(std::max(1u, capture_width)),
+			            1.0f / static_cast<float>(std::max(1u, capture_height)));
 			glViewport(0, 0, capture_width, capture_height);
+			if (phone_cast) {
+				const GLuint reticle_vertex = compile_shader(GL_VERTEX_SHADER, vertex_shader);
+				const GLuint reticle_frag = compile_shader(GL_FRAGMENT_SHADER, reticle_shader);
+				reticle_program = glCreateProgram();
+				glAttachShader(reticle_program, reticle_vertex);
+				glAttachShader(reticle_program, reticle_frag);
+				glDeleteShader(reticle_vertex);
+				glDeleteShader(reticle_frag);
+				glLinkProgram(reticle_program);
+				GLint linked = GL_FALSE;
+				glGetProgramiv(reticle_program, GL_LINK_STATUS, &linked);
+				if (linked != GL_TRUE) {
+					throw std::runtime_error("Phone cast reticle shader linking failed");
+				}
+				reticle_selection_uniform = glGetUniformLocation(reticle_program, "selection");
+			}
 			capture.start(panel_texture, capture_width, capture_height);
 		} else {
 			glTexStorage2D(target, 1, panel_format, panel_width, panel_height);
@@ -1517,7 +2134,33 @@ private:
 		// Each submitted rectangle is fully overwritten. Old contents need not be loaded into tiles.
 		constexpr GLenum color_attachment = GL_COLOR_ATTACHMENT0;
 		glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &color_attachment);
-		if (projection_count == 4) {
+		if (phone_cast) {
+			glUniform1f(curvature_uniform, cast_window.curvature);
+			glUniform4f(source_rect_uniform, cast_window.source_rect[0], cast_window.source_rect[1],
+			            cast_window.source_rect[2], cast_window.source_rect[3]);
+			glUniform1f(sharpness_uniform, cast_window.sharpness);
+			glUniform1i(local_sr_uniform, cast_window.local_sr ? 1 : 0);
+			glUniform1i(depth_mode_uniform, cast_window.depth_mode);
+			glViewport(0, 0, capture_width, capture_height);
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+			if (cast_reticle.visible && reticle_program != 0) {
+				// Draw the reticle at the pointer hit inside the swapchain so it
+				// appears on both eyes of the composition layer quad.
+				const float size = std::min(capture_width, capture_height) * 0.075f;
+				const float cx = cast_reticle.u * capture_width;
+				const float cy = (1.0f - cast_reticle.v) * capture_height;
+				glUseProgram(reticle_program);
+				glEnable(GL_BLEND);
+				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				glViewport(static_cast<GLint>(cx - size * 0.5f), static_cast<GLint>(cy - size * 0.5f),
+				           static_cast<GLsizei>(size), static_cast<GLsizei>(size));
+				glUniform1f(reticle_selection_uniform, cast_reticle.selection);
+				glDrawArrays(GL_TRIANGLES, 0, 3);
+				glDisable(GL_BLEND);
+				glUseProgram(program);
+				glViewport(0, 0, capture_width, capture_height);
+			}
+		} else if (projection_count == 4) {
 			for (uint32_t i = 0; i < projection_count; ++i) {
 				const auto &rect = projection_rects[i];
 				const float extent = i < 2 ? 1.0f : cv10_focus_scale;
@@ -1611,7 +2254,13 @@ private:
 		if (count != 2 || (view_state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) == 0) {
 			return false;
 		}
-		const auto pointers = update_pointers(time);
+		constexpr XrSpaceLocationFlags head_pose_flags =
+		    XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+		XrSpaceLocation head_location{XR_TYPE_SPACE_LOCATION};
+		const bool head_pose_valid =
+		    XR_SUCCEEDED(xrLocateSpace(view_space, local_space, time, &head_location)) &&
+		    (head_location.locationFlags & head_pose_flags) == head_pose_flags;
+		const auto pointers = update_pointers(time, head_location.pose, head_pose_valid);
 		const auto panel_right = rotate(anchor.orientation, {panel_width_m * 0.5f, 0, 0});
 		const auto panel_up = rotate(anchor.orientation, {0, panel_height_m * 0.5f, 0});
 
@@ -1783,9 +2432,30 @@ private:
 			} else {
 				capture_timestamp = capture.update(transform_uniform);
 			}
+			if (phone_cast) {
+				XrPosef head{};
+				const bool head_valid = locate_head(frame.predictedDisplayTime, head);
+				update_phone_cast(frame.predictedDisplayTime, head, head_valid);
+			}
 		}
 		if (capture_timestamp != 0) {
-			if (capture_cv10_optics) {
+			if (phone_cast) {
+				if (anchor_valid) {
+					submit_capture_image(capture_timestamp);
+					// Single giant screen visible to both eyes (PULSAR SpatialWindow[0]).
+					// Stereo SBS/OU modes are handled by swapping the eye source rects.
+					auto &quad = quads[0];
+					quad.space = local_space;
+					quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+					quad.subImage.swapchain = swapchain;
+					quad.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(capture_width),
+					                                    static_cast<int32_t>(capture_height)}};
+					quad.pose = anchor;
+					quad.size = capture_size;
+					end_info.layerCount = 1;
+					end_info.layers = layers;
+				}
+			} else if (capture_cv10_optics) {
 				if (locate_projection_views(frame.predictedDisplayTime, projection_views)) {
 					submit_capture_image(capture_timestamp);
 					projection.space = view_space;
@@ -1857,9 +2527,11 @@ private:
 	const bool capture_cv10_optics;
 	const uint32_t capture_width;
 	const uint32_t capture_height;
-	const XrExtent2Df capture_size;
+	XrExtent2Df capture_size;
 	const bool direct_capture;
 	const bool producer_quad_supported;
+	const bool phone_cast;
+	PhoneCastWindow cast_window;
 	AndroidStream android_stream;
 	bool using_android_stream = false;
 	jlong submitted_capture_timestamp = 0;
@@ -1887,6 +2559,7 @@ private:
 	std::array<XrSpace, 2> controller_spaces{};
 	std::array<bool, 2> controller_buttons_armed{};
 	std::array<PointerFeedback, 2> pointer_feedback{};
+	GazeFeedback gaze_feedback{};
 	ControllerModels controller_models;
 	XrSwapchain swapchain = XR_NULL_HANDLE;
 	XrViewConfigurationType view_configuration = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1919,6 +2592,25 @@ private:
 	GLint model_orientation_uniform = -1;
 	GLint transform_uniform = -1;
 	GLint source_rect_uniform = -1;
+	GLint curvature_uniform = -1;
+	GLint sharpness_uniform = -1;
+	GLint local_sr_uniform = -1;
+	GLint depth_mode_uniform = -1;
+	GLint texel_uniform = -1;
+	GLuint reticle_program = 0;
+	GLint reticle_selection_uniform = -1;
+	struct CastReticle
+	{
+		bool visible = false;
+		float u = 0.5f;
+		float v = 0.5f;
+		float selection = 0.0f;
+	};
+	CastReticle cast_reticle;
+	GazeDwell cast_dwell;
+	XrPosef cast_space_anchor{};
+	bool cast_space_anchor_valid = false;
+	jint cast_space_anchor_generation = -1;
 };
 
 jstring
@@ -1933,15 +2625,18 @@ run_launcher(JNIEnv *env,
              uint32_t optical_eye_size,
              bool use_bundled_runtime,
              bool direct_capture,
-             bool producer_quad_supported)
+             bool producer_quad_supported,
+             bool phone_cast = false,
+             uint32_t phone_cast_width = 0,
+             uint32_t phone_cast_height = 0)
 {
 	try {
 		// A display configuration change can start a new Activity before the old worker exits.
 		std::lock_guard<std::mutex> lock(session_mutex);
-		JavaState state(env, java_state);
+		JavaState state(env, java_state, phone_cast);
 		DisplayCapture capture(env, java_capture);
 		Launcher launcher(state, capture, capture_world_anchored, capture_wide_canvas, optical_eye_size, direct_capture,
-		                  producer_quad_supported);
+		                  producer_quad_supported, phone_cast, phone_cast_width, phone_cast_height);
 		if (!state.should_stop()) {
 			std::string runtime_manifest;
 			if (java_runtime_manifest != nullptr) {
@@ -1991,4 +2686,21 @@ Java_org_freedesktop_monado_openxr_1runtime_Cv10PocketXrRenderer_nativeRun(JNIEn
 	return run_launcher(env, activity, application_context, java_state, java_capture, java_runtime_manifest,
 	                    world_anchored == JNI_TRUE, wide_canvas == JNI_TRUE, optical_eye_size, true,
 	                    direct_capture == JNI_TRUE, producer_quad_supported == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_freedesktop_monado_openxr_1runtime_Cv10PhoneCastRenderer_nativeRun(JNIEnv *env,
+                                                                            jobject /* renderer */,
+                                                                            jobject activity,
+                                                                            jobject application_context,
+                                                                            jobject java_state,
+                                                                            jobject java_capture,
+                                                                            jstring java_runtime_manifest,
+                                                                            jint capture_width,
+                                                                            jint capture_height)
+{
+	return run_launcher(env, activity, application_context, java_state, java_capture, java_runtime_manifest,
+	                    true, false, 0, true, false, false, true,
+	                    static_cast<uint32_t>(std::max(1, capture_width)),
+	                    static_cast<uint32_t>(std::max(1, capture_height)));
 }

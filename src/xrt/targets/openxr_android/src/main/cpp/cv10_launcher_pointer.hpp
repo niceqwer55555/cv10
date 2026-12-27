@@ -140,4 +140,57 @@ pointer_geometry(const Aim &aim, const PanelHit &hit, float selection)
 	return {start, far_point, far_point, right, up, 0.0f, 0.0f, selection, false};
 }
 
+/**
+ * PULSAR-style head-gaze dwell trigger. Fires once after the gaze has stayed on the
+ * same button for dwell_seconds; moving to another target or looking away restarts
+ * the timer, and a completed click will not repeat while the gaze stays put.
+ */
+struct GazeDwell
+{
+	float dwell_seconds = 1.0f;
+	float same_target_tolerance = 0.035f;
+	XrTime hover_since = 0;
+	float hover_x = 0.0f;
+	float hover_y = 0.0f;
+	bool click_fired = false;
+
+	bool
+	update(XrTime time, bool button_hit, float x, float y)
+	{
+		if (!button_hit) {
+			hover_since = 0;
+			click_fired = false;
+			return false;
+		}
+		const bool same_target = hover_since != 0 &&
+		                         std::abs(x - hover_x) < same_target_tolerance &&
+		                         std::abs(y - hover_y) < same_target_tolerance;
+		if (!same_target) {
+			hover_since = time;
+			hover_x = x;
+			hover_y = y;
+			click_fired = false;
+		}
+		if (!click_fired && progress(time) >= 1.0f) {
+			click_fired = true;
+			return true;
+		}
+		return false;
+	}
+
+	float
+	progress(XrTime time) const
+	{
+		if (hover_since == 0 || time <= hover_since) return 0.0f;
+		return std::clamp(static_cast<float>(time - hover_since) * 1e-9f / dwell_seconds, 0.0f, 1.0f);
+	}
+
+	void
+	reset()
+	{
+		hover_since = 0;
+		click_fired = false;
+	}
+};
+
 } // namespace cv10_launcher

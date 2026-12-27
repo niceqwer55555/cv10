@@ -17,6 +17,15 @@
     <string name="cv10_spatial_previous">Previous</string>
     <string name="cv10_spatial_next">Next</string>
     <string name="cv10_spatial_empty">No apps in this list</string>
+    <string name="cv10_alt_control_title">Force gaze clicks (controller by default)</string>
+    <string name="cv10_alt_control_summary">Controller is authoritative by default. Gaze and controller clicks are mutually exclusive and never coexist; when no controller is tracked, gaze dwell takes over automatically. Enable this to force gaze-only clicks.</string>
+    <string name="cv10_alt_control_gaze">Gaze click</string>
+    <string name="cv10_alt_control_gesture">Gesture operation (option)</string>
+    <string name="cv10_alt_control_off">Off</string>
+    <string name="cv10_alt_control_gaze_hint">Gaze click: look at a button for about 1 second to click it. The controller takes over automatically when connected; the two never fire together.</string>
+    <string name="cv10_alt_control_gesture_hint">Gesture operation: optional bare-hand gesture toggle, off by default. Controller or gaze clicks stay active until hand gestures ship.</string>
+    <string name="cv10_spatial_gaze_controls">Gaze control\nLook at a button for about 1 second to click it\nUse the mode buttons below to switch or turn it off</string>
+    <string name="cv10_spatial_gesture_controls">Gesture control (preview)\nBare-hand gestures are not available yet; controller and phone controls still work.</string>
     <string name="cv10_pocket_preview_cv10_optics">Open Pocket XR at CV10 optical FOV</string>
     <string name="cv10_pocket_direct_open">Open Pocket XR with direct rendering (experimental)</string>
     <string name="cv10_pocket_direct_receiving">Receiving Pocket XR frames directly.</string>
