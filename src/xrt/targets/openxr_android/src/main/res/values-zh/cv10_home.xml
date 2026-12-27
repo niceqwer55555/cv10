@@ -57,10 +57,10 @@
     <string name="cv10_brightness_done">完成</string>
     <string name="desk_input">手柄与输入</string>
     <string name="cv10_6dof_scheme_title">6DoF 追踪方案</string>
-    <string name="cv10_6dof_scheme_pulsar">PULSAR 6DoF（默认）</string>
+    <string name="cv10_6dof_scheme_pulsar">PULSAR 6DoF</string>
     <string name="cv10_6dof_scheme_gimbal">PULSAR 6DoF + 云台柔跟</string>
     <string name="cv10_6dof_scheme_locked">PULSAR 6DoF + 绝对锁屏 0DoF</string>
-    <string name="cv10_6dof_scheme_official">官方 6DoF + 3DoF 模拟臂</string>
+    <string name="cv10_6dof_scheme_official">官方 6DoF + 3DoF 模拟臂（默认）</string>
     <string name="cv10_6dof_scheme_3dof">纯 3DoF</string>
     <string name="cv10_6dof_scheme_pulsar_hint">PULSAR 6DoF：头显 SLAM + 双手柄 6DoF，光学丢失防漂移，窗口空间悬停。</string>
     <string name="cv10_6dof_scheme_gimbal_hint">PULSAR 6DoF + 云台柔跟：画面地平线稳定，防晕动，缓慢跟随头部。</string>

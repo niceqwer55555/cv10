@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 自包含回归测试：验证注视/手势控制总开关默认关闭，以及 6DoF 多套方案默认 PULSAR、
-# 可来回切换且与既有 head/hand 开关保持同步。不需要 Android SDK，仅需 JDK。
+# 自包含回归测试：验证注视/手势控制总开关默认关闭，以及 6DoF 多套方案默认 Official
+# （最稳定的官方头显 SLAM + 3DoF 模拟臂）、可来回切换且与既有 head/hand 开关保持同步。
+# 不需要 Android SDK，仅需 JDK。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -109,18 +110,19 @@ public final class ControlModeRegression {
               Cv10ControlModeSettings.effectiveMode(ctx) == Cv10ControlModeSettings.CONTROL_DEFAULT);
         check("手势选项开关独立保留", Cv10CastControlSettings.gestureOptionEnabled(ctx));
 
-        check("6DoF 方案默认 PULSAR",
-              Cv10TrackingSchemeSettings.scheme(ctx) == Cv10TrackingSchemeSettings.SCHEME_PULSAR);
-        check("PULSAR 方案默认开启头显与双手柄 6DoF",
-              Cv10ControllerRoles.trackingRoute(ctx) == Cv10ControllerRoles.ROUTE_HAND_6DOF);
-        check("PULSAR 方案启用光学丢失防漂移",
+        check("6DoF 方案默认 Official（最稳定）",
+              Cv10TrackingSchemeSettings.scheme(ctx) == Cv10TrackingSchemeSettings.SCHEME_OFFICIAL &&
+              Cv10TrackingSchemeSettings.DEFAULT_SCHEME == Cv10TrackingSchemeSettings.SCHEME_OFFICIAL);
+        check("Official 方案默认开启头显 6DoF + 3DoF 模拟臂",
+              Cv10ControllerRoles.trackingRoute(ctx) == Cv10ControllerRoles.ROUTE_HAND_3DOF &&
+              Cv10ControllerRoles.headSixDofEnabled(ctx) &&
+              !Cv10ControllerRoles.kitHandSixDofEnabled(ctx));
+        check("Official 方案仍启用光学丢失防漂移",
               Cv10TrackingSchemeSettings.driftGuardEnabled(ctx));
 
-        Cv10TrackingSchemeSettings.setScheme(ctx, Cv10TrackingSchemeSettings.SCHEME_OFFICIAL);
-        check("可切换官方 6DoF + 3DoF 模拟臂",
-              Cv10ControllerRoles.trackingRoute(ctx) == Cv10ControllerRoles.ROUTE_HAND_3DOF);
-        check("官方方案仍启用防漂移",
-              Cv10TrackingSchemeSettings.driftGuardEnabled(ctx));
+        Cv10TrackingSchemeSettings.setScheme(ctx, Cv10TrackingSchemeSettings.SCHEME_PULSAR);
+        check("可切换 PULSAR 双手柄 6DoF",
+              Cv10ControllerRoles.trackingRoute(ctx) == Cv10ControllerRoles.ROUTE_HAND_6DOF);
 
         Cv10TrackingSchemeSettings.setScheme(ctx, Cv10TrackingSchemeSettings.SCHEME_3DOF);
         check("可切换纯 3DoF",

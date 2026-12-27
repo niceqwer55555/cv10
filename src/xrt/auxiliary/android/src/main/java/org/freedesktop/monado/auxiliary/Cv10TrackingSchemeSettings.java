@@ -8,12 +8,15 @@ import android.content.SharedPreferences;
  * Selectable 6DoF tracking schemes, inspired by PULSAR's dual 6DoF controller route and its
  * three-step cinema stabilization modes.
  *
- * <p>The PULSAR scheme is the default: head SLAM 6DoF plus dual 6DoF controllers, with the
- * optical-loss drift guard active so a drifting IMU cannot pull the pose away after tracking
- * is lost. Two additional PULSAR variants pick the spatial window stabilization mode, so the
- * same tracking route can be combined with PULSAR's "space hover", "gimbal follow" or
- * "absolute 0DoF lock" behavior. All schemes map to the merged head/hand switches used by the
- * kit page and the launcher role dialog, so every entry point stays in sync.
+ * <p>The Official scheme is the default: head SLAM 6DoF plus 3DoF simulated-arm controllers.
+ * On the CV10 kit the controller optical PnP / AIdetect solution frequently fails, so the
+ * dual-6DoF-controller PULSAR route produces continuous optical failures and hand poses stuck
+ * in IMU-only fallback; the Official route keeps head SLAM while driving the hands from stable
+ * 3DoF arm simulation, which is the most stable configuration measured on device. The PULSAR
+ * variants remain selectable and add the optical-loss drift guard plus the spatial window
+ * stabilization modes ("space hover", "gimbal follow", "absolute 0DoF lock"). All schemes map
+ * to the merged head/hand switches used by the kit page and the launcher role dialog, so every
+ * entry point stays in sync.
  */
 public final class Cv10TrackingSchemeSettings {
     /** PULSAR-style 6DoF: head SLAM + dual 6DoF controllers + optical-loss drift guard. */
@@ -31,7 +34,7 @@ public final class Cv10TrackingSchemeSettings {
     /** PULSAR 6DoF with an absolute 0DoF locked cinema window (zero pixel jitter). */
     public static final int SCHEME_PULSAR_LOCKED = 4;
 
-    public static final int DEFAULT_SCHEME = SCHEME_PULSAR;
+    public static final int DEFAULT_SCHEME = SCHEME_OFFICIAL;
 
     /** PULSAR cinema lock modes (mirror {@code VrEngineNative.LOCK_*}). */
     public static final int LOCK_SPACE = 0;        // 3DoF space hover, nailed to the world

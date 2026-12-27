@@ -1136,10 +1136,10 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 val activeScheme = Cv10TrackingSchemeSettings.scheme(this)
                 line(getString(S.cv10_6dof_scheme_title))
                 listOf(
+                    S.cv10_6dof_scheme_official to Cv10TrackingSchemeSettings.SCHEME_OFFICIAL,
                     S.cv10_6dof_scheme_pulsar to Cv10TrackingSchemeSettings.SCHEME_PULSAR,
                     S.cv10_6dof_scheme_gimbal to Cv10TrackingSchemeSettings.SCHEME_PULSAR_GIMBAL,
                     S.cv10_6dof_scheme_locked to Cv10TrackingSchemeSettings.SCHEME_PULSAR_LOCKED,
-                    S.cv10_6dof_scheme_official to Cv10TrackingSchemeSettings.SCHEME_OFFICIAL,
                     S.cv10_6dof_scheme_3dof to Cv10TrackingSchemeSettings.SCHEME_3DOF,
                 ).forEach { (label, id) ->
                     button(getString(label), primary = activeScheme == id) {

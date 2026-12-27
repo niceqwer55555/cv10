@@ -57,10 +57,10 @@
     <string name="cv10_brightness_done">Done</string>
     <string name="desk_input">Controllers &amp; input</string>
     <string name="cv10_6dof_scheme_title">6DoF tracking scheme</string>
-    <string name="cv10_6dof_scheme_pulsar">PULSAR 6DoF (default)</string>
+    <string name="cv10_6dof_scheme_pulsar">PULSAR 6DoF</string>
     <string name="cv10_6dof_scheme_gimbal">PULSAR 6DoF + gimbal follow</string>
     <string name="cv10_6dof_scheme_locked">PULSAR 6DoF + 0DoF screen lock</string>
-    <string name="cv10_6dof_scheme_official">Official 6DoF + 3DoF arm</string>
+    <string name="cv10_6dof_scheme_official">Official 6DoF + 3DoF arm (default)</string>
     <string name="cv10_6dof_scheme_3dof">3DoF only</string>
     <string name="cv10_6dof_scheme_pulsar_hint">PULSAR 6DoF: head SLAM plus dual 6DoF controllers, with an optical-loss drift guard and space-hover window.</string>
     <string name="cv10_6dof_scheme_gimbal_hint">PULSAR 6DoF with a gimbal-smoothed cinema window (horizon stable, anti-motion-sickness).</string>

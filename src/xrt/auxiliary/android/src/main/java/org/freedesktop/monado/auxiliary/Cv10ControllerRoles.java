@@ -323,7 +323,10 @@ public final class Cv10ControllerRoles {
     public static boolean kitHandSixDofEnabled(Context context) {
         SharedPreferences prefs = prefs(context);
         if (!prefs.contains(KEY_KIT_HAND_6DOF)) migrateLegacyRoute(context, prefs);
-        return prefs.getBoolean(KEY_KIT_HAND_6DOF, true);
+        // Default to 3DoF simulated-arm controllers (Official scheme): on the CV10 kit the
+        // controller optical PnP/AIdetect solution fails continuously, so dual 6DoF hands
+        // stay stuck in IMU-only fallback. Head SLAM 6DoF remains enabled by default.
+        return prefs.getBoolean(KEY_KIT_HAND_6DOF, false);
     }
 
     public static void setKitHandSixDofEnabled(Context context, boolean value) {
@@ -404,14 +407,14 @@ public final class Cv10ControllerRoles {
     private static synchronized void migrateLegacyRoute(Context context, SharedPreferences prefs) {
         if (prefs.contains(KEY_HEAD_6DOF)) {
             if (!prefs.contains(KEY_KIT_HAND_6DOF)) {
-                prefs.edit().putBoolean(KEY_KIT_HAND_6DOF, true).apply();
+                prefs.edit().putBoolean(KEY_KIT_HAND_6DOF, false).apply();
             }
             return;
         }
         SharedPreferences legacy =
                 context.getSharedPreferences(LEGACY_ROUTE_PREFS, Context.MODE_PRIVATE);
         boolean head = true;
-        boolean hand = true;
+        boolean hand = false;
         if (legacy.contains(LEGACY_ROUTE_KEY)) {
             // The kit page route wins: it also decided the controller mode.
             int route = legacy.getInt(LEGACY_ROUTE_KEY, ROUTE_HAND_6DOF);
