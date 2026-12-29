@@ -25,6 +25,10 @@ public final class Cv10PhoneCastMediaSettings {
     private static final String KEY_SHARPNESS = "fsr_sharpness";
     private static final String KEY_LOCAL_SR = "local_sr";
     private static final String KEY_DEPTH_MODE = "depth_mode";
+    private static final String KEY_AI_SR = "ai_sr";
+    private static final String KEY_SUBPIXEL_DIR = "subpixel_dir";
+    private static final String KEY_DEPTH_INTERP = "depth_interp";
+    private static final String KEY_COLOR_PRESET = "color_preset";
     private static final String KEY_CINEMA_STEREO = "cinema_stereo";
     private static final String KEY_PC_HOST = "pc_host";
     private static final String KEY_PC_PORT = "pc_port";
@@ -44,6 +48,18 @@ public final class Cv10PhoneCastMediaSettings {
     public static final int DEPTH_GLES = 1;
     /** MNN ZipDepth model when depth_compat.mnn is bundled, else DEPTH_GLES fallback. */
     public static final int DEPTH_MNN = 2;
+
+    /** PULSAR depth interpolation modes, kept in sync with dev.pulsar.home.VrEngineNative. */
+    public static final int DEPTH_INTERP_OFF    = 0;
+    public static final int DEPTH_INTERP_MOTION = 1;
+    public static final int DEPTH_INTERP_EDGE   = 2;
+    public static final int DEPTH_INTERP_BLEND  = 3;
+
+    /** PULSAR color presets, kept in sync with dev.pulsar.home.VrEngineNative. */
+    public static final int COLOR_ORIGINAL      = 0;
+    public static final int COLOR_WARM          = 1;
+    public static final int COLOR_COOL          = 2;
+    public static final int COLOR_CUSTOM        = 3;
 
     /** Native stereo layout constants, kept in sync with dev.pulsar.home.VrEngineNative. */
     public static final int STEREO_2D = 0;
@@ -112,6 +128,60 @@ public final class Cv10PhoneCastMediaSettings {
 
     public static void setDepthMode(Context context, int mode) {
         prefs(context).edit().putInt(KEY_DEPTH_MODE, clampDepthMode(mode)).commit();
+    }
+
+    /**
+     * AI super-resolution (PULSAR FSRCNNX 8-0-4-1 when weights are available, with a
+     * model-free multi-scale detail enhancement fallback), off by default.
+     */
+    public static boolean aiSr(Context context) {
+        return prefs(context).getBoolean(KEY_AI_SR, false);
+    }
+
+    public static void setAiSr(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_AI_SR, enabled).commit();
+    }
+
+    /** PULSAR 72a400c static subpixel: 0 off, +/-1 X, +/-2 Y, 3 CV10 split-eye (L -X, R +X). */
+    public static final int SUBPIXEL_CV10_EYES = 3;
+
+    /** Subpixel direction hint for super-resolution: 0 off, +/-1 X, +/-2 Y, 3 CV10 split-eye. */
+    public static int subpixelDirection(Context context) {
+        return clampSubpixelDirection(prefs(context).getInt(KEY_SUBPIXEL_DIR, 0));
+    }
+
+    public static void setSubpixelDirection(Context context, int direction) {
+        prefs(context).edit().putInt(KEY_SUBPIXEL_DIR, clampSubpixelDirection(direction)).commit();
+    }
+
+    public static int clampSubpixelDirection(int direction) {
+        return direction >= -2 && direction <= SUBPIXEL_CV10_EYES ? direction : 0;
+    }
+
+    /** Depth interpolation mode (PULSAR DEPTH_INTERP_*), off by default. */
+    public static int depthInterp(Context context) {
+        return clampDepthInterp(prefs(context).getInt(KEY_DEPTH_INTERP, DEPTH_INTERP_OFF));
+    }
+
+    public static void setDepthInterp(Context context, int mode) {
+        prefs(context).edit().putInt(KEY_DEPTH_INTERP, clampDepthInterp(mode)).commit();
+    }
+
+    public static int clampDepthInterp(int mode) {
+        return mode >= DEPTH_INTERP_OFF && mode <= DEPTH_INTERP_BLEND ? mode : DEPTH_INTERP_OFF;
+    }
+
+    /** Color preset (PULSAR COLOR_*), original by default. */
+    public static int colorPreset(Context context) {
+        return clampColorPreset(prefs(context).getInt(KEY_COLOR_PRESET, COLOR_ORIGINAL));
+    }
+
+    public static void setColorPreset(Context context, int preset) {
+        prefs(context).edit().putInt(KEY_COLOR_PRESET, clampColorPreset(preset)).commit();
+    }
+
+    public static int clampColorPreset(int preset) {
+        return preset >= COLOR_ORIGINAL && preset <= COLOR_CUSTOM ? preset : COLOR_ORIGINAL;
     }
 
     /** Stereo layout used by cinema / network video sources. */

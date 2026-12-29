@@ -151,9 +151,18 @@ public final class Cv10PhoneCastProjectionService extends Service {
                 getString(R.string.cv10_phone_cast_title), NotificationManager.IMPORTANCE_LOW));
         Intent stop = new Intent(this, getClass()).setAction(ACTION_STOP);
         PendingIntent action = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE);
+        // Tapping the notification returns to the cast panel without stopping the cast (also
+        // works while the panel is in the background showing the phone home screen).
+        Intent open = new Intent(this, Cv10PhoneCastActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP |
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent content = PendingIntent.getActivity(this, 1, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setContentTitle(getString(R.string.cv10_phone_cast_title))
+                .setContentText(getString(R.string.cv10_phone_cast_running))
+                .setContentIntent(content)
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, getText(R.string.cv10_phone_cast_stop), action).build())
                 .build();

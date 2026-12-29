@@ -34,6 +34,13 @@ public final class Cv10TrackingSchemeSettings {
     /** PULSAR 6DoF with an absolute 0DoF locked cinema window (zero pixel jitter). */
     public static final int SCHEME_PULSAR_LOCKED = 4;
 
+    /**
+     * PULSAR's own calibration chain: helmet.bin / optical.bin derived from the kit's
+     * HID 129/131/130 reports plus the vendor VrConfiguration and LED templates, feeding
+     * the dual 6DoF controller route.
+     */
+    public static final int SCHEME_PULSAR_KIT = 5;
+
     public static final int DEFAULT_SCHEME = SCHEME_OFFICIAL;
 
     /** PULSAR cinema lock modes (mirror {@code VrEngineNative.LOCK_*}). */
@@ -43,6 +50,7 @@ public final class Cv10TrackingSchemeSettings {
 
     private static final String PREFS = "cv10_tracking_scheme";
     private static final String KEY_LOCK_MODE = "cinema_lock_mode";
+    private static final String KEY_PULSAR_KIT = "pulsar_kit_calibration";
 
     private Cv10TrackingSchemeSettings() {}
 
@@ -66,6 +74,10 @@ public final class Cv10TrackingSchemeSettings {
 
     /** The active scheme, derived from the merged head/hand switches plus the lock mode. */
     public static int scheme(Context context) {
+        if (pulsarKitSelected(context)
+                && Cv10ControllerRoles.trackingRoute(context) == Cv10ControllerRoles.ROUTE_HAND_6DOF) {
+            return SCHEME_PULSAR_KIT;
+        }
         switch (Cv10ControllerRoles.trackingRoute(context)) {
             case Cv10ControllerRoles.ROUTE_HAND_3DOF:
                 return SCHEME_OFFICIAL;
@@ -83,9 +95,24 @@ public final class Cv10TrackingSchemeSettings {
         }
     }
 
+    /** Whether the sixth scheme's PULSAR calibration chain is selected. */
+    public static boolean pulsarKitSelected(Context context) {
+        return context != null && prefs(context).getBoolean(KEY_PULSAR_KIT, false);
+    }
+
+    /** Whether the active scheme should produce helmet.bin / optical.bin. */
+    public static boolean pulsarKitCalibration(Context context) {
+        return scheme(context) == SCHEME_PULSAR_KIT;
+    }
+
     /** Apply a scheme and keep the merged switches (and legacy route) in step. */
     public static void setScheme(Context context, int scheme) {
+        prefs(context).edit().putBoolean(KEY_PULSAR_KIT, scheme == SCHEME_PULSAR_KIT).commit();
         switch (scheme) {
+            case SCHEME_PULSAR_KIT:
+                setLockMode(context, LOCK_SPACE);
+                Cv10ControllerRoles.setTrackingRoute(context, Cv10ControllerRoles.ROUTE_HAND_6DOF);
+                break;
             case SCHEME_PULSAR_GIMBAL:
                 setLockMode(context, LOCK_GIMBAL);
                 Cv10ControllerRoles.setTrackingRoute(context, Cv10ControllerRoles.ROUTE_HAND_6DOF);

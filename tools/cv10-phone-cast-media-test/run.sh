@@ -126,6 +126,78 @@ public final class MediaRegression {
         check("深度越界钳制", Cv10PhoneCastMediaSettings.clampDepthMode(7)
               == Cv10PhoneCastMediaSettings.DEPTH_OFF);
 
+        // PULSAR 最新画质增强（AI 超分 / 子像素方向 / 深度插值 / 色彩预设）
+        check("AI 超分默认关闭", !Cv10PhoneCastMediaSettings.aiSr(ctx));
+        Cv10PhoneCastMediaSettings.setAiSr(ctx, true);
+        check("AI 超分可开启", Cv10PhoneCastMediaSettings.aiSr(ctx));
+        Cv10PhoneCastMediaSettings.setAiSr(ctx, false);
+        check("AI 超分可关闭", !Cv10PhoneCastMediaSettings.aiSr(ctx));
+
+        check("子像素方向默认 0", Cv10PhoneCastMediaSettings.subpixelDirection(ctx) == 0);
+        for (int d : new int[]{-2, -1, 1, 2}) {
+            Cv10PhoneCastMediaSettings.setSubpixelDirection(ctx, d);
+            check("子像素方向 " + d + " 持久化", Cv10PhoneCastMediaSettings.subpixelDirection(ctx) == d);
+        }
+        check("子像素方向越界钳制", Cv10PhoneCastMediaSettings.clampSubpixelDirection(9) == 0);
+        Cv10PhoneCastMediaSettings.setSubpixelDirection(ctx,
+            Cv10PhoneCastMediaSettings.SUBPIXEL_CV10_EYES);
+        check("CV10 分眼子像素(3)持久化",
+            Cv10PhoneCastMediaSettings.subpixelDirection(ctx) == 3);
+        check("CV10 分眼钳制上限", Cv10PhoneCastMediaSettings.clampSubpixelDirection(4) == 0);
+
+        // PULSAR 72a400c 显示参数分组记忆（平面 / 立体互不覆盖）
+        Cv10PhoneCastSettings.setStereoMode(ctx, Cv10PhoneCastSettings.STEREO_2D);
+        Cv10PhoneCastSettings.setWidth(ctx, 3.2f);
+        Cv10PhoneCastSettings.setDistance(ctx, 3.0f);
+        Cv10PhoneCastSettings.setCurvature(ctx, 0.55f);
+        Cv10PhoneCastSettings.setPitch(ctx, 12f);
+        Cv10PhoneCastSettings.setSwapEyes(ctx, false);
+        Cv10PhoneCastSettings.setStereoMode(ctx, Cv10PhoneCastSettings.STEREO_HALF_SBS);
+        check("立体组默认不受平面组影响", near(Cv10PhoneCastSettings.width(ctx),
+            Cv10PhoneCastSettings.DEFAULT_WIDTH));
+        Cv10PhoneCastSettings.setWidth(ctx, 5.0f);
+        Cv10PhoneCastSettings.setDistance(ctx, 4.0f);
+        Cv10PhoneCastSettings.setSwapEyes(ctx, true);
+        Cv10PhoneCastSettings.setStereoMode(ctx, Cv10PhoneCastSettings.STEREO_2D);
+        check("平面组宽度保持", near(Cv10PhoneCastSettings.width(ctx), 3.2f));
+        check("平面组距离保持", near(Cv10PhoneCastSettings.distance(ctx), 3.0f));
+        check("平面组曲率保持", near(Cv10PhoneCastSettings.curvature(ctx), 0.55f));
+        check("平面组仰角保持", near(Cv10PhoneCastSettings.pitch(ctx), 12f));
+        check("平面组交换左右眼保持", !Cv10PhoneCastSettings.swapEyes(ctx));
+        Cv10PhoneCastSettings.setStereoMode(ctx, Cv10PhoneCastSettings.STEREO_HALF_SBS);
+        check("立体组宽度保持", near(Cv10PhoneCastSettings.width(ctx), 5.0f));
+        check("立体组距离保持", near(Cv10PhoneCastSettings.distance(ctx), 4.0f));
+        check("立体组交换左右眼保持", Cv10PhoneCastSettings.swapEyes(ctx));
+        check("投屏宽度上限已扩展", near(Cv10PhoneCastSettings.clamp(
+            Cv10PhoneCastSettings.MAX_WIDTH, 0.85f, Cv10PhoneCastSettings.MAX_WIDTH), 16f));
+
+        // PULSAR 72a400c 手势与手柄操作语义
+        check("手势映射版本 V2", Cv10CastControlSettings.gestureMapping(ctx)
+              == Cv10CastControlSettings.GESTURE_MAPPING_V2);
+        check("食指短捏返回阈值 650ms", Cv10CastControlSettings.gestureBackMaxMs(ctx) == 650L);
+        check("食指捏住回正阈值 2000ms",
+              Cv10CastControlSettings.gestureRecenterHoldMs(ctx) == 2000L);
+        check("手柄屏幕距离上限 132m",
+              near(Cv10CastControlSettings.MAX_SCREEN_DISTANCE, 132f));
+
+        check("深度插值默认关", Cv10PhoneCastMediaSettings.depthInterp(ctx)
+              == Cv10PhoneCastMediaSettings.DEPTH_INTERP_OFF);
+        for (int m = 1; m <= 3; m++) {
+            Cv10PhoneCastMediaSettings.setDepthInterp(ctx, m);
+            check("深度插值模式 " + m + " 持久化", Cv10PhoneCastMediaSettings.depthInterp(ctx) == m);
+        }
+        check("深度插值越界钳制", Cv10PhoneCastMediaSettings.clampDepthInterp(8)
+              == Cv10PhoneCastMediaSettings.DEPTH_INTERP_OFF);
+
+        check("色彩预设默认原色", Cv10PhoneCastMediaSettings.colorPreset(ctx)
+              == Cv10PhoneCastMediaSettings.COLOR_ORIGINAL);
+        for (int p = 1; p <= 3; p++) {
+            Cv10PhoneCastMediaSettings.setColorPreset(ctx, p);
+            check("色彩预设 " + p + " 持久化", Cv10PhoneCastMediaSettings.colorPreset(ctx) == p);
+        }
+        check("色彩预设越界钳制", Cv10PhoneCastMediaSettings.clampColorPreset(9)
+              == Cv10PhoneCastMediaSettings.COLOR_ORIGINAL);
+
         // 影院立体模式
         check("影院立体默认 2D", Cv10PhoneCastMediaSettings.cinemaStereoMode(ctx)
               == Cv10PhoneCastMediaSettings.STEREO_2D);

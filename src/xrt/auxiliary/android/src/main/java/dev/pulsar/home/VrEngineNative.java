@@ -12,10 +12,12 @@ package dev.pulsar.home;
 public final class VrEngineNative {
     public static final int SLOT_PHONE_APP  = 0;
     public static final int SLOT_CINEMA_3D  = 1;
+    /** Kept for CV10 phone cast: upstream PULSAR 72a400c retired PC desktop, CV10 keeps it. */
     public static final int SLOT_PC_DESKTOP = 2;
     public static final int SLOT_SUBTITLE   = 3;
     public static final int SLOT_HUD        = 4;
-    public static final int MAX_WINDOWS     = 5;
+    public static final int SLOT_PERF       = 5;
+    public static final int MAX_WINDOWS     = 6;
 
     public static final int STEREO_2D              = 0;
     public static final int STEREO_HALF_SBS        = 1;
@@ -46,12 +48,43 @@ public final class VrEngineNative {
     public static final int LAYOUT_SBS = 1;
     public static final int LAYOUT_OU  = 2;
 
-    public static final int UPSCALE_FSR1     = 0;
-    public static final int UPSCALE_SGSR1    = 1;
-    public static final int UPSCALE_LOCAL_SR = 2;
-    public static final int UPSCALE_OFF      = 3;
+    public static final int UPSCALE_FSR1     = 0; // FSR 1.0 (EASU + RCAS)
+    public static final int UPSCALE_SGSR1    = 1; // Snapdragon Game Super Resolution 1.0
+    public static final int UPSCALE_LOCAL_SR = 2; // LocalSR 24-ReLU subpixel MLP + EASU/RCAS
+    public static final int UPSCALE_OFF      = 3; // Raw direct layer
+    public static final int UPSCALE_AI_SR    = 4; // FSRCNNX 8-0-4-1 CNN (falls back to multi-scale detail SR when weights are absent)
+
+    /** PULSAR depth interpolation modes (mirrored from upstream VrEngineNative). */
+    public static final int DEPTH_INTERP_OFF    = 0;
+    public static final int DEPTH_INTERP_MOTION = 1;
+    public static final int DEPTH_INTERP_EDGE   = 2;
+    public static final int DEPTH_INTERP_BLEND  = 3;
+
+    public static final int DEPTH_FILL_STRETCH  = 0;
+    public static final int DEPTH_FILL_LAYERED  = 1;
+
+    public static final int COLOR_ORIGINAL      = 0;
+    public static final int COLOR_WARM          = 1;
+    public static final int COLOR_COOL          = 2;
+    public static final int COLOR_CUSTOM        = 3;
+
+    public static final int VIEW_EYE_BOTH       = 0;
+    public static final int VIEW_EYE_LEFT       = 1;
+    public static final int VIEW_EYE_RIGHT      = 2;
+
+    /** PULSAR 72a400c static subpixel direction; 3 = CV10 split-eye (L -X, R +X). */
+    public static final int SUBPIXEL_OFF        = 0;
+    public static final int SUBPIXEL_CV10_EYES  = 3;
+
+    /** PULSAR 72a400c bare-hand gesture shortcuts (index thumb-pinch back / recenter). */
+    public static final long GESTURE_BACK_MAX_MS = 650L;
+    public static final long GESTURE_RECENTER_MS = 2000L;
 
     private VrEngineNative() {}
+
+    /** No-op shim: CV10 applies UV crop via sourceRect rather than a native window slot. */
+    public static void setWindowUvCrop(int slot, float offX, float offY, float scaleX, float scaleY,
+                                       int mode, int[] margins) {}
 
     public static int projectionOf(int stereoMode) {
         if (stereoMode == STEREO_VR180 || stereoMode == STEREO_VR180_2D || stereoMode == STEREO_VR180_OU) {
@@ -140,7 +173,38 @@ public final class VrEngineNative {
             case UPSCALE_SGSR1:    return "SGSR 1.0";
             case UPSCALE_LOCAL_SR: return "局部轻AI";
             case UPSCALE_OFF:      return "关闭";
+            case UPSCALE_AI_SR:    return "AI 超分";
             default:               return "FSR 1.0";
+        }
+    }
+
+    public static String depthInterpLabel(int mode) {
+        switch (mode) {
+            case DEPTH_INTERP_MOTION: return "运动跟随";
+            case DEPTH_INTERP_EDGE:   return "轮廓贴边";
+            case DEPTH_INTERP_BLEND:  return "融合";
+            default:                  return "关闭";
+        }
+    }
+
+    public static String depthFillLabel(int mode) {
+        return mode == DEPTH_FILL_LAYERED ? "分层补洞" : "边缘拉伸";
+    }
+
+    public static String colorPresetLabel(int preset) {
+        switch (preset) {
+            case COLOR_WARM:   return "暖色";
+            case COLOR_COOL:   return "冷色";
+            case COLOR_CUSTOM: return "自定义";
+            default:           return "原色";
+        }
+    }
+
+    public static String viewEyeLabel(int eye) {
+        switch (eye) {
+            case VIEW_EYE_LEFT:  return "仅左眼";
+            case VIEW_EYE_RIGHT: return "仅右眼";
+            default:             return "双眼";
         }
     }
 }

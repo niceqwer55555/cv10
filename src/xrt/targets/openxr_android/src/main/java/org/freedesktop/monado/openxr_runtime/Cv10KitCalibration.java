@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 final class Cv10KitCalibration {
     private static final int HASH = 0x2a;
     private static final int CHUNK = 0x29;
-    private static final int ANDROID = 0x02;
+    static final int ANDROID = 0x02;
     private static final int WINDOWS = 0x05;
     private static final int REPLY_TIMEOUT_MS = 600;
     private static final int CHUNK_ATTEMPTS = 3;

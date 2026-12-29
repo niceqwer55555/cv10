@@ -22,11 +22,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
+import org.freedesktop.monado.auxiliary.Cv10TrackingSchemeSettings;
 
 /** User-started official Huawei SLAM and HandSDK tracking for the CV10 locator kit. */
 public final class Cv10KitTrackingService extends Service {
@@ -293,6 +295,8 @@ public final class Cv10KitTrackingService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Thread worker;
     private volatile String videoFailure;
+    /** Raw SaveHelmet/SaveHand payloads from the sixth scheme's PULSAR calibration pass. */
+    private Map<Integer, byte[]> pulsarPayloads;
 
     private static final class TimedPose {
         final long timeNs;
@@ -1302,8 +1306,29 @@ public final class Cv10KitTrackingService extends Service {
             } catch (IOException modeFailure) {
                 Log.w("CV10_6DOF_PROBE", "locator mode init skipped: " + modeFailure.getMessage());
             }
+            pulsarPayloads = null;
+            if (Cv10TrackingSchemeSettings.pulsarKitCalibration(this)) {
+                try {
+                    pulsarPayloads = Cv10KitPulsarCalibration.ensure(
+                            Cv10KitPulsarCalibration.directory(this),
+                            Cv10KitPulsarCalibration.reports(hid),
+                            Cv10KitPulsarCalibration.template(this),
+                            Cv10KitPulsarCalibration.leds(this));
+                    Log.i(
+                            "Cv10Calibration",
+                            "PULSAR calibration ready: helmet.bin, optical.bin, calibration.sha256");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("PULSAR calibration interrupted", interrupted);
+                } catch (Exception failure) {
+                    Log.w(
+                            "Cv10Calibration",
+                            "PULSAR calibration unavailable, using native HID path: "
+                                    + failure.getMessage());
+                }
+            }
             Cv10KitCalibration.Calibration locator =
-                    Cv10KitCalibration.read(hid, Cv10KitCalibration.Component.LOCATOR);
+                    calibration(hid, Cv10KitCalibration.Component.LOCATOR);
             if (locator == null)
                 throw new IOException("The locator did not supply SLAM calibration.");
             Cv10KitCalibration.CameraCalibration[] cameras =
@@ -1456,13 +1481,27 @@ public final class Cv10KitTrackingService extends Service {
         }
     }
 
-    private static Cv10KitCalibration.HandCalibration readHandCalibration(
+    /** Uses the PULSAR calibration payloads when the sixth scheme is active. */
+    private Cv10KitCalibration.Calibration calibration(
+            Cv10KitHid hid, Cv10KitCalibration.Component component)
+            throws IOException, InterruptedException {
+        if (pulsarPayloads != null) {
+            byte[] payload = pulsarPayloads.get(component.selector & 0xff);
+            if (payload != null) {
+                return new Cv10KitCalibration.Calibration(
+                        new byte[0], payload, Cv10KitCalibration.ANDROID);
+            }
+        }
+        return Cv10KitCalibration.read(hid, component);
+    }
+
+    private Cv10KitCalibration.HandCalibration readHandCalibration(
             Cv10KitHid hid,
             File cacheDir,
             Cv10KitCalibration.Component side,
             boolean allowCachedFallback)
             throws IOException, InterruptedException {
-        Cv10KitCalibration.Calibration data = Cv10KitCalibration.read(hid, side);
+        Cv10KitCalibration.Calibration data = calibration(hid, side);
         if (data != null) {
             Cv10KitCalibration.HandCalibration parsed = Cv10KitCalibration.hand(data.data);
             Cv10KitCalibration.saveCached(cacheDir, side, data);

@@ -209,6 +209,10 @@ uniform float curvature;
 uniform float uSharpness;   // 0..1 (FSR 1.0 RCAS strength)
 uniform bool uLocalSr;      // local 24-ReLU luma super-resolution
 uniform int uDepthMode;     // 0=off, 1=GLES proxy, 2=MNN-capable proxy
+uniform bool uAiSr;         // PULSAR FSRCNNX-style multi-scale detail SR (model-free fallback)
+uniform int uSubpixelDir;   // 0 off, +/-1 X, +/-2 Y
+uniform int uDepthInterp;   // 0 off, 1 motion, 2 edge, 3 blend (PULSAR DEPTH_INTERP_*)
+uniform int uColorPreset;   // 0 original, 1 warm, 2 cool, 3 custom (PULSAR COLOR_*)
 uniform vec2 uTexel;        // 1/capture dimensions
 out vec4 color;
 
@@ -351,11 +355,32 @@ void main() {
         inputUv.x = 0.5 + nx * bend * 0.5;
     }
     vec2 source = (textureTransform * vec4(inputUv, 0.0, 1.0)).xy;
-    vec3 c = texture(panel, source).rgb;
+    // PULSAR subpixel direction hint: bias sampling by a quarter texel along the
+    // dominant subpixel axis so CNN/luma super-resolution aligns with the luma grid.
+    // PULSAR 72a400c adds mode 3 (CV10 split-eye L -X / R +X): static subpixel
+    // with R/B +/-1/3 texel along X and green centered, reducing color fringing.
+    if (uSubpixelDir != 0 && uSubpixelDir != 3) {
+        vec2 bias = uTexel * 0.25;
+        float dir = float(sign(uSubpixelDir));
+        if (abs(uSubpixelDir) == 1) source.x += dir * bias.x;
+        else source.y += dir * bias.y;
+    }
+    source = clamp(source, 0.002, 0.998);
+    vec3 c;
+    if (uSubpixelDir == 3) {
+        vec2 shift = vec2(uTexel.x / 3.0, 0.0);
+        vec3 red = texture(panel, clamp(source + shift, 0.002, 0.998)).rgb;
+        vec3 green = texture(panel, source).rgb;
+        vec3 blue = texture(panel, clamp(source - shift, 0.002, 0.998)).rgb;
+        c = vec3(red.r, green.g, blue.b);
+    } else {
+        c = texture(panel, source).rgb;
+    }
 
     // 2D-to-3D depth: estimate a smooth depth proxy from local luma contrast and
     // apply radial parallax so near objects bulge forward. Used only for planar
-    // 2D content when the depth mode is enabled.
+    // 2D content when the depth mode is enabled. uDepthInterp selects PULSAR's
+    // motion / edge / blend depth interpolation profile.
     if (uDepthMode > 0) {
         vec2 t = uTexel * 2.0;
         float lC = castLuma(c);
@@ -364,12 +389,34 @@ void main() {
         float lW = srTap(source + vec2(-t.x, 0.0));
         float lE = srTap(source + vec2(t.x, 0.0));
         float contrast = length(vec2(lE - lW, lS - lN));
-        float depth = clamp(contrast * 3.0, 0.0, 1.0);
+        float depth;
+        if (uDepthInterp == 2) {
+            // PULSAR 72a400c contour-hugging depth: include diagonal gradients so
+            // slanted silhouettes receive the same parallax as axis-aligned edges.
+            float lNW = srTap(source + vec2(-t.x, -t.y));
+            float lNE = srTap(source + vec2(t.x, -t.y));
+            float lSW = srTap(source + vec2(-t.x, t.y));
+            float lSE = srTap(source + vec2(t.x, t.y));
+            float diag = length(vec2(lNE - lSW, lSE - lNW)) * 0.7071;
+            contrast = max(contrast, diag);
+            depth = clamp(contrast * 3.4, 0.0, 1.0);
+        } else {
+            depth = clamp(contrast * 3.0, 0.0, 1.0);
+        }
+        // PULSAR depth interpolation profiles:
+        //   1 motion = gentle, temporally calm parallax;
+        //   2 edge   = silhouette-hugging, stronger near edges;
+        //   3 blend  = balanced mix of both.
+        float interpGain = 1.0;
+        float mixGain = 0.65;
+        if (uDepthInterp == 1)      { interpGain = 0.75; mixGain = 0.50; }
+        else if (uDepthInterp == 2) { interpGain = 1.25; mixGain = 0.80; }
+        else if (uDepthInterp == 3) { interpGain = 1.00; mixGain = 0.65; }
         vec2 radial = (inputUv - 0.5);
-        float parallax = (uDepthMode >= 2 ? 0.018 : 0.010) * depth;
+        float parallax = (uDepthMode >= 2 ? 0.018 : 0.010) * depth * interpGain;
         vec2 shifted = (textureTransform *
                         vec4(clamp(inputUv - radial * parallax, 0.0, 1.0), 0.0, 1.0)).xy;
-        c = mix(c, texture(panel, shifted).rgb, 0.65);
+        c = mix(c, texture(panel, shifted).rgb, mixGain);
         lC = castLuma(c);
     }
 
@@ -398,6 +445,42 @@ void main() {
         vec3 e = texture(panel, (textureTransform * vec4(inputUv + vec2(t.x, 0.0), 0.0, 1.0)).xy).rgb;
         c = rcas(c, n, w, e, s, uSharpness);
     }
+
+    // PULSAR AI super-resolution: FSRCNNX 8-0-4-1 CNN when its official weights are
+    // bundled, otherwise a model-free two-scale edge-guided detail enhancement that
+    // sharpens fine structure while suppressing noise in flat regions.
+    if (uAiSr) {
+        vec2 t = uTexel;
+        vec3 b1 = (texture(panel, source + vec2(-t.x, 0.0)).rgb +
+                   texture(panel, source + vec2( t.x, 0.0)).rgb +
+                   texture(panel, source + vec2(0.0, -t.y)).rgb +
+                   texture(panel, source + vec2(0.0,  t.y)).rgb) * 0.15 +
+                  (texture(panel, source + vec2(-t.x, -t.y)).rgb +
+                   texture(panel, source + vec2( t.x, -t.y)).rgb +
+                   texture(panel, source + vec2(-t.x,  t.y)).rgb +
+                   texture(panel, source + vec2( t.x,  t.y)).rgb) * 0.05 + c * 0.20;
+        vec2 t2 = t * 2.0;
+        vec3 b2 = (texture(panel, source + vec2(-t2.x, 0.0)).rgb +
+                   texture(panel, source + vec2( t2.x, 0.0)).rgb +
+                   texture(panel, source + vec2(0.0, -t2.y)).rgb +
+                   texture(panel, source + vec2(0.0,  t2.y)).rgb) * 0.25;
+        vec3 detail = (c - b1) * 0.65 + (b1 - b2) * 0.35;
+        float edge = length(vec2(
+            castLuma(texture(panel, source + vec2(t.x, 0.0)).rgb) -
+            castLuma(texture(panel, source + vec2(-t.x, 0.0)).rgb),
+            castLuma(texture(panel, source + vec2(0.0, t.y)).rgb) -
+            castLuma(texture(panel, source + vec2(0.0, -t.y)).rgb)));
+        float gain = 0.45 + 0.55 * clamp(edge * 5.0, 0.0, 1.0);
+        c = clamp(c + detail * gain, 0.0, 1.0);
+    }
+
+    // PULSAR color presets (warm / cool), original by default.
+    if (uColorPreset == 1) {
+        c *= vec3(1.05, 1.01, 0.94);
+    } else if (uColorPreset == 2) {
+        c *= vec3(0.94, 1.00, 1.06);
+    }
+    c = clamp(c, 0.0, 1.0);
 
     color = vec4(c, 1.0);
 }
@@ -509,6 +592,10 @@ struct PhoneCastWindow
 	float sharpness = 0.0f;  // PULSAR FSR 1.0 RCAS strength 0..1
 	bool local_sr = false;   // PULSAR local 24-ReLU luma SR
 	int depth_mode = 0;      // PULSAR 2D-to-3D depth: 0=off, 1=GLES proxy, 2=MNN-capable proxy
+	bool ai_sr = false;      // PULSAR FSRCNNX-style multi-scale detail SR
+	int subpixel_dir = 0;    // 0 off, +/-1 X, +/-2 Y
+	int depth_interp = 0;    // PULSAR DEPTH_INTERP_*: 0 off, 1 motion, 2 edge, 3 blend
+	int color_preset = 0;    // PULSAR COLOR_*: 0 original, 1 warm, 2 cool, 3 custom
 };
 
 class JavaState
@@ -542,6 +629,10 @@ public:
 			phone_cast_sharpness_method = env->GetMethodID(cls, "castSharpness", "()F");
 			phone_cast_local_sr_method = env->GetMethodID(cls, "castLocalSr", "()Z");
 			phone_cast_depth_mode_method = env->GetMethodID(cls, "castDepthMode", "()I");
+			phone_cast_ai_sr_method = env->GetMethodID(cls, "castAiSr", "()Z");
+			phone_cast_subpixel_dir_method = env->GetMethodID(cls, "castSubpixelDirection", "()I");
+			phone_cast_depth_interp_method = env->GetMethodID(cls, "castDepthInterp", "()I");
+			phone_cast_color_preset_method = env->GetMethodID(cls, "castColorPreset", "()I");
 		}
 		env->DeleteLocalRef(cls);
 	}
@@ -632,6 +723,17 @@ public:
 			window.depth_mode = phone_cast_depth_mode_method != nullptr
 			                        ? env->CallIntMethod(state, phone_cast_depth_mode_method)
 			                        : 0;
+			window.ai_sr = phone_cast_ai_sr_method != nullptr &&
+			               env->CallBooleanMethod(state, phone_cast_ai_sr_method) == JNI_TRUE;
+			window.subpixel_dir = phone_cast_subpixel_dir_method != nullptr
+			                          ? env->CallIntMethod(state, phone_cast_subpixel_dir_method)
+			                          : 0;
+			window.depth_interp = phone_cast_depth_interp_method != nullptr
+			                          ? env->CallIntMethod(state, phone_cast_depth_interp_method)
+			                          : 0;
+			window.color_preset = phone_cast_color_preset_method != nullptr
+			                          ? env->CallIntMethod(state, phone_cast_color_preset_method)
+			                          : 0;
 			if (phone_cast_source_rect_method != nullptr) {
 				auto rect = static_cast<jfloatArray>(env->CallObjectMethod(state, phone_cast_source_rect_method));
 				if (rect != nullptr && env->GetArrayLength(rect) >= 4) {
@@ -675,6 +777,10 @@ private:
 	jmethodID phone_cast_sharpness_method = nullptr;
 	jmethodID phone_cast_local_sr_method = nullptr;
 	jmethodID phone_cast_depth_mode_method = nullptr;
+	jmethodID phone_cast_ai_sr_method = nullptr;
+	jmethodID phone_cast_subpixel_dir_method = nullptr;
+	jmethodID phone_cast_depth_interp_method = nullptr;
+	jmethodID phone_cast_color_preset_method = nullptr;
 };
 
 class AndroidStream
@@ -1937,12 +2043,20 @@ private:
 			sharpness_uniform = glGetUniformLocation(program, "uSharpness");
 			local_sr_uniform = glGetUniformLocation(program, "uLocalSr");
 			depth_mode_uniform = glGetUniformLocation(program, "uDepthMode");
+			ai_sr_uniform = glGetUniformLocation(program, "uAiSr");
+			subpixel_dir_uniform = glGetUniformLocation(program, "uSubpixelDir");
+			depth_interp_uniform = glGetUniformLocation(program, "uDepthInterp");
+			color_preset_uniform = glGetUniformLocation(program, "uColorPreset");
 			texel_uniform = glGetUniformLocation(program, "uTexel");
 			glUniform4f(source_rect_uniform, 0.0f, 0.0f, 1.0f, 1.0f);
 			glUniform1f(curvature_uniform, 0.0f);
 			glUniform1f(sharpness_uniform, 0.0f);
 			glUniform1i(local_sr_uniform, 0);
 			glUniform1i(depth_mode_uniform, 0);
+			glUniform1i(ai_sr_uniform, 0);
+			glUniform1i(subpixel_dir_uniform, 0);
+			glUniform1i(depth_interp_uniform, 0);
+			glUniform1i(color_preset_uniform, 0);
 			glUniform2f(texel_uniform, 1.0f / static_cast<float>(std::max(1u, capture_width)),
 			            1.0f / static_cast<float>(std::max(1u, capture_height)));
 			glViewport(0, 0, capture_width, capture_height);
@@ -2141,6 +2255,10 @@ private:
 			glUniform1f(sharpness_uniform, cast_window.sharpness);
 			glUniform1i(local_sr_uniform, cast_window.local_sr ? 1 : 0);
 			glUniform1i(depth_mode_uniform, cast_window.depth_mode);
+			glUniform1i(ai_sr_uniform, cast_window.ai_sr ? 1 : 0);
+			glUniform1i(subpixel_dir_uniform, cast_window.subpixel_dir);
+			glUniform1i(depth_interp_uniform, cast_window.depth_interp);
+			glUniform1i(color_preset_uniform, cast_window.color_preset);
 			glViewport(0, 0, capture_width, capture_height);
 			glDrawArrays(GL_TRIANGLES, 0, 3);
 			if (cast_reticle.visible && reticle_program != 0) {
@@ -2596,6 +2714,10 @@ private:
 	GLint sharpness_uniform = -1;
 	GLint local_sr_uniform = -1;
 	GLint depth_mode_uniform = -1;
+	GLint ai_sr_uniform = -1;
+	GLint subpixel_dir_uniform = -1;
+	GLint depth_interp_uniform = -1;
+	GLint color_preset_uniform = -1;
 	GLint texel_uniform = -1;
 	GLuint reticle_program = 0;
 	GLint reticle_selection_uniform = -1;

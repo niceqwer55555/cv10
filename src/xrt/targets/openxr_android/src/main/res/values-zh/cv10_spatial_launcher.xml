@@ -23,9 +23,12 @@
     <string name="cv10_alt_control_gesture">手势操作（选项）</string>
     <string name="cv10_alt_control_off">关闭</string>
     <string name="cv10_alt_control_gaze_hint">注视点击：视线停留在按钮上约 1 秒自动点击。手柄连接时自动改用手柄，两者不同时生效。</string>
-    <string name="cv10_alt_control_gesture_hint">手势操作：裸手手势可选开关，默认关闭；手势上线前由手柄或注视点击控制。</string>
+    <string name="cv10_alt_control_gesture_hint">手势操作（PULSAR 最新）：食指瞄准，拇指捏中指点击/拖动，拇指捏食指短于 650 毫秒返回、捏住 2 秒回正；默认关闭，由手柄或注视点击控制。</string>
     <string name="cv10_spatial_gaze_controls">注视控制\n将视线停留在按钮上约 1 秒自动点击\n可用下方模式按钮切换或关闭</string>
-    <string name="cv10_spatial_gesture_controls">手势控制（预览）\n裸手手势尚未上线，当前仍可使用手柄 / 手机控制。</string>
+    <string name="cv10_spatial_gesture_controls">手势控制（预览）\n食指瞄准，拇指捏中指点击，拇指捏食指短捏返回、捏住 2 秒回正。裸手手势尚未上线，当前仍可使用手柄 / 手机控制。</string>
+    <string name="cv10_control_help_title">操作说明（PULSAR 最新）</string>
+    <string name="cv10_control_help_gesture">裸手手势 · 操作说明\n左右手都能单独操作。自然伸出食指瞄准，放松隐藏射线。\n\n点击　拇指和中指轻捏后松开。投屏内持续捏住再松开可长按。\n拖动　捏住中指移动整只手。拖白条移动窗口，拖四角缩放，在投屏内滑动翻页。\n\n返回　拇指捏食指暂停射线，短于 650 毫秒松开，依次关闭抽屉、收起菜单、返回上一页。\n回正　面向正前方，拇指捏住食指 2 秒，进度条满后松开。650 毫秒起至回正前松开不执行操作。\n\n丢失追踪时操作取消，重新入镜先松开手指。投屏操作和系统返回需要无障碍服务。</string>
+    <string name="cv10_control_help_controller">6DoF 手柄 · 操作说明\n• 摇杆下压（左/右）：短按切换影院暗场 / 星空环境，长按也可一键回正视角\n\n• B / Y 返回键：短按返回 / 关抽屉 / 收起菜单；手机投屏时长按返回手机桌面\n\n• A / X 确认键：3D 影院短按播放/暂停，投屏短按点击；投屏时长按打开手机最近任务\n\n• 摇杆推拉：按住四角/白条时推拉调远近（1.2m–132m）；3D 影院/横屏投屏左右推快退快进 5 秒；竖屏投屏上下推刷视频、左右推切页\n\n• 侧握持键 Grip：按住 Grip，同手 B/Y 加、A/X 减音量（长按连续调节）</string>
     <string name="cv10_pocket_preview_cv10_optics">打开 Pocket XR（CV10 光学视场）</string>
     <string name="cv10_pocket_direct_open">打开 Pocket XR（直接渲染实验）</string>
     <string name="cv10_pocket_direct_receiving">正在直接接收 Pocket XR 画面。</string>

@@ -140,7 +140,8 @@
             android:name=".Cv10PhoneCastAccessibilityService"
             android:exported="true"
             android:label="@string/cv10_phone_cast_title"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:process=":phoneCast">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
@@ -176,6 +177,7 @@
             android:name=".Cv10PhoneCastActivity"
             android:configChanges="keyboardHidden|orientation|screenSize|screenLayout"
             android:exported="false"
+            android:launchMode="singleTop"
             android:process=":phoneCast" />
 
         <activity

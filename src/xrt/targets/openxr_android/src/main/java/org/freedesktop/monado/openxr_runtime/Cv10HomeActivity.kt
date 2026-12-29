@@ -1141,6 +1141,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                     S.cv10_6dof_scheme_gimbal to Cv10TrackingSchemeSettings.SCHEME_PULSAR_GIMBAL,
                     S.cv10_6dof_scheme_locked to Cv10TrackingSchemeSettings.SCHEME_PULSAR_LOCKED,
                     S.cv10_6dof_scheme_3dof to Cv10TrackingSchemeSettings.SCHEME_3DOF,
+                    S.cv10_6dof_scheme_pulsar_kit to Cv10TrackingSchemeSettings.SCHEME_PULSAR_KIT,
                 ).forEach { (label, id) ->
                     button(getString(label), primary = activeScheme == id) {
                         Cv10TrackingSchemeSettings.setScheme(this@Cv10HomeActivity, id)
@@ -1154,6 +1155,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                             Cv10TrackingSchemeSettings.SCHEME_PULSAR_LOCKED -> S.cv10_6dof_scheme_locked_hint
                             Cv10TrackingSchemeSettings.SCHEME_OFFICIAL -> S.cv10_6dof_scheme_official_hint
                             Cv10TrackingSchemeSettings.SCHEME_3DOF -> S.cv10_6dof_scheme_3dof_hint
+                            Cv10TrackingSchemeSettings.SCHEME_PULSAR_KIT -> S.cv10_6dof_scheme_pulsar_kit_hint
                             else -> S.cv10_6dof_scheme_pulsar_hint
                         }
                     )
@@ -1197,6 +1199,9 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                         }
                     }
                 )
+                button(getString(S.cv10_control_help_title)) {
+                    showCv10ControlHelp(Cv10CastControlSettings.gestureOptionEnabled(this@Cv10HomeActivity))
+                }
                 row(S.cv10_aim_pitch_title) { showCv10AimSettings(this) }
                 row(org.freedesktop.monado.ipc.R.string.cv10_pad_layout_title) {
                     action(R.id.cv10_phone_pad_layout)
@@ -1340,6 +1345,20 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 row(S.desk_licenses) { link("https://github.com/RayforLoy/Monado_CV10") }
             }
         }
+    }
+
+    /** PULSAR 72a400c gesture / 6DoF controller operation guide. */
+    private fun showCv10ControlHelp(gesture: Boolean) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(S.cv10_control_help_title)
+            .setMessage(
+                getString(
+                    if (gesture) S.cv10_control_help_gesture
+                    else S.cv10_control_help_controller
+                )
+            )
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun backToGroup() {

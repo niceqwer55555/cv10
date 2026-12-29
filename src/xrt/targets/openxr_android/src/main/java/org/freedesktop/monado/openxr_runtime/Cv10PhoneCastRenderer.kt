@@ -123,10 +123,15 @@ internal class Cv10PhoneCastRenderer(
         fun castDeviceMode(): Int = Cv10PhoneCastDeviceSettings.resolvedMode(
             activity, android.os.Build.MANUFACTURER, android.os.Build.BRAND)
 
-        // PULSAR optical enhancements (FSR 1.0 sharpness, local AI SR, 2D-to-3D depth).
+        // PULSAR optical enhancements (FSR 1.0 sharpness, local AI SR, 2D-to-3D depth,
+        // FSRCNNX-style AI SR, subpixel direction, depth interpolation and color presets).
         fun castSharpness(): Float = Cv10PhoneCastMediaSettings.sharpness(activity) / 100f
         fun castLocalSr(): Boolean = Cv10PhoneCastMediaSettings.localSr(activity)
         fun castDepthMode(): Int = Cv10PhoneCastMediaSettings.depthMode(activity)
+        fun castAiSr(): Boolean = Cv10PhoneCastMediaSettings.aiSr(activity)
+        fun castSubpixelDirection(): Int = Cv10PhoneCastMediaSettings.subpixelDirection(activity)
+        fun castDepthInterp(): Int = Cv10PhoneCastMediaSettings.depthInterp(activity)
+        fun castColorPreset(): Int = Cv10PhoneCastMediaSettings.colorPreset(activity)
 
         /** Active UV crop rect [offX, offY, scaleX, scaleY] from the Huawei/non-Huawei profile. */
         fun castSourceRect(): FloatArray {

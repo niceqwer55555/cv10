@@ -5,6 +5,7 @@
     <string name="cv10_phone_cast_intro">Project your phone screen into a spatial window on CV10, inspired by PULSAR. Grant screen capture, then start casting.</string>
     <string name="cv10_phone_cast_start">Start Phone Cast</string>
     <string name="cv10_phone_cast_stop">Stop Phone Cast</string>
+    <string name="cv10_phone_cast_go_home">Go to phone home (keep casting)</string>
     <string name="cv10_phone_cast_recenter">Move window in front of me</string>
     <string name="cv10_phone_cast_enable_click">Enable screen tap accessibility service</string>
     <string name="cv10_phone_cast_size">Window placement</string>

@@ -62,11 +62,13 @@
     <string name="cv10_6dof_scheme_locked">PULSAR 6DoF + 0DoF screen lock</string>
     <string name="cv10_6dof_scheme_official">Official 6DoF + 3DoF arm (default)</string>
     <string name="cv10_6dof_scheme_3dof">3DoF only</string>
+    <string name="cv10_6dof_scheme_pulsar_kit">PULSAR calibration 6DoF</string>
     <string name="cv10_6dof_scheme_pulsar_hint">PULSAR 6DoF: head SLAM plus dual 6DoF controllers, with an optical-loss drift guard and space-hover window.</string>
     <string name="cv10_6dof_scheme_gimbal_hint">PULSAR 6DoF with a gimbal-smoothed cinema window (horizon stable, anti-motion-sickness).</string>
     <string name="cv10_6dof_scheme_locked_hint">PULSAR 6DoF with an absolute 0DoF screen locked rigidly to your head (zero pixel jitter).</string>
     <string name="cv10_6dof_scheme_official_hint">Official CV10 head SLAM with 3DoF simulated-arm controllers.</string>
     <string name="cv10_6dof_scheme_3dof_hint">Pure 3DoF: no SLAM and no camera processing.</string>
+    <string name="cv10_6dof_scheme_pulsar_kit_hint">PULSAR calibration 6DoF: reads HID 129/131/130 twice to derive helmet.bin and optical.bin with SHA-256 verification, then feeds the dual 6DoF controller route. Import sample-mode2.bin and controller-led.bin in the kit page first.</string>
     <string name="cv10_aim_pitch_title">Controller laser angle</string>
     <string name="cv10_aim_pitch_description">Positive angles tilt the laser up. At 0°, the CF20 points forward and the phone points along its length toward the top edge.</string>
     <string name="cv10_aim_pitch_cf20">CF20 angle (°)</string>

@@ -105,6 +105,26 @@ final class Cv10PhoneCastMediaUi {
             Cv10PhoneCastMediaSettings.setLocalSr(activity, checked));
         root.addView(localSr);
 
+        CheckBox aiSr = new CheckBox(activity);
+        aiSr.setText("AI 超分（PULSAR FSRCNNX 多尺度细节）");
+        aiSr.setChecked(Cv10PhoneCastMediaSettings.aiSr(activity));
+        aiSr.setOnCheckedChangeListener((b, checked) ->
+            Cv10PhoneCastMediaSettings.setAiSr(activity, checked));
+        root.addView(aiSr);
+
+        row(root,
+            new String[]{"子像素: 关", "子像素: X+", "子像素: X-", "子像素: Y+", "子像素: Y-", "子像素: CV10 分眼"},
+            new Runnable[]{
+                () -> Cv10PhoneCastMediaSettings.setSubpixelDirection(activity, 0),
+                () -> Cv10PhoneCastMediaSettings.setSubpixelDirection(activity, 1),
+                () -> Cv10PhoneCastMediaSettings.setSubpixelDirection(activity, -1),
+                () -> Cv10PhoneCastMediaSettings.setSubpixelDirection(activity, 2),
+                () -> Cv10PhoneCastMediaSettings.setSubpixelDirection(activity, -2),
+                () -> Cv10PhoneCastMediaSettings.setSubpixelDirection(
+                    activity, Cv10PhoneCastMediaSettings.SUBPIXEL_CV10_EYES),
+            },
+            subpixelIndex(Cv10PhoneCastMediaSettings.subpixelDirection(activity)));
+
         row(root,
             new String[]{"深度: 关", "深度: 轻量", "深度: 增强"},
             new Runnable[]{
@@ -113,6 +133,25 @@ final class Cv10PhoneCastMediaUi {
                 () -> Cv10PhoneCastMediaSettings.setDepthMode(activity, Cv10PhoneCastMediaSettings.DEPTH_MNN),
             },
             Cv10PhoneCastMediaSettings.depthMode(activity));
+
+        row(root,
+            new String[]{"深度插值: 关", "运动跟随", "轮廓贴边", "融合"},
+            new Runnable[]{
+                () -> Cv10PhoneCastMediaSettings.setDepthInterp(activity, Cv10PhoneCastMediaSettings.DEPTH_INTERP_OFF),
+                () -> Cv10PhoneCastMediaSettings.setDepthInterp(activity, Cv10PhoneCastMediaSettings.DEPTH_INTERP_MOTION),
+                () -> Cv10PhoneCastMediaSettings.setDepthInterp(activity, Cv10PhoneCastMediaSettings.DEPTH_INTERP_EDGE),
+                () -> Cv10PhoneCastMediaSettings.setDepthInterp(activity, Cv10PhoneCastMediaSettings.DEPTH_INTERP_BLEND),
+            },
+            Cv10PhoneCastMediaSettings.depthInterp(activity));
+
+        row(root,
+            new String[]{"色彩: 原色", "色彩: 暖色", "色彩: 冷色"},
+            new Runnable[]{
+                () -> Cv10PhoneCastMediaSettings.setColorPreset(activity, Cv10PhoneCastMediaSettings.COLOR_ORIGINAL),
+                () -> Cv10PhoneCastMediaSettings.setColorPreset(activity, Cv10PhoneCastMediaSettings.COLOR_WARM),
+                () -> Cv10PhoneCastMediaSettings.setColorPreset(activity, Cv10PhoneCastMediaSettings.COLOR_COOL),
+            },
+            Cv10PhoneCastMediaSettings.colorPreset(activity));
 
         header(root, "内容控制");
         smallButton(root, "播放/暂停", () -> togglePlayback());
@@ -532,6 +571,18 @@ final class Cv10PhoneCastMediaUi {
         v.setPadding(0, 18, 0, 4);
         v.setTextColor(android.graphics.Color.rgb(160, 185, 210));
         root.addView(v);
+    }
+
+    /** Map PULSAR subpixel direction (0, +/-1 X, +/-2 Y, 3 CV10 split-eye) to the button row index. */
+    private static int subpixelIndex(int direction) {
+        switch (direction) {
+            case 1:  return 1;
+            case -1: return 2;
+            case 2:  return 3;
+            case -2: return 4;
+            case Cv10PhoneCastMediaSettings.SUBPIXEL_CV10_EYES: return 5;
+            default: return 0;
+        }
     }
 
     private void row(LinearLayout root, String[] labels, Runnable[] actions, int selected) {

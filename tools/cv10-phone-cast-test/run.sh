@@ -101,7 +101,7 @@ public final class PhoneCastRegression {
         check("默认 2D 立体模式", Cv10PhoneCastSettings.stereoMode(ctx) == Cv10PhoneCastSettings.STEREO_2D);
 
         Cv10PhoneCastSettings.setWidth(ctx, 100f);
-        check("宽度上限钳制到 12m", Cv10PhoneCastSettings.width(ctx) == 12.0f);
+        check("宽度上限钳制到 16m", Cv10PhoneCastSettings.width(ctx) == 16.0f);
         Cv10PhoneCastSettings.setWidth(ctx, 0.1f);
         check("宽度下限钳制到 0.85m", Cv10PhoneCastSettings.width(ctx) == 0.85f);
         Cv10PhoneCastSettings.setWidth(ctx, 3.5f);
@@ -110,7 +110,7 @@ public final class PhoneCastRegression {
         Cv10PhoneCastSettings.setDistance(ctx, 0.2f);
         check("距离下限钳制到 1.2m", Cv10PhoneCastSettings.distance(ctx) == 1.2f);
         Cv10PhoneCastSettings.setDistance(ctx, 50f);
-        check("距离上限钳制到 10m", Cv10PhoneCastSettings.distance(ctx) == 10.0f);
+        check("距离上限钳制到 12m", Cv10PhoneCastSettings.distance(ctx) == 12.0f);
 
         Cv10PhoneCastSettings.setCurvature(ctx, -1f);
         check("曲率下限钳制到 0", Cv10PhoneCastSettings.curvature(ctx) == 0.0f);

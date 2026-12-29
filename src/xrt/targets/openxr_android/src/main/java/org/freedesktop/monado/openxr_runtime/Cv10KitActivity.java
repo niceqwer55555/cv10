@@ -47,6 +47,8 @@ public final class Cv10KitActivity extends Activity {
     private static final int REPLAY_SLAM_PARAMETERS = 4;
     private static final int IMPORT_HAND_SDK = 5;
     private static final int IMPORT_HAND_CONFIG = 6;
+    private static final int IMPORT_PULSAR_TEMPLATE = 7;
+    private static final int IMPORT_PULSAR_LEDS = 8;
     private static final long SAMPLE_MS = 5000;
     private static final long HEAD_SLAM_SAMPLE_MS = 8000;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -190,9 +192,28 @@ public final class Cv10KitActivity extends Activity {
                 "Import the hand replay configuration · 导入双手回放配置",
                 () -> selectSlamFile(IMPORT_HAND_CONFIG));
         addButton(content, "Replay both 6DoF controllers · 离线回放左右 6DoF 手柄", this::replayHands);
+        addButton(
+                content,
+                "Import PULSAR helmet template · 导入 PULSAR 头显模板 (sample-mode2.bin)",
+                () -> selectSlamFile(IMPORT_PULSAR_TEMPLATE));
+        addButton(
+                content,
+                "Import PULSAR LED template · 导入 PULSAR LED 模板 (controller-led.bin)",
+                () -> selectSlamFile(IMPORT_PULSAR_LEDS));
         slamStatus = addOutput(content);
+        StringBuilder initialStatus = new StringBuilder();
         if (Cv10KitSlam.available(this))
-            slamStatus.setText("Huawei SLAM module available · 原厂 SLAM 模块已就绪");
+            initialStatus.append("Huawei SLAM module available · 原厂 SLAM 模块已就绪\n");
+        initialStatus.append(
+                "PULSAR calibration · "
+                        + (Cv10KitPulsarCalibration.hasTemplates(this)
+                                ? "templates ready"
+                                : "templates missing")
+                        + " / "
+                        + (Cv10KitPulsarCalibration.calibrated(this)
+                                ? "helmet.bin + optical.bin ready"
+                                : "not generated"));
+        slamStatus.setText(initialStatus.toString());
         refresh();
     }
 
@@ -879,6 +900,10 @@ public final class Cv10KitActivity extends Activity {
         if (operation == REPLAY_SLAM_PARAMETERS)
             picker.putExtra(Intent.EXTRA_TITLE, "slam-params.bin");
         if (operation == IMPORT_HAND_CONFIG) picker.putExtra(Intent.EXTRA_TITLE, "hand-config.bin");
+        if (operation == IMPORT_PULSAR_TEMPLATE)
+            picker.putExtra(Intent.EXTRA_TITLE, Cv10KitPulsarCalibration.TEMPLATE_FILE);
+        if (operation == IMPORT_PULSAR_LEDS)
+            picker.putExtra(Intent.EXTRA_TITLE, Cv10KitPulsarCalibration.LED_FILE);
         try {
             startActivityForResult(picker, operation);
         } catch (android.content.ActivityNotFoundException unavailable) {
@@ -892,7 +917,9 @@ public final class Cv10KitActivity extends Activity {
         if ((requestCode != IMPORT_SLAM_MODULE
                         && requestCode != REPLAY_SLAM_PARAMETERS
                         && requestCode != IMPORT_HAND_SDK
-                        && requestCode != IMPORT_HAND_CONFIG)
+                        && requestCode != IMPORT_HAND_CONFIG
+                        && requestCode != IMPORT_PULSAR_TEMPLATE
+                        && requestCode != IMPORT_PULSAR_LEDS)
                 || resultCode != RESULT_OK
                 || result == null
                 || slamWorker != null) return;
@@ -918,6 +945,17 @@ public final class Cv10KitActivity extends Activity {
                     () -> {
                         Cv10KitHands.importConfig(this, source);
                         return "Huawei hand replay configuration imported.";
+                    });
+        } else if (requestCode == IMPORT_PULSAR_TEMPLATE || requestCode == IMPORT_PULSAR_LEDS) {
+            String filename =
+                    requestCode == IMPORT_PULSAR_TEMPLATE
+                            ? Cv10KitPulsarCalibration.TEMPLATE_FILE
+                            : Cv10KitPulsarCalibration.LED_FILE;
+            runSlamJob(
+                    "Verifying the PULSAR calibration template…",
+                    () -> {
+                        Cv10KitPulsarCalibration.importTemplate(this, source, filename);
+                        return "PULSAR template imported: " + filename;
                     });
         } else {
             runSlamJob(

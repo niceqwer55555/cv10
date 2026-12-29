@@ -61,11 +61,19 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
     private lateinit var deviceButtons: Array<Button>
     private lateinit var crop169Check: CheckBox
     private lateinit var castButton: Button
+    private lateinit var homeButton: Button
+    private var resumed = false
+    private var displayListenerRegistered = false
     private lateinit var theaterButton: Button
     private lateinit var dimButton: Button
     private var dimOverlayView: View? = null
     private var dimEnabledUptimeMs = 0L
     private lateinit var controls: LinearLayout
+    private var widthSlider: CastSlider? = null
+    private var distanceSlider: CastSlider? = null
+    private var curvatureSlider: CastSlider? = null
+    private var pitchSlider: CastSlider? = null
+    private var swapEyesCheck: CheckBox? = null
     private val mainHandler = Handler()
     private var displayManager: DisplayManager? = null
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -142,6 +150,14 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
         }
         add(castButton)
 
+        // Leave the control panel for the phone home screen without stopping the cast:
+        // MediaProjection keeps mirroring whatever is on screen until the user stops it.
+        homeButton = Button(this).apply {
+            text = getString(R.string.cv10_phone_cast_go_home)
+            setOnClickListener { moveTaskToBack(true) }
+        }
+        add(homeButton)
+
         button(R.string.cv10_phone_cast_recenter) { renderer?.recenter() }
         button(R.string.cv10_phone_cast_enable_click) { openAccessibilitySettings() }
 
@@ -170,22 +186,31 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
             setPadding(0, 18, 0, 4)
             setTextColor(Color.rgb(160, 185, 210))
         })
-        addSlider(R.string.cv10_phone_cast_width, 0.85f, 8.0f, Cv10PhoneCastSettings.width(this)) {
+        widthSlider = addSlider(R.string.cv10_phone_cast_width, 0.85f,
+            Cv10PhoneCastSettings.MAX_WIDTH, Cv10PhoneCastSettings.width(this)) {
             Cv10PhoneCastSettings.setWidth(this, it)
         }
-        addSlider(R.string.cv10_phone_cast_distance, 1.2f, 8.0f, Cv10PhoneCastSettings.distance(this)) {
+        distanceSlider = addSlider(R.string.cv10_phone_cast_distance, 1.2f,
+            Cv10PhoneCastSettings.MAX_DISTANCE, Cv10PhoneCastSettings.distance(this)) {
             Cv10PhoneCastSettings.setDistance(this, it)
         }
-        addSlider(R.string.cv10_phone_cast_curvature, 0f, 1f, Cv10PhoneCastSettings.curvature(this)) {
+        curvatureSlider = addSlider(R.string.cv10_phone_cast_curvature, 0f, 1f,
+            Cv10PhoneCastSettings.curvature(this)) {
             Cv10PhoneCastSettings.setCurvature(this, it)
         }
-        addSlider(R.string.cv10_phone_cast_pitch, -60f, 60f, Cv10PhoneCastSettings.pitch(this)) {
+        pitchSlider = addSlider(R.string.cv10_phone_cast_pitch, -60f, 60f,
+            Cv10PhoneCastSettings.pitch(this)) {
             Cv10PhoneCastSettings.setPitch(this, it)
         }
 
-        addCheck(R.string.cv10_phone_cast_swap_eyes, Cv10PhoneCastSettings.swapEyes(this)) {
-            Cv10PhoneCastSettings.setSwapEyes(this, it)
-        }
+        swapEyesCheck = CheckBox(this).apply {
+            text = getString(R.string.cv10_phone_cast_swap_eyes)
+            isChecked = Cv10PhoneCastSettings.swapEyes(this@Cv10PhoneCastActivity)
+            setTextColor(Color.rgb(215, 228, 242))
+            setOnCheckedChangeListener { _, checked ->
+                Cv10PhoneCastSettings.setSwapEyes(this@Cv10PhoneCastActivity, checked)
+            }
+        }.also { add(it) }
 
         // Huawei / non-Huawei phone source adaptation (PULSAR).
         add(TextView(this).apply {
@@ -246,7 +271,23 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
             Button(this).apply {
                 text = getString(stereoLabels[mode])
                 textSize = 11f
-                setOnClickListener { Cv10PhoneCastSettings.setStereoMode(this@Cv10PhoneCastActivity, mode) }
+                setOnClickListener {
+                    val previous = Cv10PhoneCastSettings.stereoMode(this@Cv10PhoneCastActivity)
+                    if (previous == mode) return@setOnClickListener
+                    // PULSAR 72a400c: remember flat and stereoscopic display settings separately.
+                    Cv10PhoneCastSettings.setWidthFor(
+                        this@Cv10PhoneCastActivity, previous, Cv10PhoneCastSettings.width(this@Cv10PhoneCastActivity))
+                    Cv10PhoneCastSettings.setDistanceFor(
+                        this@Cv10PhoneCastActivity, previous, Cv10PhoneCastSettings.distance(this@Cv10PhoneCastActivity))
+                    Cv10PhoneCastSettings.setCurvatureFor(
+                        this@Cv10PhoneCastActivity, previous, Cv10PhoneCastSettings.curvature(this@Cv10PhoneCastActivity))
+                    Cv10PhoneCastSettings.setPitchFor(
+                        this@Cv10PhoneCastActivity, previous, Cv10PhoneCastSettings.pitch(this@Cv10PhoneCastActivity))
+                    Cv10PhoneCastSettings.setSwapEyesFor(
+                        this@Cv10PhoneCastActivity, previous, Cv10PhoneCastSettings.swapEyes(this@Cv10PhoneCastActivity))
+                    Cv10PhoneCastSettings.setStereoMode(this@Cv10PhoneCastActivity, mode)
+                    applyDisplayGroup()
+                }
             }.also { stereoRow.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
         }
         add(stereoRow)
@@ -386,16 +427,39 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_AUTO_START, false) && !casting) {
+            mainHandler.post { onStartCast() }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        resumed = true
         refreshDeviceState()
         refreshExtras()
-        displayManager?.registerDisplayListener(displayListener, mainHandler)
+        registerDisplayListener()
     }
 
     override fun onPause() {
-        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        resumed = false
+        // Keep following rotation while casting continues in the background (home screen / apps).
+        if (!casting) unregisterDisplayListener()
         super.onPause()
+    }
+
+    private fun registerDisplayListener() {
+        if (displayListenerRegistered) return
+        displayManager?.registerDisplayListener(displayListener, mainHandler)
+        displayListenerRegistered = true
+    }
+
+    private fun unregisterDisplayListener() {
+        if (!displayListenerRegistered) return
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        displayListenerRegistered = false
     }
 
     private fun title(text: String) {
@@ -421,13 +485,26 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
         })
     }
 
+    private inner class CastSlider(
+        val label: TextView,
+        val bar: SeekBar,
+        val labelRes: Int,
+        val minValue: Float,
+        val maxValue: Float,
+    ) {
+        fun display(v: Float) {
+            label.text = "${getString(labelRes)}: ${format(v)}"
+            bar.progress = ((v - minValue) / (maxValue - minValue) * 1000).toInt().coerceIn(0, 1000)
+        }
+    }
+
     private fun addSlider(
         labelRes: Int,
         minValue: Float,
         maxValue: Float,
         initial: Float,
         onChange: (Float) -> Unit,
-    ) {
+    ): CastSlider {
         val label = TextView(this).apply {
             text = "${getString(labelRes)}: ${format(initial)}"
             textSize = 14f
@@ -449,6 +526,16 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
             })
         }
         add(slider)
+        return CastSlider(label, slider, labelRes, minValue, maxValue)
+    }
+
+    /** Refresh the window sliders after switching between flat and stereoscopic display groups. */
+    private fun applyDisplayGroup() {
+        widthSlider?.display(Cv10PhoneCastSettings.width(this))
+        distanceSlider?.display(Cv10PhoneCastSettings.distance(this))
+        curvatureSlider?.display(Cv10PhoneCastSettings.curvature(this))
+        pitchSlider?.display(Cv10PhoneCastSettings.pitch(this))
+        swapEyesCheck?.isChecked = Cv10PhoneCastSettings.swapEyes(this)
     }
 
     private fun format(v: Float): String = String.format(java.util.Locale.US, "%.2f", v)
@@ -550,6 +637,7 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
     private fun launchRenderer(mp: MediaProjection?) {
         computeCaptureSpec()
         casting = true
+        registerDisplayListener()
         Cv10HuaweiGuide.setCasting(this, true)
         castButton.setText(R.string.cv10_phone_cast_stop)
         statusView.setText(R.string.cv10_phone_cast_waiting)
@@ -647,6 +735,7 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
 
     private fun stopCast() {
         casting = false
+        if (!resumed) unregisterDisplayListener()
         if (dimOverlayView != null) setUltraDim(false)
         Cv10HuaweiGuide.setCasting(this, false)
         mediaController?.stop()
@@ -673,8 +762,14 @@ class Cv10PhoneCastActivity : Activity(), Cv10PhoneCastMediaUi.Host {
     }
 
     override fun onDestroy() {
-        activeInstance = null
-        stopCast()
+        // Only an explicit user exit (Back / finish) stops the cast. A background Activity
+        // destruction must not tear down a running cast: the foreground service keeps the
+        // MediaProjection alive, and the session can still be stopped from its notification.
+        if (isFinishing || !casting) {
+            if (activeInstance === this) activeInstance = null
+            unregisterDisplayListener()
+            stopCast()
+        }
         super.onDestroy()
     }
 

@@ -5,6 +5,7 @@
     <string name="cv10_phone_cast_intro">参考 PULSAR，把手机画面投到 CV10 的空间巨幕窗口。先授权屏幕录制，再开始投屏。</string>
     <string name="cv10_phone_cast_start">开始手机投屏</string>
     <string name="cv10_phone_cast_stop">停止手机投屏</string>
+    <string name="cv10_phone_cast_go_home">切到手机桌面（投屏继续）</string>
     <string name="cv10_phone_cast_recenter">将窗口移到当前朝向</string>
     <string name="cv10_phone_cast_enable_click">开启屏幕点击无障碍服务</string>
     <string name="cv10_phone_cast_size">窗口位置与尺寸</string>

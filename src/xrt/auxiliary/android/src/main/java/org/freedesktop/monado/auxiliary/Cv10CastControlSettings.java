@@ -31,6 +31,17 @@ public final class Cv10CastControlSettings {
     /** Force head-gaze dwell clicks (controller clicks disabled). */
     public static final int MODE_GAZE = 1;
 
+    /**
+     * Gesture shortcuts follow PULSAR 72a400c: index finger aims, thumb+middle pinch clicks /
+     * drags / long-presses, thumb+index short pinch (<650 ms) goes back, and holding thumb+index
+     * for 2 s recenters. Releasing between 650 ms and 2 s cancels without clicking.
+     */
+    public static final int GESTURE_MAPPING_V2 = 2;
+    public static final long GESTURE_BACK_MAX_MS = 650L;
+    public static final long GESTURE_RECENTER_HOLD_MS = 2000L;
+    /** PULSAR VrHostService.MAX_SCREEN_DISTANCE after the 72a400c giant-screen range update. */
+    public static final float MAX_SCREEN_DISTANCE = 132f;
+
     private Cv10CastControlSettings() {}
 
     private static SharedPreferences prefs(Context context) {
@@ -90,6 +101,21 @@ public final class Cv10CastControlSettings {
     /** The phone cast window stabilization mode, taken from the active 6DoF scheme. */
     public static int castLockMode(Context context) {
         return Cv10TrackingSchemeSettings.lockMode(context);
+    }
+
+    /** Active bare-hand gesture mapping version: {@link #GESTURE_MAPPING_V2} (PULSAR 72a400c). */
+    public static int gestureMapping(Context context) {
+        return GESTURE_MAPPING_V2;
+    }
+
+    /** Short thumb+index pinch threshold for Back in milliseconds. */
+    public static long gestureBackMaxMs(Context context) {
+        return GESTURE_BACK_MAX_MS;
+    }
+
+    /** Hold duration for thumb+index Recenter in milliseconds. */
+    public static long gestureRecenterHoldMs(Context context) {
+        return GESTURE_RECENTER_HOLD_MS;
     }
 
     public static int clamp(int mode) {
